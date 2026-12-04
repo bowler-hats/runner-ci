@@ -71,10 +71,10 @@ Variables of the Dockhand stack. Only `REPO_1` and `PAT_1` are required; every o
 | `RUNNER_PREFIX` | `docker` | Start of the runner names, `<prefix>-<repo>-<container>`; the label stays `docker`. |
 | `RUNNERS_1` | `1` | Number of runners of the first repository; above 1, they can reach each other. |
 | `RUNNERS_2` | `1` | Number of runners of the second repository. |
-| `MEMORY_MAX` | `6g` | Memory limit of each runner, its in-memory folders and shared memory included. |
+| `MEMORY_MAX` | `7g` | Memory limit of each runner, its in-memory folders and shared memory included. |
 | `CPU_MAX` | `3` | CPU cores of each runner. |
 | `PIDS_MAX` | `2048` | Process limit of each runner (a browser and a Rust build run in parallel). |
-| `WORK_SIZE` | `3g` | In-memory work folder `/home/runner`: runner copy, checked-out repository, builds. |
+| `WORK_SIZE` | `4g` | In-memory work folder `/home/runner`: runner copy, checked-out repository, builds. |
 | `TMP_SIZE` | `1g` | In-memory `/tmp`. |
 <!-- END GENERATED: variables -->
 

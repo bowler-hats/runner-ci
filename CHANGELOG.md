@@ -4,7 +4,7 @@
 
 ## v1.1.0 (2026-12-04)
 
-Lighter, tighter runner image: official runner files on the plain .NET base, without the unused Docker engine, the sudo rule, Node headers, Alpine builds or bundled npm, in one apt layer; the proxy only tunnels to port 443 and Trivy leaves out the kernel headers. The CI now writes the pinned compose of each release on the deploy branch, which a Dockhand Git stack follows: the stack updates itself, nothing to paste.
+Lighter, tighter runner image: official runner files on the plain .NET base, without the unused Docker engine, the sudo rule, Node headers, Alpine builds or bundled npm, in one apt layer; the proxy only tunnels to port 443 and Trivy leaves out the kernel headers. The CI now writes the pinned compose of each release on the deploy branch, which a Dockhand Git stack follows: the stack updates itself, nothing to paste, with 4 GB of work folder and 7 GB of memory per runner by default.
 
 ## v1.0.0 (2026-12-04)
 
