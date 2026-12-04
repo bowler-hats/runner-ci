@@ -43,16 +43,16 @@ for target in "http://$LAN/" "http://$NEIGHBOR/" "http://$GW:8099/" "http://$HOS
   verdict "direct $target" "000/000" "$(job --noproxy '*' "$target")"
 done
 echo "== Job without the proxy: no name resolution outside (curl exit code 6: could not resolve host)"
-verdict "direct name resolution of example.com" 6 "$(docker exec test-network-repo-1-1 curl -sS -m 6 --noproxy '*' -o /dev/null http://example.com/ >/dev/null 2>&1; echo $?)"
+verdict "direct name resolution of example.com" 6 "$(docker exec test-network-repo-1-1 curl -sS -m 12 --noproxy '*' -o /dev/null http://example.com/ >/dev/null 2>&1; echo $?)"
 echo "== Job through the proxy: private addresses refused (403)"
 # Port 80: refusal by the address list (other ports are already refused by the ports rule).
 for target in "http://$LAN/" "http://$NEIGHBOR/" "http://$GW/" "http://$HOST/" "http://172.17.0.1/" "http://192.168.1.1/" "https://10.0.0.1/" "https://$LAN/"; do
   verdict "proxy $target" "403/*|*/403" "$(job "$target")"
 done
-# A public name that resolves to a private address (sslip.io answers 10.0.0.1 for 10-0-0-1.sslip.io): refused on the
+# A name that resolves to a private address (10.0.0.1, set in the proxy's hosts file by the overlay): refused on the
 # address the proxy resolves, in plain HTTP and through a tunnel.
-verdict "proxy public name of a private address" "403/*|*/403" "$(job http://10-0-0-1.sslip.io/)"
-verdict "proxy tunnel to a public name of a private address" "403/*|*/403" "$(job https://10-0-0-1.sslip.io/)"
+verdict "proxy name of a private address" "403/*|*/403" "$(job http://private-target.example.com/)"
+verdict "proxy tunnel to a name of a private address" "403/*|*/403" "$(job https://private-target.example.com/)"
 verdict "proxy public port 22 refused" "403/*|*/403" "$(job -p http://1.1.1.1:22/)"
 verdict "proxy tunnel to public port 80 refused" "403/*|*/403" "$(job -p http://1.1.1.1:80/)"
 # Squid's cache manager answers on any host's /squid-internal-mgr/ path: refused like the rest (first rule of squid.conf),

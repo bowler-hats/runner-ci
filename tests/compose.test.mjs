@@ -84,7 +84,8 @@ test('compose: hard rules (no version:, no published port, no privileged, harden
   for (const directive of ['read_only: true', 'cap_drop: [ALL]', 'no-new-privileges:true', 'pids_limit:', 'mem_limit:', 'memswap_limit:', 'logging: *logging']) {
     assert.equal(compose.split(directive).length - 1, 2, `${directive}: expected on the runners (anchor) and on the proxy`);
   }
-  assert.match(compose, /memswap_limit: \$\{MEMORY_MAX:-7g\}/, 'runners: swap limit equal to the memory limit (no swap)');
+  assert.match(compose, /mem_limit: \$\{MEMORY_MAX:-7g\}[^\n]*\n  memswap_limit: \$\{MEMORY_MAX:-7g\}/, 'runners: swap limit equal to the memory limit (no swap)');
+  assert.match(compose, /mem_limit: 256m\n    memswap_limit: 256m\n/, 'proxy: swap limit equal to the memory limit (no swap)');
   assert.match(compose, /^x-logging: &logging[^\n]*\n  driver: local$/m, 'logs rotated by the local driver');
   assert.match(compose, /internal: true/);
   assert.equal(compose.split('enable_ipv6: false').length - 1, 2, 'runner networks (anchor) and proxy network IPv4 only');
