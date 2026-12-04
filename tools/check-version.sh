@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
 # A pull request that changes what the repository publishes (images/, docker-compose.yml, .env.example) bumps VERSION above
 # the base one: each publication has its version, its tag and its CHANGELOG entry (the tests check that VERSION has its
-# section and that the compose pulls the images of that version). Usage: tools/check-version.sh <base commit>
+# section and that the compose pulls the images of that version). A VERSION change also changes a backlog line.
+# Usage: tools/check-version.sh <base commit>
 set -euo pipefail
 base=${1:?base commit}
+if ! git diff --quiet "$base"...HEAD -- VERSION; then
+  # A new version closes or updates its backlog lines (handover, CLAUDE.md): at least one row of dev/AVANCEMENT.md changes.
+  if ! git diff "$base"...HEAD -- dev/AVANCEMENT.md | grep -qE '^\+\| *[A-Z]+-[0-9]+ *\|'; then
+    echo "MISMATCH: VERSION changed but no backlog line of dev/AVANCEMENT.md did: review every open line for this version"
+    exit 1
+  fi
+fi
 changed=$(git diff --name-only "$base"...HEAD -- images docker-compose.yml .env.example)
 [ -n "$changed" ] || { echo "Neither images nor compose changed: no new version required"; exit 0; }
 before=$(git show "$base:VERSION" 2>/dev/null || echo 0.0.0); after=$(cat VERSION)
