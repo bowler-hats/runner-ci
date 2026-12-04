@@ -5,7 +5,7 @@
    Cells: data-v is the sort value. Adapted from a reusable block set. */
 
 (function(){
-  const SEUIL=12;
+  const SEUIL=12; let seq=0;
   const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
   const txt=td=>{ if(!td) return '';
     const c=td.cloneNode(true); c.querySelectorAll('.tip-box,[hidden],[aria-hidden="true"],script,style').forEach(x=>x.remove());
@@ -42,7 +42,7 @@
       if(nu.length>=rows.length*0.8&&new Set(nu).size>4) return {i,h,k:'num',min:Math.min(...nu),max:Math.max(...nu)};
       if(dist.length>=2&&dist.length<=12&&dist.length<rows.length*0.75) return {i,h,k:'cat',vals:dist.sort((a,b)=>a.localeCompare(b,'en')).map(v=>[v,tx.filter(x=>x===v).length])};
       return null; }).filter(Boolean);
-    const k=cle(t), st=Object.assign({q:'',c:{},n:{}},lire(k)||{}), uid='tf'+Math.random().toString(36).slice(2,8);
+    const k=cle(t), st=Object.assign({q:'',c:{},n:{}},lire(k)||{}), uid='tf'+(++seq);
     const bar=document.createElement('div'); bar.className='tf'; bar.setAttribute('role','search');
     bar.innerHTML=`<input type="search" class="tf-q" placeholder="Filter ${rows.length} rows…" aria-label="Filter the table${hdr[0]?' '+esc(hdr[0]):''}">`
       +(cols.length?`<button type="button" class="tf-plus" aria-expanded="false" aria-controls="${uid}">Filters by column</button>`:'')

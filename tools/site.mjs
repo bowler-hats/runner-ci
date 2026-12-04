@@ -14,7 +14,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = 'https://github.com/bowler-hats/runner-ci';
 const read = (f) => readFileSync(join(ROOT, f), 'utf8');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const slug = (s) => s.toLowerCase().replace(/<[^>]+>/g, '').replace(/&[a-z]+;/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+// Anchor of a heading, from its Markdown text (letters and digits only, so never markup).
+const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 // Image references of the release compose: name, version and digest of each image of this repository.
 export function releaseImages(compose) {
@@ -35,9 +36,9 @@ export function renderPage(guide, { version, images = [] }) {
   const marked = new Marked({
     gfm: true,
     renderer: {
-      heading({ tokens, depth }) {
+      heading({ tokens, depth, text }) {
         const html = this.parser.parseInline(tokens);
-        const id = slug(html);
+        const id = slug(text);
         if (depth === 2) headings.push({ id, html });
         if (depth === 1) return `<h1 id="top">${html}</h1>\n`;
         return `<h${depth} id="${id}">${html}<a class="anchor" href="#${id}" aria-label="Link to this section">#</a></h${depth}>\n`;
