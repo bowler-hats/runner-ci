@@ -4,14 +4,18 @@ services:
   repo-1:
     image: curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
     entrypoint: ["sleep", "600"]
+    stop_grace_period: 0s             # sleep ignores SIGTERM as PID 1: no 10 s wait at the end of the test
     user: "1001:1001"
     tmpfs: !reset []
     cap_add: !reset []
     environment:
       PAT: !reset null
+  egress:
+    extra_hosts:                      # a public-looking name that resolves to a private address, without depending on a DNS service
+      - "private-target.example.com:10.0.0.1"
   lan:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
     networks: [egress]
   neighbor:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
     networks: [runners-2]

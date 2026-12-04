@@ -18,13 +18,15 @@ echo "== Removed"
 for b in dockerd containerd runc docker sudo; do verdict "$b absent" yes "$(in_image "! command -v $b && none /usr/bin/$b /usr/local/bin/$b /usr/sbin/$b")"; done
 r=/opt/runner-image/externals
 verdict "no Alpine build of Node in the runner folder" yes "$(in_image "none $r/node*_alpine")"
+verdict "no bundled Node older than 24" yes "$(in_image "for d in $r/node[0-9]*; do [ \"\${d##*/node}\" -ge 24 ] || exit 1; done")"
+verdict "bundled node24 present" yes "$(in_image "test -x $r/node24/bin/node")"
 verdict "no Node headers" yes "$(in_image "none $r/node*/include")"
 verdict "no bundled npm, npx or corepack" yes "$(in_image "none $r/node*/bin/npm $r/node*/bin/npx $r/node*/bin/corepack $r/node*/lib/node_modules/npm $r/node*/lib/node_modules/corepack")"
 verdict "no Kubernetes hooks" yes "$(in_image 'none /opt/runner-image/k8s /opt/runner-image/k8s-novolume')"
 
 echo "== Kept"
 verdict "runner (Runner.Listener, config.sh)" yes "$(in_image 'test -x /opt/runner-image/bin/Runner.Listener && test -x /opt/runner-image/config.sh')"
-verdict "bundled Node binary runs" yes "$(in_image 'n=$(ls -d /opt/runner-image/externals/node* | grep -E "/node[0-9]+$" | sort -V | tail -n 1) && "$n/bin/node" --version')"
+verdict "bundled Node binaries run (Node 24 or newer)" yes "$(in_image 'for n in /opt/runner-image/externals/node[0-9]*/bin/node; do v=$("$n" --version) && m=${v#v} && [ "${m%%.*}" -ge 24 ] || exit 1; done')"
 # The .NET runner itself starts on this base (as the job user), and is the version the Dockerfile copies (it prints its
 # version, then a log line).
 want=$(sed -n 's/^FROM ghcr\.io\/actions\/actions-runner:\([0-9.]*\)@.*/\1/p' images/runner/Dockerfile)

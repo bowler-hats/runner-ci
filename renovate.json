@@ -8,6 +8,9 @@
   "timezone": "UTC",
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
+  "ignoreDeps": [
+    "runner-ci-test"
+  ],
   "automerge": false,
   "platformAutomerge": false,
   "vulnerabilityAlerts": {
@@ -63,6 +66,12 @@
       "enabled": false
     }
   ],
+  "docker-compose": {
+    "managerFilePatterns": [
+      "/(^|/)(?:docker-)?compose[^/]*\\.ya?ml$/",
+      "/^tests/[^/]+\\.ya?ml$/"
+    ]
+  },
   "pip-compile": {
     "managerFilePatterns": [
       "/^\\.github/zizmor-requirements\\.txt$/"
