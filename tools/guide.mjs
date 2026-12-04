@@ -66,6 +66,7 @@ const base = (from) => from.split(/\s+/)[0].replace(/@sha256:[0-9a-f]{64}$/, '')
 const QUIET = new Set(['rm', 'echo', 'test', '[', 'groupadd', 'useradd', 'usermod', 'chmod', 'chown', 'mkdir', 'ln', 'cp',
   'mv', 'install', 'cd', 'ls', 'true', 'for', 'done', 'continue', 'set']);
 // An apt signing key fetched into a keyring folder: it installs nothing by itself (the packages of its source are listed).
+const READ_ONLY = new Set(['ls', 'grep', 'sort', 'head', 'tail', 'basename', 'dirname']);
 const APT_KEY = /^curl\s[^|]*https:\/\/\S+(?:\s*\|\s*gpg --dearmor)?\s+-o\s+\/(?:usr\/share|etc\/apt)\/keyrings\/\S+$/;
 const QUIET_APT = new Set(['update', 'upgrade', 'clean', 'autoremove', 'autoclean']);
 
@@ -109,7 +110,18 @@ export function imageRows(dockerfile) {
     if (i.op === 'ADD') refuse(`ADD ${i.text}`);
     if (i.op !== 'RUN') continue;
     const parts = [];
+    // Mounts: only from an earlier stage (what it brings is described by that stage), never from another image.
+    for (const [, opts] of i.text.matchAll(/--mount=(\S+)/g)) {
+      const from = opts.match(/(?:^|,)from=([^,]+)/)?.[1];
+      if (from && !stages.has(from)) refuse(`--mount=${opts}`);
+    }
     const text = expand(i.text, vars).replace(/--mount=\S+\s*/g, '');
+    // Command substitutions: only read-only listings (the newest bundled Node, for example); no backquotes, no lone "&".
+    if (/`/.test(text) || /(^|[^&>])&(?![&>])/.test(text.replace(/\d?>&\d/g, ''))) refuse(text);
+    for (const [, sub] of text.matchAll(/\$\(([^)]*)\)/g)) {
+      if (!sub.split('|').every((c) => READ_ONLY.has(c.trim().split(/\s+/)[0]))) refuse(`$(${sub})`);
+    }
+    const keyrings = [...text.matchAll(/signed-by=(\S+?)[\]\s]/g)].map((m) => m[1]);
     for (const segment of text.split(/&&|\|\||;/)) {
       const cmd = command(segment);
       if (!cmd) continue;
@@ -122,13 +134,22 @@ export function imageRows(dockerfile) {
         const pkg = words.find((w) => /^"?[a-z@/-]+@[0-9]/.test(w))?.replaceAll('"', '');
         const browsers = words.slice(words.indexOf('install-deps') + 1).filter((w) => !w.startsWith('-'));
         parts.push(`${code(pkg)} system dependencies of ${browsers.join(', ')}`);
-      } else if (/(^|\/)rustup$/.test(words[0]) || /^curl\s+\S*\s*https:\/\/sh\.rustup\.rs\s*\|/.test(cmd)) {
-        if (/toolchain install/.test(cmd) && vars.RUST_TOOLCHAINS) {
-          parts.push(`toolchains ${vars.RUST_TOOLCHAINS.split(/\s+/).map(code).join(', ')}` +
+      } else if (/^curl\s+-\S+\s+https:\/\/sh\.rustup\.rs\s*\|\s*(?:[A-Z_]+=\S+\s+)*sh -s -- .*--default-toolchain none\b/.test(cmd)) {
+        continue; // the rustup installer, without a toolchain: the toolchains come below
+      } else if (/(^|\/)rustup$/.test(words[0])) {
+        // Only the toolchains of RUST_TOOLCHAINS (loop variable or literal) with the targets of RUST_TARGETS, and the default.
+        const listed = (vars.RUST_TOOLCHAINS ?? '').split(/\s+/).filter(Boolean);
+        const name = (w) => w?.replaceAll('"', '');
+        if (words[1] === 'toolchain' && words[2] === 'install') {
+          const rest = words.slice(4).join(' ');
+          if (!(name(words[3]) === '$t' || listed.includes(name(words[3]))) || rest !== `--profile minimal --target ${vars.RUST_TARGETS}`) refuse(cmd);
+          parts.push(`toolchains ${listed.map(code).join(', ')}` +
             (vars.RUST_TARGETS ? `, targets ${vars.RUST_TARGETS.split(/\s+/).map(code).join(', ')}` : ''));
+        } else if (!(words[1] === 'default' && listed.includes(name(words[2])?.replace('${RUST_TOOLCHAINS%% *}', listed[0])))) {
+          refuse(cmd);
         }
-      } else if (APT_KEY.test(cmd)) {
-        continue;
+      } else if (APT_KEY.test(cmd) && keyrings.includes(cmd.split(/\s+/).at(-1))) {
+        continue; // a signing key, used by the apt source of the same RUN
       } else if (!QUIET.has(words[0]) || /\|/.test(cmd)) {
         refuse(cmd);
       }
@@ -185,8 +206,11 @@ function variablesBlock(files, previous) {
 // rule the guide states is missing, so that the guide never claims a protection the proxy no longer applies.
 export function egress(squid) {
   const lines = squid.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  const outside = lines.filter((l) => /^(include|cache_peer|never_direct|always_direct)\b/.test(l));
+  if (outside.length) throw new Error(`squid.conf: directive(s) the guide cannot describe: ${outside.join('; ')} (tools/guide.mjs)`);
   const acls = new Map();
   for (const l of lines) {
+    if (/^acl \S+ \S+ -/.test(l)) throw new Error(`squid.conf: acl option the guide cannot describe: ${l} (tools/guide.mjs)`);
     const m = l.match(/^acl (\S+) (\S+) (.+)$/);
     if (m) acls.set(m[1], { type: m[2], values: [...(acls.get(m[1])?.values ?? []), ...m[3].split(/\s+/)] });
   }
