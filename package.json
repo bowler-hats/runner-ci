@@ -1,0 +1,12 @@
+{
+  "name": "runner-ci-site",
+  "private": true,
+  "description": "Build of the guide's web page (tools/site.mjs); the stack itself has no Node dependency.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "marked": "18.4.0"
+  }
+}

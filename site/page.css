@@ -1,0 +1,54 @@
+/* Page of the guide: centred column (--maxw), sticky top bar, cards for the release and the contents, diagrams scroll
+   sideways on a narrow screen rather than shrink their text. */
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:calc(var(--haut-fixe,0px) + .5rem)}
+body{margin:0;font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+a{color:var(--accent)}
+.bar{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--paper) 92%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--rule)}
+.bar>div,main,footer{padding-inline:var(--gut)}
+.bar>div{display:flex;align-items:center;gap:.5rem .9rem;flex-wrap:wrap;min-height:3.2rem;padding-block:.4rem}
+.brand{font-weight:700;font-size:1.05rem;color:var(--ink);text-decoration:none;margin-right:auto}
+.pill{font:600 .8rem/1 var(--mono);border:1px solid var(--accent);color:var(--accent);border-radius:1rem;padding:.3rem .6rem;text-decoration:none;white-space:nowrap}
+.bar .link{font-size:.9rem;white-space:nowrap}
+.theme{font:inherit;font-size:1rem;line-height:1;background:none;color:var(--ink);border:1px solid var(--rule);border-radius:.5rem;padding:.35rem .5rem;cursor:pointer}
+.theme:focus-visible,.pill:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+main{padding-block:1rem 2rem}
+h1{font-size:clamp(1.8rem,4.2vw,2.8rem);line-height:1.1;letter-spacing:-.02em;margin:1.4rem 0 .6rem}
+h2{font-size:1.45rem;line-height:1.25;margin:2.4rem 0 .9rem}
+h3{font-size:1.12rem;margin:1.6rem 0 .5rem}
+h2 a.anchor,h3 a.anchor{color:var(--faint);text-decoration:none;font-weight:400;margin-left:.4rem;opacity:0}
+h2:hover a.anchor,h3:hover a.anchor,a.anchor:focus-visible{opacity:1}
+code{font-family:var(--mono);font-size:.87em;background:var(--band);padding:.08em .35em;border-radius:.3rem;overflow-wrap:anywhere}
+pre{background:var(--card);border:1px solid var(--rule);border-radius:.6rem;padding:.8rem 1rem;overflow:auto}
+pre code{background:none;padding:0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:1rem;margin:1.2rem 0}
+.card{background:var(--card);border:1px solid var(--rule);border-radius:.7rem;padding:1rem 1.1rem}
+.card h2{font-size:1rem;margin:0 0 .5rem;border:0;padding:0}
+.card ul,.card ol{margin:0;padding-left:1.2rem}
+.card li{margin:.2rem 0}
+.release li code{font-size:.8em}
+.toc ol{columns:2 14rem;column-gap:1.5rem}
+figure.diagram{margin:1.2rem 0;background:var(--card);border:1px solid var(--rule);border-radius:.7rem;overflow-x:auto}
+figure.diagram svg{display:block;width:100%;min-width:720px;height:auto}
+.diagram text{fill:var(--ink)}
+.diagram .f{fill:var(--faint)}.diagram .r{fill:var(--nf)}.diagram .a{fill:var(--accent)}.diagram .g{fill:var(--ok)}
+.diagram .zone{fill:var(--band);stroke:var(--rule)}
+.diagram .box{fill:var(--card);stroke:var(--rule)}
+.diagram .box.a{stroke:var(--accent)}.diagram .box.r{stroke:var(--nf)}.diagram .box.g{stroke:var(--ok)}
+.diagram .ln{stroke:var(--accent)}.diagram .lr{stroke:var(--nf)}.diagram .ha{fill:var(--accent)}
+table{width:100%;font-size:.94rem;background:var(--card)}
+th,td{text-align:left;vertical-align:top;padding:.5rem .7rem;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+th:last-child,td:last-child{border-right:0}
+.defile{border:1px solid var(--rule);border-radius:.6rem;margin:1rem 0;--fond-tableau:var(--card)}
+footer{color:var(--faint);font-size:.85rem;padding-block:1.5rem 2.5rem;border-top:1px solid var(--rule)}
+@media screen and (max-width:640px){
+  :root{--gut-min:1rem}
+  table{font-size:.88rem}
+  th,td{padding:.4rem .5rem}
+  .bar .link{display:none}
+}
+@media print{
+  .bar{position:static;backdrop-filter:none}
+  .theme,a.anchor{display:none}
+  figure.diagram svg{min-width:0}
+}

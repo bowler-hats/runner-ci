@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 250" role="img" aria-label="Routing: the choose job sends the heavy jobs to the runner when it is online, otherwise to GitHub">
+<style>
+svg{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.box{fill:#fff;stroke:#cfdbe8}.box.a{stroke:#0a5a92}.box.g{stroke:#17693f}
+text{fill:#0b2239}.f{fill:#4f6781}.g{fill:#17693f}.ln{stroke:#0a5a92;fill:none}.ha{fill:#0a5a92}
+@media (prefers-color-scheme:dark){.box{fill:#0c2640;stroke:#1f3d5b}.box.a{stroke:#7fd4ff}.box.g{stroke:#7ee8a6}
+text{fill:#e9f2fb}.f{fill:#93b4d2}.g{fill:#7ee8a6}.ln{stroke:#7fd4ff}.ha{fill:#7fd4ff}}
+</style>
+<defs><marker id="route-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ha" d="M0,0L10,5L0,10z"/></marker></defs>
+<rect class="box" x="16" y="86" width="190" height="70" rx="9"/>
+<text x="30" y="114" font-size="15" font-weight="700">Push or pull request</text>
+<text x="30" y="136" font-size="13" class="f">of a served repository</text>
+<path class="ln" d="M208 121 L248 121" stroke-width="2" marker-end="url(#route-a)"/>
+<rect class="box a" x="252" y="66" width="250" height="110" rx="9"/>
+<text x="266" y="92" font-size="15" font-weight="700">Job choose (GitHub, ~1 min)</text>
+<text x="266" y="114" font-size="13" class="f">RUNNER_DOCKER is yes?</text>
+<text x="266" y="134" font-size="13" class="f">a docker runner online?</text>
+<text x="266" y="154" font-size="13" class="f">read with RUNNER_STATUS_TOKEN</text>
+<path class="ln" d="M504 100 L612 52" stroke-width="2" marker-end="url(#route-a)"/>
+<text x="470" y="50" font-size="13" class="g" font-weight="600">yes and online</text>
+<path class="ln" d="M504 150 L612 196" stroke-width="2" marker-end="url(#route-a)"/>
+<text x="462" y="234" font-size="13" class="f" font-weight="600">otherwise</text>
+<rect class="box g" x="616" y="18" width="368" height="72" rx="9"/>
+<text x="630" y="44" font-size="15" font-weight="700">Heavy jobs on the self-hosted runner</text>
+<text x="630" y="66" font-size="13" class="f">runs-on [self-hosted, docker]: no billed minute</text>
+<rect class="box" x="616" y="160" width="368" height="72" rx="9"/>
+<text x="630" y="186" font-size="15" font-weight="700">Heavy jobs on GitHub</text>
+<text x="630" y="208" font-size="13" class="f">ubuntu-latest: billed as before</text>
+</svg>

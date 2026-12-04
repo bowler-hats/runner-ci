@@ -1,0 +1,8 @@
+/* Sticky table headers, with sticky-headers.js: the header row of every table stays visible under the sticky bars of
+   the page ([data-colle]); a table wider than its column scrolls in its own box. Adapted from a reusable block set. */
+table{border-collapse:separate;border-spacing:0}
+thead{position:sticky;top:var(--haut-fixe,0px);z-index:2}
+thead th{background:var(--fond-tableau,var(--paper));border-bottom:1px solid var(--ink)}
+.defile{max-width:100%;scroll-margin-top:var(--haut-fixe,0px)}
+.defile.deborde{overflow:auto;max-height:calc(100dvh - var(--haut-fixe,0px) - 1rem)}
+.defile.deborde thead, dialog thead{top:0}
