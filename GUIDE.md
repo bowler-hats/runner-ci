@@ -106,7 +106,7 @@ A tool missing from the image (another Rust toolchain, another browser) is added
 Egress rules of the proxy (`images/egress/squid.conf`):
 
 <!-- BEGIN GENERATED: egress -->
-- Ports allowed: `80`, `443`; any other port is refused, with or without `CONNECT`.
+- Ports allowed: `80`, `443`; any other port is refused.
 - Destinations refused, checked on the address the proxy resolves itself: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `192.0.2.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/3`, `::/128`, `::1/128`, `64:ff9b::/96`, `fc00::/7`, `fe80::/10`, `ff00::/8`, and the proxy's own addresses.
 - Everything else, that is the public Internet, is allowed.
 <!-- END GENERATED: egress -->

@@ -36,12 +36,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - name: Stack tests (generated blocks of GUIDE.md included)
+      - name: Dependencies of the guide page (marked, locked)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Stack tests (generated blocks of GUIDE.md and guide page included)
         run: node --test 'tests/*.test.mjs'
       - name: Guide page builds
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          node tools/site.mjs _site
+        run: node tools/site.mjs _site
       - name: Version bumped when the images or the compose change
         if: github.event_name == 'pull_request'
         env:
@@ -230,11 +230,9 @@ jobs:
           set -euo pipefail
           npm ci --ignore-scripts --no-audit --no-fund
           v=$(cat VERSION)
-          if gh release download "v$v" --pattern docker-compose.yml --dir release 2>/dev/null; then
-            node tools/site.mjs _site release/docker-compose.yml
-          else
-            node tools/site.mjs _site
-          fi
+          # The release of VERSION exists (the publish job made it or found it): any failure here stops the deployment.
+          gh release download "v$v" --repo "$GITHUB_REPOSITORY" --pattern docker-compose.yml --dir release
+          node tools/site.mjs _site release/docker-compose.yml
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

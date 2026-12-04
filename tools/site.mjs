@@ -31,24 +31,40 @@ function inlineSvg(path, alt) {
   return `<figure class="diagram">${svg}</figure>`;
 }
 
+// Link and image targets kept as they are: web, mail, in-page and relative; anything else (javascript:, data:...) is dropped.
+const safeHref = (href) => /^(https?:\/\/|mailto:|#)/i.test(href) || !/^[^/?#]*:/.test(href);
+
 export function renderPage(guide, { version, images = [] }) {
   const headings = [];
+  const used = new Map();
+  // Anchor of a heading, made unique on the page (a repeated heading gets -2, -3...).
+  const uniqueId = (text) => {
+    const base = slug(text) || 'section';
+    const n = (used.get(base) ?? 0) + 1;
+    used.set(base, n);
+    return n === 1 ? base : `${base}-${n}`;
+  };
   const marked = new Marked({
     gfm: true,
     renderer: {
       heading({ tokens, depth, text }) {
         const html = this.parser.parseInline(tokens);
-        const id = slug(text);
+        const id = uniqueId(text);
         if (depth === 2) headings.push({ id, html });
         if (depth === 1) return `<h1 id="top">${html}</h1>\n`;
         return `<h${depth} id="${id}">${html}<a class="anchor" href="#${id}" aria-label="Link to this section">#</a></h${depth}>\n`;
       },
       image({ href, text }) {
         if (/^docs\/[a-z-]+\.svg$/.test(href)) return inlineSvg(href, text);
-        return `<img src="${esc(href)}" alt="${esc(text)}">`;
+        return safeHref(href) ? `<img src="${esc(href)}" alt="${esc(text)}">` : esc(text);
+      },
+      // Raw HTML of GUIDE.md is shown as text, never run: the page carries no markup of its own from the guide.
+      html({ text }) {
+        return /^\s*<!--[\s\S]*-->\s*$/.test(text) ? '' : esc(text);
       },
       link({ href, tokens }) {
         const text = this.parser.parseInline(tokens);
+        if (!safeHref(href)) return text;
         // Links between files of the repository point to GitHub, where they are read.
         const target = /^[A-Za-z0-9_.-]+\.(md|yml|example)$/.test(href) ? `${REPO}/blob/main/${href}` : href;
         return `<a href="${esc(target)}">${text}</a>`;
@@ -64,7 +80,7 @@ export function renderPage(guide, { version, images = [] }) {
   const css = ['site/themes.css', 'site/sticky-headers.css', 'site/tables.css', 'site/page.css'].map(read).join('\n');
   const js = ['site/sticky-headers.js', 'site/tables.js', 'site/theme-button.js'].map(read).join('\n');
   return `<!doctype html>
-<html lang="en" data-pal="bleu">
+<html lang="en" data-pal="blue">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -76,7 +92,7 @@ ${css}
 </style>
 </head>
 <body>
-<header class="bar" data-colle><div>
+<header class="bar" data-sticky><div>
 <a class="brand" href="#top">runner-ci</a>
 <a class="pill" href="${REPO}/releases/tag/v${esc(version)}" target="_blank" rel="noopener">v${esc(version)}</a>
 <a class="link" href="${REPO}">Repository</a>

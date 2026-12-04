@@ -14,11 +14,11 @@
 .tf-chip.on{border-color:var(--accent,var(--ink));background:color-mix(in srgb,var(--accent,var(--ink)) 12%,var(--paper))}
 .tf-chip input{margin:0}
 .tf-chip span{opacity:.6;font-size:.8em}
-.tf :focus-visible,th[data-tri-col]:focus-visible{outline:2px solid var(--accent,var(--ink));outline-offset:-2px}
-table.tf-actif{box-shadow:0 0 0 1px var(--accent,var(--ink))}
-table.tf-actif tr.total{opacity:.45} /* the total row stays that of all rows: faded while a filter hides rows */
-th[data-tri-col]{cursor:pointer;user-select:none}
-th[data-tri-col]::after{content:" ↕";opacity:.35;font-weight:400}
+.tf :focus-visible,th[data-sort-col]:focus-visible{outline:2px solid var(--accent,var(--ink));outline-offset:-2px}
+table.tf-active{box-shadow:0 0 0 1px var(--accent,var(--ink))}
+table.tf-active tr.total{opacity:.45} /* the total row stays that of all rows: faded while a filter hides rows */
+th[data-sort-col]{cursor:pointer;user-select:none}
+th[data-sort-col]::after{content:" ↕";opacity:.35;font-weight:400}
 th[aria-sort=ascending]::after{content:" ↑";opacity:1}
 th[aria-sort=descending]::after{content:" ↓";opacity:1}
-@media print{.tf{display:none!important}th[data-tri-col]::after{content:none}}
+@media print{.tf{display:none!important}th[data-sort-col]::after{content:none}}

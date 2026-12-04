@@ -29,7 +29,8 @@ export function instructions(dockerfile) {
       continue;
     }
     if (/^\s*#/.test(line)) {
-      comment.push(line.replace(/^\s*#\s?/, ''));
+      const text = line.replace(/^\s*#\s?/, '');
+      if (!/^renovate:/.test(text)) comment.push(text); // Renovate markers describe nothing
       continue;
     }
     if (!line.trim()) {
@@ -59,31 +60,57 @@ const expand = (s, vars) => s.replace(/\$\{?([A-Z_][A-Z0-9_]*)(?:%%[^}]*)?\}?/g,
 const label = (comment) => (comment.match(/^[^:.]+/)?.[0] ?? '').trim();
 const base = (from) => from.split(/\s+/)[0].replace(/@sha256:[0-9a-f]{64}$/, '');
 
-// What each image is made of, read from its Dockerfile: base image, then every RUN that installs something.
+// Commands that install software without the guide being able to list it: the check refuses them, so that the guide
+// never leaves out part of an image.
+const UNLISTED = /\b(?:pipx|pip3?|npm|gem|cargo|go) install\b|\bdpkg -i\b|\bapk add\b|\bwget\b|\bcurl\b[^|]*\|\s*(?:tar|sh|bash)\b/;
+
+// What each image is made of, read from its Dockerfile: base image of the final stage, what every RUN of that stage
+// installs (apt packages, Playwright system dependencies, Rust toolchains), and what it copies, from the build context or
+// from an earlier stage (named by its base image). Throws on an install it cannot list.
 export function imageRows(dockerfile) {
-  const ins = instructions(dockerfile);
-  const vars = args(ins);
-  const rows = [];
-  const from = ins.find((i) => i.op === 'FROM');
-  rows.push(['Base image', code(base(from.text))]);
+  const all = instructions(dockerfile);
+  const vars = args(all);
+  const stages = new Map();
+  const external = (from) => {
+    const ref = from.split(/\s+/)[0];
+    return stages.get(ref) ?? base(ref);
+  };
+  let start = 0;
+  all.forEach((i, n) => {
+    if (i.op !== 'FROM') return;
+    const m = i.text.match(/\s+AS\s+(\S+)$/i);
+    if (m) stages.set(m[1], external(i.text));
+    start = n;
+  });
+  const ins = all.slice(start);
+  const rows = [['Base image', code(external(ins[0].text))]];
   for (const i of ins.filter((x) => x.op === 'RUN')) {
-    const text = expand(i.text, vars);
     const parts = [];
-    for (const m of text.matchAll(/apt-get install -y --no-install-recommends ((?:[a-z0-9][a-z0-9.+-]*\s*)+)/g)) {
-      parts.push(m[1].trim().split(/\s+/).map(code).join(', '));
-    }
-    for (const m of text.matchAll(/npx -y "?([a-z@/-]+)@([0-9][^"\s]*)"? install-deps ((?:[a-z]+\s*)+)/g)) {
-      parts.push(`${code(`${m[1]}@${m[2]}`)} system dependencies of ${m[3].trim().split(/\s+/).join(', ')}`);
-    }
-    if (/rustup/.test(text) && vars.RUST_TOOLCHAINS) {
-      parts.push(`toolchains ${vars.RUST_TOOLCHAINS.split(/\s+/).map(code).join(', ')}` +
-        (vars.RUST_TARGETS ? `, targets ${vars.RUST_TARGETS.split(/\s+/).map(code).join(', ')}` : ''));
+    for (const cmd of expand(i.text, vars).split(/&&|;/).map((c) => c.trim())) {
+      const words = cmd.split(/\s+/);
+      if (/^apt-get(\s+-\S+)*\s+install\b/.test(cmd)) {
+        const pkgs = words.slice(words.indexOf('install') + 1).filter((w) => !w.startsWith('-'));
+        parts.push(pkgs.map(code).join(', '));
+      } else if (/\bnpx\b.*\binstall-deps\b/.test(cmd)) {
+        const pkg = words.find((w) => /^"?[a-z@/-]+@[0-9]/.test(w))?.replaceAll('"', '');
+        const browsers = words.slice(words.indexOf('install-deps') + 1).filter((w) => !w.startsWith('-'));
+        parts.push(`${code(pkg)} system dependencies of ${browsers.join(', ')}`);
+      } else if (/\brustup\b/.test(cmd)) {
+        if (/toolchain install/.test(cmd) && vars.RUST_TOOLCHAINS) {
+          parts.push(`toolchains ${vars.RUST_TOOLCHAINS.split(/\s+/).map(code).join(', ')}` +
+            (vars.RUST_TARGETS ? `, targets ${vars.RUST_TARGETS.split(/\s+/).map(code).join(', ')}` : ''));
+        }
+      } else if (UNLISTED.test(cmd)) {
+        throw new Error(`Dockerfile: "${cmd.slice(0, 80)}" installs something the guide cannot list (tools/guide.mjs)`);
+      }
     }
     if (parts.length) rows.push([label(i.comment) || 'Installed', parts.join('; ')]);
   }
   for (const i of ins.filter((x) => x.op === 'COPY')) {
+    const from = i.text.match(/--from=(\S+)/)?.[1];
     const files = i.text.split(/\s+/).filter((w) => !w.startsWith('--'));
-    rows.push(['Copied file', `${code(files.slice(0, -1).join(' '))} to ${code(files.at(-1))}`]);
+    rows.push([from ? `Copied from ${code(stages.get(from) ?? from)}` : 'Copied file',
+      `${code(files.slice(0, -1).join(' '))} to ${code(files.at(-1))}`]);
   }
   return rows;
 }
@@ -124,17 +151,39 @@ function variablesBlock(files, previous) {
   return lines.join('\n');
 }
 
-// Egress rules, read from squid.conf: ports allowed, destinations refused.
+// Egress rules, read from the http_access lines of squid.conf that come before the first "allow": ports allowed (deny
+// !<ports>), ports allowed for tunnels (deny CONNECT !<ports>), destinations refused (deny <dst list>). Throws when a
+// rule the guide states is missing, so that the guide never claims a protection the proxy no longer applies.
 export function egress(squid) {
-  const acl = (name) =>
-    [...squid.matchAll(new RegExp(`^acl ${name} \\w+ (.+)$`, 'gm'))].flatMap((m) => m[1].trim().split(/\s+/));
-  return { ports: acl('web_ports'), refused: acl('private_addresses') };
+  const lines = squid.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  const acls = new Map();
+  for (const l of lines) {
+    const m = l.match(/^acl (\S+) (\S+) (.+)$/);
+    if (m) acls.set(m[1], { type: m[2], values: [...(acls.get(m[1])?.values ?? []), ...m[3].split(/\s+/)] });
+  }
+  const rules = [];
+  for (const l of lines) {
+    if (!l.startsWith('http_access ')) continue;
+    if (/^http_access allow\b/.test(l)) break;
+    rules.push(l.replace(/^http_access deny\s+/, '').split(/\s+/));
+  }
+  const of = (name, type) => (acls.get(name)?.type === type ? acls.get(name).values : []);
+  const ports = rules.filter((r) => r.length === 1 && r[0].startsWith('!')).flatMap((r) => of(r[0].slice(1), 'port'));
+  const tunnels = rules.filter((r) => r.length === 2 && r[0] === 'CONNECT' && r[1].startsWith('!')).flatMap((r) => of(r[1].slice(1), 'port'));
+  const refused = rules.filter((r) => r.length === 1).flatMap((r) => of(r[0], 'dst'));
+  const localhost = rules.some((r) => r.length === 1 && r[0] === 'to_localhost');
+  if (!ports.length || !refused.length || !localhost) {
+    throw new Error('squid.conf: "http_access deny !<ports>", "deny <private addresses>" or "deny to_localhost" missing before the first allow');
+  }
+  return { ports, tunnels, refused };
 }
 
 function egressBlock(files) {
-  const { ports, refused } = egress(files['images/egress/squid.conf']);
+  const { ports, tunnels, refused } = egress(files['images/egress/squid.conf']);
   return [
-    `- Ports allowed: ${ports.map(code).join(', ')}; any other port is refused, with or without \`CONNECT\`.`,
+    `- Ports allowed: ${ports.map(code).join(', ')}` +
+      (tunnels.length && tunnels.join() !== ports.join() ? `, and only ${tunnels.map(code).join(', ')} through a tunnel (\`CONNECT\`)` : '') +
+      '; any other port is refused.',
     `- Destinations refused, checked on the address the proxy resolves itself: ${refused.map(code).join(', ')}, and the proxy's own addresses.`,
     '- Everything else, that is the public Internet, is allowed.',
   ].join('\n');
@@ -164,7 +213,12 @@ export function renderGuide(guide, files) {
 }
 
 export function problems(guide, files) {
-  const rendered = renderGuide(guide, files);
+  let rendered;
+  try {
+    rendered = renderGuide(guide, files);
+  } catch (e) {
+    return [e.message];
+  }
   const found = [];
   if (rendered !== guide) {
     const stale = [...guide.matchAll(BLOCK)].filter((m) => !rendered.includes(m[0])).map((m) => m[1]);
