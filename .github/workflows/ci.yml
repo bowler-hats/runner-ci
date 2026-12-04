@@ -5,7 +5,8 @@
 #   with a fix);
 # - publish: only on main, when VERSION has no tag yet: rebuilds, reruns tests and scan, pushes the images to GHCR
 #   (SBOM, provenance, GitHub attestation), then creates the tag and the GitHub release with the compose and the
-#   .env.example where each image is pinned by its version and digest;
+#   .env.example where each image is pinned by its version and digest; then writes those two files on the `deploy` branch,
+#   which the Dockhand stack follows (tools/deploy-branch.sh);
 # - site: on main, the web page of the guide (GUIDE.md, tools/site.mjs) deployed to GitHub Pages;
 # - weekly: zizmor and Trivy on the published images (findings in the Security tab).
 name: CI
@@ -200,6 +201,16 @@ jobs:
           } >> dist/notes.md
           gh release create "v$V" --target "$GITHUB_SHA" --title "v$V" --notes-file dist/notes.md \
             dist/docker-compose.yml dist/env.example
+      # Runs on every push to main, so that a failed write is repaired by the next one: the branch gets exactly the files
+      # attached to the release of VERSION, and nothing when it already holds them.
+      - name: Deploy branch followed by Dockhand (release files)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release download "v$V" --repo "$GITHUB_REPOSITORY" --dir deploy-files --pattern docker-compose.yml --pattern env.example
+          tools/deploy-branch.sh deploy-files "$V"
 
   site:
     # Web page of the guide, rebuilt from GUIDE.md on every push to main, once the publication is done (digests of the

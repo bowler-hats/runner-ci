@@ -24,17 +24,18 @@ ENV RUNNER_MANUALLY_TRAP_SIG=1 \
     ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=1 \
     ImageOS=ubuntu24
 
-# Basic job tools: git, jq, curl, python3 (checks), compilation (cargo), gh (release workflows), util-linux (setpriv).
-# Google Chrome stable: verifiers that launch "channel: chrome" (playwright-core), as on ubuntu-latest.
-# Playwright system dependencies for WebKit and Chromium: the browsers themselves are still downloaded by the job
-# (`playwright install webkit`, without --with-deps: no sudo at runtime). Playwright requires Node >= 20, which the
-# Ubuntu archive does not have: the newest Node bundled with the official image runs it (mounted, not copied).
-# One apt layer, one index download (Playwright refreshes it once more for its own list).
-COPY --from=runner-files /google-chrome.asc /etc/apt/keyrings/google-chrome.asc
+# Job tools, Google Chrome stable and Playwright system dependencies: git, jq, curl, python3 (checks), compilation (cargo),
+# gh (release workflows), util-linux (setpriv); Chrome for the verifiers that launch "channel: chrome" (playwright-core),
+# as on ubuntu-latest; the system libraries of WebKit and Chromium, whose browsers the job still downloads (`playwright
+# install webkit`, without --with-deps: no sudo at runtime). Playwright requires Node >= 20, which the Ubuntu archive does
+# not have: the newest Node bundled with the official image runs it, mounted, not copied, like Google's signing key. One
+# apt layer, one index download (Playwright refreshes it once more for its own list).
 # renovate: datasource=npm depName=playwright
 ARG PLAYWRIGHT_VERSION=1.65.1
 RUN --mount=type=bind,from=upstream,source=/home/runner/externals,target=/tmp/externals \
-    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" \
+    --mount=type=bind,from=runner-files,source=/google-chrome.asc,target=/tmp/google-chrome.asc \
+    install -m 0644 -D /tmp/google-chrome.asc /etc/apt/keyrings/google-chrome.asc \
+ && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" \
       > /etc/apt/sources.list.d/google-chrome.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
