@@ -2,6 +2,7 @@
 # Trivy on local images, without lending the Docker socket to the scanner (Trivy image pinned by digest, TRIVY_IMAGE):
 # each image is exported as an archive and mounted read-only. Fails on a CRITICAL vulnerability that has a fix; HIGH and
 # critical ones are listed in the log. TRIVY_SARIF=<folder>: one SARIF report per image, without failing.
+# The scanner runs as the calling user, so that its cache and reports stay removable by the script and the job.
 # Usage: tools/trivy.sh <image>...
 set -euo pipefail
 : "${TRIVY_IMAGE:?TRIVY_IMAGE: Trivy image pinned by version and digest (CI workflow)}"
@@ -10,7 +11,8 @@ mkdir -p "$workdir/cache"
 failures=0; n=0
 for image in "$@"; do
   n=$((n + 1)); docker save -o "$workdir/image.tar" "$image"
-  trivy() { docker run --rm -v "$workdir/image.tar:/image.tar:ro" -v "$workdir/cache:/cache" -v "$PWD:/out" \
+  trivy() { docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$workdir/image.tar:/image.tar:ro" -v "$workdir/cache:/cache" -v "$PWD:/out" \
     "$TRIVY_IMAGE" image --cache-dir /cache --quiet --input /image.tar "$@"; }
   echo "== $image"
   if [ -n "${TRIVY_SARIF:-}" ]; then

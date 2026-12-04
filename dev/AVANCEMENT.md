@@ -8,7 +8,7 @@ Seule liste de ce qui reste à faire, à vérifier, à décider ou à surveiller
 
 | ID | P | Quoi | Statut |
 |---|---|---|---|
-| RC-1 | P1 | Essais Docker (`tests/network-test.sh`, `tests/token-test.sh`) jamais joués sur la version anglaise : à faire passer par la CI de la première demande | ouverte : réseau et jeton verts dans la CI de la demande #1 (04/12) ; barrière Trivy rouge sur le npm du node20 de l'image officielle du runner (cross-spawn, tar), retiré de l'image ; reste la CI verte sur la tête de #1 |
+| RC-1 | P1 | Essais Docker (`tests/network-test.sh`, `tests/token-test.sh`) jamais joués sur la version anglaise : à faire passer par la CI de la première demande | ouverte : réseau et jeton verts dans la CI de la demande #1 (04/12) ; barrière Trivy rouge sur le npm du node20 de l'image officielle du runner (cross-spawn, tar), retiré de l'image ; `tools/trivy.sh` échouait aussi en effaçant le cache écrit en root par le conteneur Trivy (défaut hérité), Trivy lancé sous l'utilisateur appelant ; reste la CI verte sur la tête de #1 |
 | RC-6 | P2 | L'image du runner garde dockerd, containerd, runc et buildx de l'image officielle (failles HIGH comptées par Trivy) alors que les jobs n'ont pas accès à Docker : surface inutile à retirer, en vérifiant que le runner n'en dépend pas | ouverte |
 | RC-2 | P1 | Paquets `runner-ci` et `runner-ci-egress` à passer en public après la première publication (geste du propriétaire, irréversible) | ouverte |
 | RC-3 | P2 | Réglages du dépôt : ruleset de `main`, Actions limitées aux actions épinglées, versions immuables, signalement privé de vulnérabilités (gestes du propriétaire) | ouverte |
