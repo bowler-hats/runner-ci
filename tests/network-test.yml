@@ -1,0 +1,17 @@
+# Overlay of network-test.sh: the repo-1 service becomes a curl "job" on the runners network, "lan" simulates another
+# machine or container reachable from the egress bridge, "neighbor" a job of another repository (runners-2 network).
+services:
+  repo-1:
+    image: curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40
+    entrypoint: ["sleep", "600"]
+    user: "1001:1001"
+    tmpfs: !reset []
+    cap_add: !reset []
+    environment:
+      PAT: !reset null
+  lan:
+    image: nginx:1.31.10-alpine
+    networks: [egress]
+  neighbor:
+    image: nginx:1.31.10-alpine
+    networks: [runners-2]

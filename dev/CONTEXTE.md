@@ -1,0 +1,19 @@
+> Handover notes for maintainers, kept in French on purpose.
+
+# Contexte — runner-ci
+
+À jour de l'étiquette **v1.0.0** (04/12/2026).
+
+## Objet
+Pile Docker Compose d'un runner GitHub Actions auto-hébergé, éphémère et durci, pour des dépôts **privés** : un service runner par dépôt servi (`repo-1`, `repo-2`), chacun sur son réseau interne, sortie Internet par un proxy squid (`egress`) qui refuse le réseau local. Images publiées par la CI sur GHCR ; la version GitHub joint un `docker-compose.yml` où les images sont désignées par version **et** empreinte, à coller dans Dockhand avec son `.env`.
+
+## Décisions
+- Dépôt public : anglais, aucune donnée personnelle (ni nom, ni dépôt privé servi, ni projet sans rapport), messages de commit et corps de demande compris. Ces notes restent en français (lues par `passation.sh`).
+- Jamais de runner auto-hébergé sur ce dépôt (test `workflows` de `tests/compose.test.mjs`). L'entrée du runner refuse un dépôt public.
+- Aucune commande sur l'hôte : tout se fait depuis l'interface de Dockhand (compose + `.env`).
+- Fusion jamais automatique ; workflows, droits et réglages = propriétaire.
+
+## Savoir
+- Docker ≥ 28 requis sur l'hôte : en dessous, l'isolement des réseaux internes ne protège pas l'hôte ; le runner le détecte au démarrage et refuse de s'inscrire.
+- Pièges : « %{ » dans un `dockerfile_inline` casse la construction de Compose v5 (bake) ; un redéploiement Dockhand à version inchangée ne reconstruit ni ne retire rien : seul un compose à nouvelle empreinte change l'image.
+- Un paquet GHCR naît privé à sa première publication ; le passer en public est irréversible.

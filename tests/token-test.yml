@@ -1,0 +1,5 @@
+# Overlay of token-test.sh: the real repo-1 service (image, entrypoint, permissions, network), without automatic restart.
+services:
+  repo-1:
+    image: runner-ci-test:token
+    restart: "no"

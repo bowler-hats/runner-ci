@@ -1,0 +1,93 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "timezone": "UTC",
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "automerge": false,
+  "platformAutomerge": false,
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": null,
+    "labels": [
+      "security"
+    ]
+  },
+  "packageRules": [
+    {
+      "description": "Image of a runner that executes the code of the served repositories: each bump is reviewed, then merged by hand together with a repository version (tools/check-version.sh). Never automatic merge.",
+      "matchPackageNames": [
+        "*"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Images published by this repository: their version follows VERSION, and their digest is only written in the compose attached to each GitHub release (tools/render-version.mjs).",
+      "matchPackageNames": [
+        "ghcr.io/bowler-hats/runner-ci",
+        "ghcr.io/bowler-hats/runner-ci-egress"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Base images of the runner and the proxy: grouped, every Monday.",
+      "matchDepNames": [
+        "ghcr.io/actions/actions-runner",
+        "ubuntu/squid",
+        "playwright"
+      ],
+      "groupName": "base images",
+      "schedule": [
+        "before 6am on monday"
+      ]
+    },
+    {
+      "description": "GitHub Actions and CI tools, grouped.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "description": "zizmor: updated by pip-compile (hashes), not by pip_requirements.",
+      "matchManagers": [
+        "pip_requirements"
+      ],
+      "matchFileNames": [
+        ".github/zizmor-requirements.txt"
+      ],
+      "enabled": false
+    }
+  ],
+  "pip-compile": {
+    "managerFilePatterns": [
+      "/^\\.github/zizmor-requirements\\.txt$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Versions announced by a \"# renovate: datasource=... depName=...\" comment above an ARG of the Dockerfiles.",
+      "managerFilePatterns": [
+        "/(^|/)Dockerfile$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>\\S+)\\nARG [A-Z_]+=(?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "CI Trivy: image pinned by version and digest in a workflow variable.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "TRIVY_IMAGE: (?<depName>aquasec/trivy):(?<currentValue>[0-9.]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ]
+}

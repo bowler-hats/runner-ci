@@ -1,0 +1,229 @@
+# Checks, tests and publishing of the runner-ci stack. Public repository: everything runs on GitHub-hosted runners (free),
+# never on a runner the owner hosts (the code of a pull request from a fork would run there).
+# - checks: stack tests (node --test), version bump required when the images or the compose change, zizmor;
+# - images: build of both images, isolation and token tests, Trivy (fails on a critical vulnerability with a fix);
+# - publish: only on main, when VERSION has no tag yet: rebuilds, reruns tests and scan, pushes the images to GHCR
+#   (SBOM, provenance, GitHub attestation), then creates the tag and the GitHub release with the compose and the
+#   .env.example where each image is pinned by its version and digest;
+# - weekly: zizmor and Trivy on the published images (findings in the Security tab).
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+jobs:
+  checks:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Stack tests
+        run: node --test 'tests/*.test.mjs'
+      - name: Version bumped when the images or the compose change
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: tools/check-version.sh "$BASE"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install --disable-pip-version-check --quiet --only-binary :all: --require-hashes -r .github/zizmor-requirements.txt
+          zizmor --format plain .github/workflows/
+
+  images:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Docker >= 28 (isolated mode of the runner networks)
+        run: tools/docker-28.sh
+      - name: Build
+        run: |
+          docker build -t runner-ci-runner:test images/runner
+          docker build -t runner-ci-egress:test images/egress
+      - name: Network test
+        env:
+          IMAGE_EGRESS: runner-ci-egress:test
+        run: tests/network-test.sh
+      - name: Token test
+        env:
+          IMAGE_RUNNER: runner-ci-runner:test
+          IMAGE_EGRESS: runner-ci-egress:test
+        run: tests/token-test.sh
+      - name: Trivy
+        run: tools/trivy.sh runner-ci-runner:test runner-ci-egress:test
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [checks, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    concurrency: publish
+    permissions:
+      contents: write # tag and GitHub release
+      packages: write # images on GHCR
+      id-token: write # provenance attestation (Sigstore)
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version to publish?
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(cat VERSION)
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$v" >/dev/null 2>&1; then
+            echo "v$v already published: nothing to do"; echo "publish=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=yes" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - if: steps.v.outputs.publish == 'yes'
+        run: tools/docker-28.sh
+      - if: steps.v.outputs.publish == 'yes'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Built once in this job's builder: tested and scanned, then pushed from its cache.
+      - name: Build the runner
+        if: steps.v.outputs.publish == 'yes'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/runner
+          load: true
+          tags: runner-ci-runner:test
+      - name: Build the proxy
+        if: steps.v.outputs.publish == 'yes'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/egress
+          load: true
+          tags: runner-ci-egress:test
+      - name: Tests and Trivy before publishing
+        if: steps.v.outputs.publish == 'yes'
+        env:
+          IMAGE_RUNNER: runner-ci-runner:test
+          IMAGE_EGRESS: runner-ci-egress:test
+        run: |
+          tests/network-test.sh
+          tests/token-test.sh
+          tools/trivy.sh "$IMAGE_RUNNER" "$IMAGE_EGRESS"
+      - if: steps.v.outputs.publish == 'yes'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish the runner
+        id: runner
+        if: steps.v.outputs.publish == 'yes'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/runner
+          push: true
+          tags: ghcr.io/bowler-hats/runner-ci:${{ steps.v.outputs.version }}
+          provenance: mode=max
+          sbom: true
+      - name: Publish the proxy
+        id: egress
+        if: steps.v.outputs.publish == 'yes'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/egress
+          push: true
+          tags: ghcr.io/bowler-hats/runner-ci-egress:${{ steps.v.outputs.version }}
+          provenance: mode=max
+          sbom: true
+      - if: steps.v.outputs.publish == 'yes'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/bowler-hats/runner-ci
+          subject-digest: ${{ steps.runner.outputs.digest }}
+          push-to-registry: true
+      - if: steps.v.outputs.publish == 'yes'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/bowler-hats/runner-ci-egress
+          subject-digest: ${{ steps.egress.outputs.digest }}
+          push-to-registry: true
+      - name: Tag and GitHub release (compose pinned by digest)
+        if: steps.v.outputs.publish == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+          DIGEST_RUNNER: ${{ steps.runner.outputs.digest }}
+          DIGEST_EGRESS: ${{ steps.egress.outputs.digest }}
+        run: |
+          set -euo pipefail
+          node tools/render-version.mjs dist "$DIGEST_RUNNER" "$DIGEST_EGRESS"
+          awk -v x="$V" '$0 ~ "^## v"x" " {f=1; next} /^##? /{if (f) exit} f' CHANGELOG.md > dist/notes.md
+          test -s dist/notes.md || { echo "No ## v$V section in CHANGELOG.md"; exit 1; }
+          {
+            echo
+            echo "Images:"
+            echo "- \`ghcr.io/bowler-hats/runner-ci:$V@$DIGEST_RUNNER\`"
+            echo "- \`ghcr.io/bowler-hats/runner-ci-egress:$V@$DIGEST_EGRESS\`"
+          } >> dist/notes.md
+          gh release create "v$V" --target "$GITHUB_SHA" --title "v$V" --notes-file dist/notes.md \
+            dist/docker-compose.yml dist/env.example
+
+  weekly-scan:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write # Trivy findings in the Security tab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trivy on the images of the latest published version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          v=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          docker pull -q "ghcr.io/bowler-hats/runner-ci:${v#v}"
+          docker pull -q "ghcr.io/bowler-hats/runner-ci-egress:${v#v}"
+          TRIVY_SARIF=trivy-sarif tools/trivy.sh "ghcr.io/bowler-hats/runner-ci:${v#v}" "ghcr.io/bowler-hats/runner-ci-egress:${v#v}" || true
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-sarif
+          category: trivy
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install --disable-pip-version-check --quiet --only-binary :all: --require-hashes -r .github/zizmor-requirements.txt
+          zizmor --format plain .github/workflows/
