@@ -32,7 +32,11 @@ RUN NODE_DIR=$(ls -d /home/runner/externals/node* | grep -E '/node[0-9]+$' | sor
  && test -x "$NODE_DIR/bin/npx" \
  && apt-get update \
  && PATH="$NODE_DIR/bin:$PATH" npx -y "playwright@${PLAYWRIGHT_VERSION}" install-deps webkit chromium \
- && rm -rf /var/lib/apt/lists/* /root/.npm
+ && rm -rf /var/lib/apt/lists/* /root/.npm \
+ && for d in /home/runner/externals/node*; do [ "$d" = "$NODE_DIR" ] && continue; \
+      rm -rf "$d/lib/node_modules/npm" "$d/lib/node_modules/corepack" "$d/bin/npm" "$d/bin/npx" "$d/bin/corepack"; done
+# The older bundled Node keeps only its binary (it runs the actions that ask for it): its npm, which the runner never calls,
+# carries packages with critical fixed vulnerabilities (Trivy gate, tools/trivy.sh).
 
 # Read-only Rust. The list follows the rust-toolchain.toml files of the served repositories (1.97.0 + wasm32v1-none):
 # a job cannot install another toolchain (read-only RUSTUP_HOME). No Renovate here: a toolchain changes when a served
