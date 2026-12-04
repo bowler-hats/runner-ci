@@ -16,4 +16,5 @@ Pile Docker Compose d'un runner GitHub Actions auto-hébergé, éphémère et du
 ## Savoir
 - Docker ≥ 28 requis sur l'hôte : en dessous, l'isolement des réseaux internes ne protège pas l'hôte ; le runner le détecte au démarrage et refuse de s'inscrire.
 - Pièges : « %{ » dans un `dockerfile_inline` casse la construction de Compose v5 (bake) ; un redéploiement Dockhand à version inchangée ne reconstruit ni ne retire rien : seul un compose à nouvelle empreinte change l'image.
+- L'image officielle du runner embarque un node20 avec un npm jamais appelé, porteur de failles critiques corrigées en amont : le Dockerfile le retire. Le conteneur Trivy doit tourner sous l'utilisateur appelant, sinon son cache root bloque le nettoyage du script.
 - Un paquet GHCR naît privé à sa première publication ; le passer en public est irréversible.
