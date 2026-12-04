@@ -107,9 +107,14 @@ test('entrypoint: refuses a public repository, checked before the registration t
 
 test('images: bases pinned by version and digest', () => {
   for (const f of ['images/runner/Dockerfile', 'images/egress/Dockerfile']) {
-    const from = [...read(f).matchAll(/^FROM\s+(\S+)/gm)].map(([, i]) => i);
-    assert.ok(from.length >= 1, `${f}: FROM`);
-    for (const i of from) assert.match(i, /^[^:@\s]+:[^@\s]+@sha256:[0-9a-f]{64}$/, `${f}: ${i} without version or without digest`);
+    const lines = [...read(f).matchAll(/^FROM\s+(\S+)(?:\s+AS\s+(\S+))?/gim)];
+    assert.ok(lines.length >= 1, `${f}: FROM`);
+    const stages = new Set();
+    for (const [, i, as] of lines) {
+      // A FROM that names an earlier stage of the same Dockerfile pulls nothing.
+      if (!stages.has(i)) assert.match(i, /^[^:@\s]+:[^@\s]+@sha256:[0-9a-f]{64}$/, `${f}: ${i} without version or without digest`);
+      if (as) stages.add(as);
+    }
   }
 });
 

@@ -1,7 +1,8 @@
 # Checks, tests and publishing of the runner-ci stack. Public repository: everything runs on GitHub-hosted runners (free),
 # never on a runner the owner hosts (the code of a pull request from a fork would run there).
 # - checks: stack tests (node --test), version bump required when the images or the compose change, zizmor;
-# - images: build of both images, isolation and token tests, Trivy (fails on a critical vulnerability with a fix);
+# - images (pull requests): build of both images, isolation and token tests, Trivy (fails on a critical vulnerability
+#   with a fix);
 # - publish: only on main, when VERSION has no tag yet: rebuilds, reruns tests and scan, pushes the images to GHCR
 #   (SBOM, provenance, GitHub attestation), then creates the tag and the GitHub release with the compose and the
 #   .env.example where each image is pinned by its version and digest;
@@ -58,7 +59,8 @@ jobs:
           zizmor --format plain .github/workflows/
 
   images:
-    if: github.event_name != 'schedule'
+    # On pull requests (required check) and by hand; on main, publish builds, tests and scans the image it pushes.
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -87,7 +89,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [checks, images]
+    needs: [checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     concurrency: publish

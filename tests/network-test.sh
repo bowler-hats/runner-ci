@@ -48,6 +48,7 @@ for target in "http://$LAN/" "http://$NEIGHBOR/" "http://$GW/" "http://$HOST/" "
   verdict "proxy $target" "403/*|*/403" "$(job "$target")"
 done
 verdict "proxy public port 22 refused" "403/*|*/403" "$(job -p http://1.1.1.1:22/)"
+verdict "proxy tunnel to public port 80 refused" "403/*|*/403" "$(job -p http://1.1.1.1:80/)"
 echo "== IPv6 in the job (addresses other than lo)"
 if docker exec test-network-repo-1-1 test -e /proc/net/if_inet6; then
   verdict "IPv6 addresses other than lo" 0 "$(docker exec test-network-repo-1-1 awk '$6 != "lo"' /proc/net/if_inet6 | wc -l)"

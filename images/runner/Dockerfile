@@ -1,42 +1,54 @@
-# Image of the self-hosted GitHub Actions runner: official runner image + job tools, installed here once and for all; at
-# runtime, the container has neither useful sudo nor the right to install (no-new-privileges).
-# Base: version and digest bumped together by Renovate (dockerfile manager); Ubuntu 24.04 (the runner's images/Dockerfile,
-# read on 2026-11-30).
-FROM ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300
+# Image of the self-hosted GitHub Actions runner: the official runner files on a plain .NET base, plus the job tools,
+# installed here once and for all; at runtime, the container has no sudo and no right to install (no-new-privileges).
+# Built in stages: the official image only provides the runner folder (pruned), not its Docker engine (the jobs have no
+# Docker) nor its sudo rule. Bases: version and digest bumped together by Renovate (dockerfile manager).
+FROM ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300 AS upstream
 
+# Runner folder kept: the runner, its .NET runtime, and the bundled Node versions as bare binaries (they run the actions
+# that ask for them). Dropped: Alpine builds of Node, Node headers, bundled npm and corepack (the runner never calls them,
+# the jobs install their own Node with setup-node), the Kubernetes container hooks. The signing key of Google's apt
+# repository is fetched here, where curl exists.
+FROM upstream AS runner-files
 USER root
+RUN cd /home/runner \
+ && rm -rf k8s k8s-novolume externals/node*_alpine externals/node*/include \
+ && for d in externals/node*; do \
+      rm -rf "$d/lib/node_modules/npm" "$d/lib/node_modules/corepack" "$d/bin/npm" "$d/bin/npx" "$d/bin/corepack"; done \
+ && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub -o /google-chrome.asc
+
+# Same base as the official image (its images/Dockerfile, read at 2.338.2), without sudo and without the Docker engine.
+FROM mcr.microsoft.com/dotnet/runtime-deps:8.0-noble@sha256:7745316518f2abec3e133889558c2e8d4b616d3ca138db4c5b8c0914a0af3919
+
 ARG DEBIAN_FRONTEND=noninteractive
+ENV RUNNER_MANUALLY_TRAP_SIG=1 \
+    ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=1 \
+    ImageOS=ubuntu24
 
 # Basic job tools: git, jq, curl, python3 (checks), compilation (cargo), gh (release workflows), util-linux (setpriv).
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      git jq curl ca-certificates gnupg unzip xz-utils zstd python3 python3-venv pipx build-essential pkg-config gh util-linux \
- && apt-get upgrade -y \
- && rm -rf /var/lib/apt/lists/*
-
 # Google Chrome stable: verifiers that launch "channel: chrome" (playwright-core), as on ubuntu-latest.
-RUN curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
- && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
-      > /etc/apt/sources.list.d/google-chrome.list \
- && apt-get update && apt-get install -y --no-install-recommends google-chrome-stable fonts-liberation \
- && rm -rf /var/lib/apt/lists/*
-
-# Playwright system dependencies for WebKit and Chromium. The browsers themselves are still downloaded by the job
-# (`playwright install webkit`, without --with-deps: no sudo at runtime).
-# Node: the most recent of those the runner bundles, because Playwright requires Node >= 20 and the image's Ubuntu 24.04 only has
-# 18.19. The runner archive (read at 2.338.2) contains node20, node24 (with npm) and node20_alpine, node24_alpine (musl, no
-# npm): only the nodeNN folders are kept, and a missing npx stops the build.
+# Playwright system dependencies for WebKit and Chromium: the browsers themselves are still downloaded by the job
+# (`playwright install webkit`, without --with-deps: no sudo at runtime). Playwright requires Node >= 20, which the
+# Ubuntu archive does not have: the newest Node bundled with the official image runs it (mounted, not copied).
+# One apt layer, one index download (Playwright refreshes it once more for its own list).
+COPY --from=runner-files /google-chrome.asc /etc/apt/keyrings/google-chrome.asc
 # renovate: datasource=npm depName=playwright
 ARG PLAYWRIGHT_VERSION=1.65.1
-RUN NODE_DIR=$(ls -d /home/runner/externals/node* | grep -E '/node[0-9]+$' | sort -V | tail -n 1) \
- && test -x "$NODE_DIR/bin/npx" \
+RUN --mount=type=bind,from=upstream,source=/home/runner/externals,target=/tmp/externals \
+    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" \
+      > /etc/apt/sources.list.d/google-chrome.list \
  && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      git jq curl ca-certificates gnupg lsb-release unzip xz-utils zstd python3 python3-venv pipx build-essential pkg-config \
+      gh util-linux google-chrome-stable fonts-liberation \
+ && NODE_DIR=$(ls -d /tmp/externals/node* | grep -E '/node[0-9]+$' | sort -V | tail -n 1) \
+ && test -x "$NODE_DIR/bin/npx" \
  && PATH="$NODE_DIR/bin:$PATH" npx -y "playwright@${PLAYWRIGHT_VERSION}" install-deps webkit chromium \
+ && apt-get upgrade -y \
  && rm -rf /var/lib/apt/lists/* /root/.npm \
- && for d in /home/runner/externals/node*; do [ "$d" = "$NODE_DIR" ] && continue; \
-      rm -rf "$d/lib/node_modules/npm" "$d/lib/node_modules/corepack" "$d/bin/npm" "$d/bin/npx" "$d/bin/corepack"; done
-# The older bundled Node keeps only its binary (it runs the actions that ask for it): its npm, which the runner never calls,
-# carries packages with critical fixed vulnerabilities (Trivy gate, tools/trivy.sh).
+ && test ! -e /usr/bin/sudo
+
+# Runner user (uid 1001, as in the official image and the compose tmpfs), without sudo.
+RUN groupadd --gid 1001 runner && useradd --uid 1001 --gid 1001 --create-home --shell /bin/bash runner
 
 # Read-only Rust. The list follows the rust-toolchain.toml files of the served repositories (1.97.0 + wasm32v1-none):
 # a job cannot install another toolchain (read-only RUSTUP_HOME). No Renovate here: a toolchain changes when a served
@@ -51,8 +63,9 @@ RUN curl -fsSL https://sh.rustup.rs | CARGO_HOME=/opt/cargo sh -s -- -y --no-mod
  && chmod -R a+rX /opt/rustup /opt/cargo
 ENV PATH=/opt/cargo/bin:${PATH}
 
-# The runner is copied from the image to an in-memory folder at every start (entrypoint): nothing survives from one job to the next.
-RUN cp -a /home/runner /opt/runner-image
+# The runner folder, copied at every start to an in-memory /home/runner (entrypoint): nothing survives from one job to the
+# next.
+COPY --from=runner-files --chown=1001:1001 /home/runner /opt/runner-image
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
 
 LABEL org.opencontainers.image.source="https://github.com/bowler-hats/runner-ci" \
@@ -60,5 +73,4 @@ LABEL org.opencontainers.image.source="https://github.com/bowler-hats/runner-ci"
       org.opencontainers.image.licenses="NOASSERTION"
 
 # Starts as root long enough to read the token, then switches to the runner user (entrypoint).
-USER root
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

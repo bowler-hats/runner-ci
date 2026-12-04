@@ -15,7 +15,7 @@ x-proxy: &proxy                       # egress environment of the runners, inher
   NODE_USE_ENV_PROXY: "1"             # Node >= 24.5 fetch through the proxy
 
 x-runner: &runner
-  image: ${IMAGE_RUNNER:-ghcr.io/bowler-hats/runner-ci:1.0.0}
+  image: ${IMAGE_RUNNER:-ghcr.io/bowler-hats/runner-ci:1.1.0}
   restart: unless-stopped             # restarts after each job (ephemeral runner), unless deliberately stopped
   read_only: true
   tmpfs:                              # exec: the runner, Node, Chrome and cargo's build.rs run from here
@@ -38,7 +38,7 @@ x-runner: &runner
 
 services:
   egress:                             # egress proxy of the runners: public Internet only (images/egress/squid.conf)
-    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.0.0}
+    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.1.0}
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp, /run, /var/spool/squid, /var/log/squid]

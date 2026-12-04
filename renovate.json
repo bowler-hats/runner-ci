@@ -36,6 +36,7 @@
       "description": "Base images of the runner and the proxy: grouped, every Monday.",
       "matchDepNames": [
         "ghcr.io/actions/actions-runner",
+        "mcr.microsoft.com/dotnet/runtime-deps",
         "ubuntu/squid",
         "playwright"
       ],
