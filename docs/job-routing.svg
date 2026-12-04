@@ -2,9 +2,9 @@
 <style>
 svg{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 .box{fill:#fff;stroke:#cfdbe8}.box.a{stroke:#0a5a92}.box.g{stroke:#17693f}
-text{fill:#0b2239}.f{fill:#4f6781}.g{fill:#17693f}.ln{stroke:#0a5a92;fill:none}.ha{fill:#0a5a92}
+text{fill:#0b2239}text.f{fill:#4f6781}text.g{fill:#17693f}.ln{stroke:#0a5a92;fill:none}.ha{fill:#0a5a92}
 @media (prefers-color-scheme:dark){.box{fill:#0c2640;stroke:#1f3d5b}.box.a{stroke:#7fd4ff}.box.g{stroke:#7ee8a6}
-text{fill:#e9f2fb}.f{fill:#93b4d2}.g{fill:#7ee8a6}.ln{stroke:#7fd4ff}.ha{fill:#7fd4ff}}
+text{fill:#e9f2fb}text.f{fill:#93b4d2}text.g{fill:#7ee8a6}.ln{stroke:#7fd4ff}.ha{fill:#7fd4ff}}
 </style>
 <defs><marker id="route-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ha" d="M0,0L10,5L0,10z"/></marker></defs>
 <rect class="box" x="16" y="86" width="190" height="70" rx="9"/>

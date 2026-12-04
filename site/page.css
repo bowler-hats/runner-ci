@@ -32,7 +32,7 @@ pre code{background:none;padding:0}
 figure.diagram{margin:1.2rem 0;background:var(--card);border:1px solid var(--rule);border-radius:.7rem;overflow-x:auto}
 figure.diagram svg{display:block;width:100%;min-width:720px;height:auto}
 .diagram text{fill:var(--ink)}
-.diagram .f{fill:var(--faint)}.diagram .r{fill:var(--bad)}.diagram .a{fill:var(--accent)}.diagram .g{fill:var(--ok)}
+.diagram text.f{fill:var(--faint)}.diagram text.r{fill:var(--bad)}.diagram text.a{fill:var(--accent)}.diagram text.g{fill:var(--ok)}
 .diagram .zone{fill:var(--band);stroke:var(--rule)}
 .diagram .box{fill:var(--card);stroke:var(--rule)}
 .diagram .box.a{stroke:var(--accent)}.diagram .box.r{stroke:var(--bad)}.diagram .box.g{stroke:var(--ok)}
