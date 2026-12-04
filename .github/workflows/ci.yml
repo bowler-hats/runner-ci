@@ -217,6 +217,7 @@ jobs:
           tools/deploy-branch.sh deploy-files "$V"
       - name: Compressed size of the images against the previous release (information, read from GHCR)
         if: steps.v.outputs.publish == 'yes'
+        continue-on-error: true # information only: never fails the publication nor skips the page
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.v.outputs.version }}
