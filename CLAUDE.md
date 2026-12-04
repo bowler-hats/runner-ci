@@ -4,7 +4,7 @@
 
 This repository is public: English only and no personal data (no names, no private repository names, no unrelated project names), including commit messages and pull request bodies. Handover notes in dev/ are in French, each starting with one English line.
 
-- Handover: context in `dev/CONTEXTE.md` (its `Savoir` section first), the only backlog in `dev/AVANCEMENT.md`, checks configured in `passation.conf`. To resume: read those two files, then run `tools/passation.sh --strict` once the tools are installed (RC-5).
+- Handover (mandatory): context in `dev/CONTEXTE.md` (its `Savoir` section first), the only backlog in `dev/AVANCEMENT.md`, checks configured in `passation.conf`. At the start of each session, install the handover tools from the maintainers' skills (`passation.sh --maj-outils`; they are git-ignored, see `dev/CONTEXTE.md`) and run `tools/passation.sh --strict`. Every pull request that bumps `VERSION` brings both notes to that version and closes its backlog lines (`tests/handover.test.mjs` fails otherwise); before each merge, review every open backlog line and run `tools/passation.sh --strict` again.
 - Skills: `passation` (resume, close), `document-versionne` (version, CHANGELOG, repository settings), `docker-compose-security` (compose and `.env.example`).
 - Rules: compose security conventions (hardened compose and `.env.example`, no command on the host, everything from Dockhand) and versioned-document conventions (version, CHANGELOG, repository settings).
 - **Never a self-hosted runner on this repository** (`workflows` test in `tests/compose.test.mjs`); no served repository name or token in the repository (they go in the installation's `.env`).

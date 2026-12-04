@@ -2,9 +2,23 @@
 
 # Registre d'avancement — runner-ci
 
-À jour de l'étiquette **v1.0.0** (04/12/2026).
+À jour de l'étiquette **v1.2.0** (04/12/2026).
 
 Seule liste de ce qui reste à faire, à vérifier, à décider ou à surveiller (skill `passation`). Une ligne ne disparaît jamais : `fait vX.Y.Z`, `abandonné : raison` ou `fusionné → ID`. Priorités : P0 sécurité, P1 casse, P2 fiabilité, P3 confort.
+
+## Carte des fichiers
+
+| Fichier | Rôle |
+|---|---|
+| `dev/AVANCEMENT.md` | source : seule liste de ce qui reste à faire |
+| `dev/CONTEXTE.md` | source : objet, décisions, savoir |
+| `CHANGELOG.md`, `VERSION` | source : versions publiées |
+| `GUIDE.md` | source : guide (blocs générés par `tools/guide.mjs`) |
+| `README.md`, `SECURITY.md`, `CLAUDE.md` | source : présentation, signalement, consignes de session |
+| `docker-compose.yml`, `.env.example`, `images/` | source : la pile publiée |
+| `tools/`, `tests/`, `.github/`, `site/`, `docs/`, `renovate.json`, `package.json`, `package-lock.json`, `passation.conf`, `.gitignore` | source : outillage, contrôles, page web |
+
+## Lignes
 
 | ID | P | Quoi | Statut |
 |---|---|---|---|
@@ -14,11 +28,14 @@ Seule liste de ce qui reste à faire, à vérifier, à décider ou à surveiller
 | RC-2 | P1 | Paquets `runner-ci` et `runner-ci-egress` à passer en public après la première publication (geste du propriétaire, irréversible) | abandonné : déjà publics dès la publication (04/12, pull anonyme accepté) |
 | RC-3 | P2 | Réglages du dépôt : ruleset de `main`, Actions limitées aux actions épinglées, versions immuables, signalement privé de vulnérabilités (gestes du propriétaire) | fait 04/12 (posés et relus) ; Pages en source « GitHub Actions » ajouté pour RC-8 |
 | RC-4 | P2 | Mode « runner d'organisation » : un service et un jeton pour tous les dépôts privés d'une organisation, en gardant le refus des dépôts publics (groupe de runners limité aux privés, runners de dépôt désactivés) | ouverte |
-| RC-5 | P3 | Poser les outils de la skill `outils-versionnement` dans `tools/` à la première reprise (`passation.sh --maj-outils`) | ouverte |
+| RC-5 | P3 | Poser les outils de la skill `outils-versionnement` dans `tools/` à la première reprise (`passation.sh --maj-outils`) | fait 04/12 : demande #9 ; posés à chaque session et ignorés par git (`.gitignore`), le script de référence citant un prénom (CONTEXTE, Décisions) |
 | RC-8 | P2 | Guide tenu à jour mécaniquement : blocs générés de `GUIDE.md` contrôlés par les tests, page web publiée sur GitHub Pages par la CI | fait (demande #2) ; page en ligne en v1.1.0 (job `site` du 04/12, déploiement signalé réussi) |
 | RC-9 | P2 | Audit des images du 04/12 : image du runner allégée (build multi-étage sans le moteur Docker ni la copie de la base), copie de démarrage élaguée, sudo retiré, alertes Trivy des en-têtes du noyau écartées avec justification, image construite une seule fois par fusion, un seul `apt-get update` | fait (v1.1.0, #3) : image compressée 1063 Mo contre 1648 Mo en v1.0.0 (−35 %), 2,81 Go décompressés contre 4,55, copie de démarrage 299 Mo contre 683 ; 0 critique |
 | RC-10 | P3 | Améliorations de l'audit du 04/12 : couches réutilisables d'une version à l'autre, `gh` et rustup épinglés avec empreinte, scanner SBOM épinglé, étiquettes OCI de version, hadolint, `gnupg` sans usage connu dans l'image (clé Chrome en `.asc`), squid avec `email_err_data off` et `USER` explicite | ouverte |
 | RC-11 | P2 | Mise à jour continue : Dockhand suit en pile Git la branche `deploy`, écrite par le job `publish` après chaque publication (`tools/deploy-branch.sh`) ; `deploy` protégé (suppression, réécriture) par le ruleset `deploy` | fait (v1.1.0, #3) : `deploy` écrit par le job publish (524b568), ruleset 28738279 actif |
 | RC-12 | P3 | Contrôle du guide : forme encore admise sans alerte : un fichier téléchargé comme clé apt (cité par `signed-by`) puis copié ailleurs ; le contrôle vise la dérive, pas la malveillance (le dépôt est de confiance) | ouverte |
-| RC-13 | P2 | Seconde passe d'optimisation du 04/12 (regard neuf) : pas de swap, journaux Docker tournants, Node le plus récent seul, arrêt de squid en 1 s, preuves réseau (nom public vers adresse privée, aucune résolution sans proxy), images des tests suivies par Renovate ; reste en amélioration : zstd des images, `/opt/runner-image` en root, `externals` lié plutôt que copié | en cours (demande v1.2.0) |
+| RC-13 | P2 | Seconde passe d'optimisation du 04/12 (regard neuf) : pas de swap, journaux Docker tournants, Node le plus récent seul, arrêt de squid en 1 s, preuves réseau (nom public vers adresse privée, aucune résolution sans proxy), images des tests suivies par Renovate ; reste en amélioration : zstd des images, `/opt/runner-image` en root, `externals` lié plutôt que copié | fait v1.2.0 (#8) : image 1026 Mo compressés ; les trois pistes restantes passent à RC-14 (zstd) et RC-10 |
 | RC-14 | P3 | Job `images` de la CI : 9 min 31 s sur ubuntu-26.04 (04/12), dont un miroir apt lent et ~55 s d'export de Docker 29 ; pistes : cache buildx (`type=gha`), zstd | ouverte |
+| RC-15 | P2 | Passation obligatoire et contrôlée : notes restées à v1.0.0 et RC-13 « en cours » après la publication de v1.2.0, non vus par `passation.sh --strict` (pas de `LIVRABLES` sur ce dépôt squash) ; `tests/handover.test.mjs` refuse en CI des notes en retard sur `VERSION`, `CLAUDE.md` rend la passe obligatoire avant chaque fusion, carte des fichiers ajoutée | fait 04/12 : demande #9 |
+| RC-16 | P2 | Job de choix des dépôts servis (≈ 1 min par passage sur un runner GitHub) : le raccourcir ou envoyer par défaut sur le runner auto-hébergé, avec repli ; mesurer le gain de vitesse réel du runner auto-hébergé face aux runners GitHub | en cours (recherche du 04/12) |
+| RC-17 | P3 | Comparer la pile aux projets tiers de runners auto-hébergés éphémères (ce qu'ils font mieux), et aux protections contre les demandes venues de forks pour servir un dépôt public | en cours (recherche du 04/12) |
