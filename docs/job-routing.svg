@@ -12,7 +12,7 @@ text{fill:#e9f2fb}text.f{fill:#93b4d2}text.g{fill:#7ee8a6}.ln{stroke:#7fd4ff}.ha
 <text x="30" y="136" font-size="13" class="f">of a served repository</text>
 <path class="ln" d="M208 121 L248 121" stroke-width="2" marker-end="url(#route-a)"/>
 <rect class="box a" x="252" y="66" width="250" height="110" rx="9"/>
-<text x="266" y="92" font-size="15" font-weight="700">Job choose (GitHub, ~1 min)</text>
+<text x="266" y="92" font-size="15" font-weight="700">Job choose (ubuntu-slim, ~10 s)</text>
 <text x="266" y="114" font-size="13" class="f">RUNNER_DOCKER is yes?</text>
 <text x="266" y="134" font-size="13" class="f">a docker runner online?</text>
 <text x="266" y="154" font-size="13" class="f">read with RUNNER_STATUS_TOKEN</text>

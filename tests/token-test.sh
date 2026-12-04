@@ -2,7 +2,10 @@
 # Replayable test of the runner-ci stack (token out of reach of the jobs, and network check at startup), on a machine with
 # Docker >= 28 and compose. Launches the real repo-1 service (image, entrypoint, permissions, network) with a dummy token:
 #  A. real entrypoint: the startup network check passes, then GitHub refuses the dummy token and the runner does not register;
-#  B. same service on standby: a job (runner user, environment given by the entrypoint) reads the token nowhere.
+#  A2. organization mode (ORG_1): the same stop, on the read of the runner group; no scope or two scopes: refused at once;
+#  B. same service on standby: a job (runner user, environment given by the entrypoint) reads the token nowhere, and the
+#     job duration cap (watch_job, extracted from the image) kills a job that runs too long, and a runner whose
+#     registration GitHub dropped before any job.
 # Usage: tests/token-test.sh   (IMAGE_RUNNER=<image> IMAGE_EGRESS=<image> to test already built images,
 # otherwise images/ is built here)
 set -uo pipefail
@@ -34,10 +37,25 @@ log=$(docker logs test-token-repo-1-1 2>&1)
 echo "$log" | sed 's/^/    /'
 verdict "startup network check passed" yes "$(yes_no grep -q 'Network: direct egress closed' <<<"$log")"
 verdict "stop announced on refused token (repository read)" yes "$(yes_no grep -q "GitHub refuses the PAT" <<<"$log")"
-verdict "registration not attempted (config.sh never run)" no "$(yes_no grep -q 'runner registration' <<<"$log")"
+verdict "no runner configuration obtained" no "$(yes_no grep -q 'just-in-time configuration received' <<<"$log")"
 verdict "container stopped with failure" 1 "$(docker inspect -f '{{.State.ExitCode}}' test-token-repo-1-1)"
 verdict "token absent from the log" no "$(yes_no grep -q "$PAT_1" <<<"$log")"
 "${C[@]}" rm -f repo-1 >/dev/null 2>&1
+
+echo "== A2. Organization mode, dummy token; then no scope, then two scopes"
+scoped() { # REPO_1 ORG_1: starts repo-1 with that scope, waits for its stop, prints its log
+  REPO_1=$1 ORG_1=$2 "${C[@]}" up -d repo-1 >/dev/null 2>&1 || { echo "repo-1 not started"; return; }
+  for _ in $(seq 30); do [ "$(docker inspect -f '{{.State.Running}}' test-token-repo-1-1)" = false ] && break; sleep 2; done
+  docker logs test-token-repo-1-1 2>&1; "${C[@]}" rm -f repo-1 >/dev/null 2>&1
+}
+log=$(scoped "" test-org); echo "$log" | sed 's/^/    /'
+verdict "organization: stop announced on refused token (runner group read)" yes "$(yes_no grep -q 'runner group "Default" of organization test-org unreadable: GitHub refuses the PAT' <<<"$log")"
+verdict "organization: no runner configuration obtained" no "$(yes_no grep -q 'just-in-time configuration received' <<<"$log")"
+verdict "organization: token absent from the log" no "$(yes_no grep -q "$PAT_1" <<<"$log")"
+log=$(scoped "" ""); echo "$log" | sed 's/^/    /'
+verdict "no scope: refused before any request" yes "$(yes_no grep -q 'set exactly one of REPO_1' <<<"$log")"
+log=$(scoped test/test test-org); echo "$log" | sed 's/^/    /'
+verdict "two scopes: refused before any request" yes "$(yes_no grep -q 'set exactly one of REPO_1' <<<"$log")"
 
 echo "== B. What a job sees (same service, root PID 1 carrying the token)"
 "${C[@]}" run -d --name test-token-job --entrypoint sleep repo-1 600 >/dev/null 2>&1 || { echo "service not started"; exit 2; }
@@ -56,6 +74,46 @@ verdict "a job becomes root (sudo, if it exists in the image)" no "$(yes_no sh -
 verdict "job without possible escalation (NoNewPrivs)" 1 "$(job awk '/^NoNewPrivs:/ {print $2}' /proc/self/status)"
 verdict "job without effective capability (CapEff)" 0000000000000000 "$(job awk '/^CapEff:/ {print $2}' /proc/self/status)"
 verdict "docker exec -u runner reads /proc/1/environ" no "$(yes_no docker exec -u runner test-token-job cat /proc/1/environ)"
+# Job duration cap: watch_job (extracted from the image, run as root like the entrypoint) with a 3 s limit, a stand-in for
+# run.sh and a process named Runner.Worker, both as the runner user.
+watch=$(docker exec test-token-job bash -c '
+  eval "$(sed -n "/^as_runner()/,/; }\$/p" /usr/local/bin/entrypoint.sh)"
+  eval "$(grep "^kill_runner_user()" /usr/local/bin/entrypoint.sh)"
+  eval "$(sed -n "/^watch_job()/,/^}/p" /usr/local/bin/entrypoint.sh)"
+  as_runner sleep 60 & main=$!
+  as_runner bash -c "exec -a Runner.Worker sleep 60" & worker=$!
+  sleep 1; watch_job "$main" 3 1 3600
+  wait "$worker"; echo "worker exit $?"; wait "$main"; echo "main exit $?"' 2>&1)
+echo "$watch" | sed 's/^/    /'
+verdict "duration cap: limit announced" yes "$(yes_no grep -q 'JOB_TIMEOUT_MINUTES' <<<"$watch")"
+verdict "duration cap: job process killed (SIGKILL)" yes "$(yes_no grep -qx 'worker exit 137' <<<"$watch")"
+verdict "duration cap: runner process killed (SIGKILL)" yes "$(yes_no grep -qx 'main exit 137' <<<"$watch")"
+# Registration dropped by GitHub while no job runs (hung listener): the API answers 404 (stand-in), the runner is stopped.
+hung=$(docker exec test-token-job bash -c '
+  eval "$(sed -n "/^as_runner()/,/; }\$/p" /usr/local/bin/entrypoint.sh)"
+  eval "$(grep "^kill_runner_user()" /usr/local/bin/entrypoint.sh)"
+  eval "$(sed -n "/^watch_job()/,/^}/p" /usr/local/bin/entrypoint.sh)"
+  api_status() { echo 404; }; base=/repos/test/test runner_id=1
+  as_runner sleep 60 & main=$!
+  watch_job "$main" 3600 1 2
+  wait "$main"; echo "main exit $?"' 2>&1)
+echo "$hung" | sed 's/^/    /'
+verdict "registration gone, no job: stop announced" yes "$(yes_no grep -q 'no longer registered' <<<"$hung")"
+verdict "registration gone, no job: runner killed" yes "$(yes_no grep -qx 'main exit 137' <<<"$hung")"
+# End-of-life date of the runner version passed while it waits for a job (stand-in answers): stopped and removed.
+old_version=$(docker exec test-token-job bash -c '
+  eval "$(sed -n "/^as_runner()/,/; }\$/p" /usr/local/bin/entrypoint.sh)"
+  eval "$(grep "^kill_runner_user()" /usr/local/bin/entrypoint.sh)"
+  eval "$(sed -n "/^watch_job()/,/^}/p" /usr/local/bin/entrypoint.sh)"
+  api_status() { echo 200; }; eol_state() { echo "passed 2026-01-01T00:00:00Z"; }; api() { echo "api $1 $2" >> /tmp/api-calls; }
+  base=/repos/test/test runner_id=7 version=2.0.0
+  as_runner sleep 60 & main=$!
+  watch_job "$main" 3600 1 2
+  wait "$main"; echo "main exit $?"; cat /tmp/api-calls' 2>&1)
+echo "$old_version" | sed 's/^/    /'
+verdict "end-of-life passed, no job: stop announced" yes "$(yes_no grep -q 'past its end-of-life date' <<<"$old_version")"
+verdict "end-of-life passed, no job: runner killed" yes "$(yes_no grep -qx 'main exit 137' <<<"$old_version")"
+verdict "end-of-life passed, no job: registration removed" yes "$(yes_no grep -qx 'api DELETE /repos/test/test/actions/runners/7' <<<"$old_version")"
 docker rm -f test-token-job >/dev/null 2>&1; "${C[@]}" down -v >/dev/null 2>&1
 
 echo "== C. Counter-tests: the startup check stops a badly isolated runner"

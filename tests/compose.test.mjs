@@ -99,13 +99,21 @@ test('public repository: no served repository name or token in the stack files',
   }
 });
 
-test('entrypoint: refuses a public repository, checked before the registration token', () => {
-  const guard = entrypoint.indexOf('api GET "" ".private | tostring"');
-  const registration = entrypoint.indexOf('/actions/runners/registration-token');
-  assert.ok(guard > 0 && registration > guard, 'read of "private" expected before the registration token request');
-  assert.match(entrypoint, /\[ "\$private" = true \] \|\|/, 'only "true" lets it through');
-  assert.match(entrypoint, /--ephemeral/);
+test('entrypoint: refuses a public repository or an open runner group before any runner configuration', () => {
+  const guard = entrypoint.indexOf('api GET "$base" ".private | tostring"');
+  const group = entrypoint.indexOf('[ "$public" = false ]');
+  const configuration = entrypoint.indexOf('/actions/runners/generate-jitconfig');
+  assert.ok(guard > 0 && group > guard && configuration > group, 'repository visibility and runner group read before the configuration request');
+  assert.match(entrypoint, /\[ "\$private" = true \] \|\|/, 'repository: only "true" lets it through');
+  assert.match(entrypoint, /\[ "\$public" = false \] \|\|/, 'organization: only a group closed to public repositories lets it through');
+  assert.doesNotMatch(entrypoint, /registration-token|config\.sh/, 'just-in-time configuration only (one runner, one job)');
+  assert.match(entrypoint, /\.\/run\.sh --jitconfig/);
   assert.match(entrypoint, /setpriv --reuid=runner --regid=runner --init-groups --reset-env/);
+  assert.match(entrypoint, /ACTIONS_RUNNER_HOOK_JOB_STARTED=\/usr\/local\/bin\/job-started\.sh/, 'job-started hook set in the runner environment');
+  assert.match(entrypoint, /watch_job "\$pid" \$\(\( timeout_minutes \* 60 \)\)/, 'job duration cap armed');
+  assert.match(entrypoint, /RUNNER_CI_HOOK=1/, 'marker the hook requires (its settings reached it)');
+  const eol = entrypoint.indexOf('/actions/runners/deprecations/');
+  assert.ok(eol > group && eol < configuration, 'runner end-of-life date read before the configuration request (no self-update)');
 });
 
 test('images: bases pinned by version and digest', () => {
