@@ -4,7 +4,8 @@
 #  A. real entrypoint: the startup network check passes, then GitHub refuses the dummy token and the runner does not register;
 #  A2. organization mode (ORG_1): the same stop, on the read of the runner group; no scope or two scopes: refused at once;
 #  B. same service on standby: a job (runner user, environment given by the entrypoint) reads the token nowhere, and the
-#     job duration cap (watch_job, extracted from the image) kills a job that runs too long.
+#     job duration cap (watch_job, extracted from the image) kills a job that runs too long, and a runner whose
+#     registration GitHub dropped before any job.
 # Usage: tests/token-test.sh   (IMAGE_RUNNER=<image> IMAGE_EGRESS=<image> to test already built images,
 # otherwise images/ is built here)
 set -uo pipefail
@@ -77,15 +78,28 @@ verdict "docker exec -u runner reads /proc/1/environ" no "$(yes_no docker exec -
 # run.sh and a process named Runner.Worker, both as the runner user.
 watch=$(docker exec test-token-job bash -c '
   eval "$(sed -n "/^as_runner()/,/; }\$/p" /usr/local/bin/entrypoint.sh)"
+  eval "$(grep "^kill_runner_user()" /usr/local/bin/entrypoint.sh)"
   eval "$(sed -n "/^watch_job()/,/^}/p" /usr/local/bin/entrypoint.sh)"
   as_runner sleep 60 & main=$!
   as_runner bash -c "exec -a Runner.Worker sleep 60" & worker=$!
-  sleep 1; watch_job "$main" 3 1
+  sleep 1; watch_job "$main" 3 1 3600
   wait "$worker"; echo "worker exit $?"; wait "$main"; echo "main exit $?"' 2>&1)
 echo "$watch" | sed 's/^/    /'
 verdict "duration cap: limit announced" yes "$(yes_no grep -q 'JOB_TIMEOUT_MINUTES' <<<"$watch")"
 verdict "duration cap: job process killed (SIGKILL)" yes "$(yes_no grep -qx 'worker exit 137' <<<"$watch")"
 verdict "duration cap: runner process killed (SIGKILL)" yes "$(yes_no grep -qx 'main exit 137' <<<"$watch")"
+# Registration dropped by GitHub while no job runs (hung listener): the API answers 404 (stand-in), the runner is stopped.
+hung=$(docker exec test-token-job bash -c '
+  eval "$(sed -n "/^as_runner()/,/; }\$/p" /usr/local/bin/entrypoint.sh)"
+  eval "$(grep "^kill_runner_user()" /usr/local/bin/entrypoint.sh)"
+  eval "$(sed -n "/^watch_job()/,/^}/p" /usr/local/bin/entrypoint.sh)"
+  api_status() { echo 404; }; base=/repos/test/test runner_id=1
+  as_runner sleep 60 & main=$!
+  watch_job "$main" 3600 1 2
+  wait "$main"; echo "main exit $?"' 2>&1)
+echo "$hung" | sed 's/^/    /'
+verdict "registration gone, no job: stop announced" yes "$(yes_no grep -q 'no longer registered' <<<"$hung")"
+verdict "registration gone, no job: runner killed" yes "$(yes_no grep -qx 'main exit 137' <<<"$hung")"
 docker rm -f test-token-job >/dev/null 2>&1; "${C[@]}" down -v >/dev/null 2>&1
 
 echo "== C. Counter-tests: the startup check stops a badly isolated runner"

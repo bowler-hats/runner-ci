@@ -29,8 +29,8 @@ x-runner: &runner
   read_only: true
   tmpfs:                              # exec: the runner, Node, Chrome and cargo's build.rs run from here
     # The tmpfs mounts (and shm_size) count towards the memory limit (4 + 1 + 1 GB leave at least 1 GB to processes under 7 GB).
-    # Measured on a Rust + Playwright project: up to ~2.4 GB with the runner copy of 1.0.0 (0.7 GB, pruned since); a runner
-    # update at start (GUIDE, section 7) adds a second runner (~0.7 GB) until the image catches up: 4 GB covers both.
+    # Measured on a Rust + Playwright project: up to ~2.4 GB with the runner copy of 1.0.0 (0.7 GB, pruned since); the
+    # just-in-time runner never downloads an update (GUIDE, section 7). 4 GB kept until measured on the host.
     - /tmp:exec,size=${TMP_SIZE:-1g}
     - /home/runner:exec,uid=1001,gid=1001,mode=0755,size=${WORK_SIZE:-4g}
   cap_drop: [ALL]

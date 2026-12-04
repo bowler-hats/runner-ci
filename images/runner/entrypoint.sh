@@ -31,6 +31,14 @@ api() {   # api METHOD path jq-filter [JSON body file] ; return code: that of cu
   rm -rf "$d"
   return "$r"
 }
+# HTTP status only (no body): api_status path
+api_status() {
+  local d; d=$(mktemp -d)
+  printf 'Authorization: Bearer %s\n' "$PAT" > "$d/h"
+  curl -sS -o /dev/null -w '%{http_code}' -H @"$d/h" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+    "https://api.github.com$1" 2>/dev/null || true
+  rm -rf "$d"
+}
 # Environment of the runner and the jobs: only what follows (egress through the stack's proxy included, and the three ENV
 # of the official image, images/Dockerfile of the runner), never the PAT. The job-started hook (job-started.sh, in the image)
 # runs before every job and refuses a public repository, a pull request from a fork and, when ALLOWED_ACTORS is set, any
@@ -40,7 +48,8 @@ as_runner() { setpriv --reuid=runner --regid=runner --init-groups --reset-env --
   http_proxy="${http_proxy:-}" https_proxy="${https_proxy:-}" HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" \
   no_proxy="${no_proxy:-}" NO_PROXY="${NO_PROXY:-}" NODE_USE_ENV_PROXY="${NODE_USE_ENV_PROXY:-}" \
   RUNNER_MANUALLY_TRAP_SIG="${RUNNER_MANUALLY_TRAP_SIG:-}" ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT="${ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT:-}" \
-  ImageOS="${ImageOS:-}" ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/bin/job-started.sh ALLOWED_ACTORS="${ALLOWED_ACTORS:-}" "$@"; }
+  ImageOS="${ImageOS:-}" ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/bin/job-started.sh ALLOWED_ACTORS="${ALLOWED_ACTORS:-}" \
+  RUNNER_CI_HOOK=1 "$@"; }
 
 # Stop requested (docker stop): stop the runner (CAP_KILL: it runs under another uid), then unregister it (a just-in-time
 # runner that took its job is removed by GitHub; one stopped before its job is deleted here).
@@ -53,15 +62,24 @@ trap on_stop TERM INT
 
 # Job duration cap: once a job runs (a Runner.Worker process exists), the runner and every process of the runner user are
 # killed after LIMIT seconds; GitHub then fails the job (runner lost) and Docker restarts the container fresh.
-# watch_job PID LIMIT_SECONDS POLL_SECONDS
+# Before that, every CHECK seconds, the registration is read: gone (404) while no job runs means GitHub dropped this
+# runner (a listener that took a job and hangs without starting it, actions/runner#4855): stopped the same way.
+# watch_job PID LIMIT_SECONDS POLL_SECONDS CHECK_SECONDS
+kill_runner_user() { local p; for p in /proc/[0-9]*; do [ "$(stat -c %u "$p" 2>/dev/null)" = 1001 ] && kill -KILL "${p#/proc/}" 2>/dev/null || true; done; }
 watch_job() {
-  local start="" p
+  local start="" checked=$SECONDS
   while kill -0 "$1" 2>/dev/null; do
     if [ -z "$start" ] && grep -qsa 'Runner\.Worker' /proc/[0-9]*/cmdline; then start=$SECONDS; fi
     if [ -n "$start" ] && (( SECONDS - start >= $2 )); then
       echo "Job running for more than $(( $2 / 60 )) min (JOB_TIMEOUT_MINUTES): stopping the runner and the job" >&2
-      for p in /proc/[0-9]*; do [ "$(stat -c %u "$p" 2>/dev/null)" = 1001 ] && kill -KILL "${p#/proc/}" 2>/dev/null; done
-      return 0
+      kill_runner_user; return 0
+    fi
+    if [ -z "$start" ] && (( SECONDS - checked >= $4 )); then
+      checked=$SECONDS
+      if [ "$(api_status "$base/actions/runners/$runner_id")" = 404 ]; then
+        echo "Runner no longer registered on GitHub and no job started: stopping it (restarted fresh)" >&2
+        kill_runner_user; return 0
+      fi
     fi
     sleep "$3"
   done
@@ -121,6 +139,32 @@ else
   [ "$public" = false ] || { echo "runner group \"$group\" of $scope allows public repositories ($public): a self-hosted runner never serves a public repository: stopping" >&2; exit 1; }
 fi
 
+# Fresh runner folder: /home/runner is a tmpfs owned by the runner user (without CAP_CHOWN or CAP_DAC_OVERRIDE, root
+# cannot write there: the copy is done as runner).
+as_runner sh -c 'cp -a /opt/runner-image/. /home/runner/ && mkdir -p /home/runner/cargo /home/runner/_work'
+
+# Runner version: a just-in-time runner never updates itself (its configuration disables it), so the image must follow
+# GitHub's releases (Renovate, then a release of this stack). Past the date GitHub gives for this version, no job reaches
+# it: the runner is then not registered at all, so the served repositories fall back to GitHub's runners; before that
+# date, it is printed at every start. The check waits one hour before stopping (Docker restarts the container).
+version=$(as_runner /home/runner/bin/Runner.Listener --version 2>/dev/null | tr -d '\r' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+if [ -z "$version" ]; then
+  echo "runner version unreadable (bin/Runner.Listener --version): end-of-life date not checked" >&2
+elif eol=$(api GET "$base/actions/runners/deprecations/$version" '.runtime_deprecates_at // "none"' 2>/dev/null); then
+  eol_s=$(date -d "$eol" +%s 2>/dev/null || true)
+  if [ "$eol" != none ] && [ -z "$eol_s" ]; then
+    echo "end-of-life date of runner $version unreadable ($eol): not checked" >&2
+  elif [ "$eol" != none ]; then
+    if (( eol_s <= $(date +%s) )); then
+      echo "runner $version no longer receives jobs since $eol (GitHub): a new release of this stack is needed; not registering, retry in 1 h" >&2
+      sleep 3600 & wait $! || true; exit 1
+    fi
+    echo "WARNING runner $version receives jobs until $eol (GitHub): merge the runner bump and release this stack before then" >&2
+  fi
+else
+  echo "end-of-life date of runner $version unreadable (deprecations endpoint): not checked" >&2
+fi
+
 # Just-in-time configuration: valid for this runner and one job; an unused one is removed by GitHub. Unique name (the
 # container keeps its hostname from one job to the next).
 name="${RUNNER_PREFIX:-docker}-${short}-$(hostname)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
@@ -132,17 +176,13 @@ read -r runner_id jit < <(api POST "$base/actions/runners/generate-jitconfig" '"
 rm -f "$body"
 [[ "$runner_id" =~ ^[0-9]+$ && -n "${jit:-}" ]] || { echo "unexpected answer to the runner configuration request: stopping" >&2; exit 1; }
 
-# Fresh runner folder: /home/runner is a tmpfs owned by the runner user (without CAP_CHOWN or CAP_DAC_OVERRIDE, root
-# cannot write there: the copy is done as runner).
-as_runner sh -c 'cp -a /opt/runner-image/. /home/runner/ && mkdir -p /home/runner/cargo /home/runner/_work'
-
 # The configuration holds this runner's credentials, as the .credentials file of a classically registered runner does:
 # readable by the runner user, hence by its job, and worthless once the job is done.
 cd /home/runner
 echo "Runner $name ($scope, group id $group_id, label docker): just-in-time configuration received"
 as_runner ./run.sh --jitconfig "$jit" & pid=$!
 unset jit
-watch_job "$pid" $(( timeout_minutes * 60 )) 15 &
+watch_job "$pid" $(( timeout_minutes * 60 )) 15 300 &
 set +e; wait "$pid"; rc=$?; set -e
 kill "$!" 2>/dev/null || true
 exit "$rc"

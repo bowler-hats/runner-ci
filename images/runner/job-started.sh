@@ -3,8 +3,13 @@
 # runner user, with the job's GITHUB_* variables; a non-zero exit fails the job before its first step. It lives in the
 # image, so a workflow cannot change it. Refused: a public repository, a pull request (or a run triggered by one) coming
 # from another repository, such as a fork, and, when ALLOWED_ACTORS is set (comma-separated logins), any other actor.
+# Not covered: a workflow started by a comment or a check on a fork's pull request runs the default branch's code
+# (it passes here unless ALLOWED_ACTORS filters the commenter); such a workflow must not check out the fork's code.
 set -uo pipefail
 refuse() { echo "::error title=runner-ci::job refused by the runner: $*"; exit 1; }
+# The runner's settings (ALLOWED_ACTORS) come through its environment: without the marker the entrypoint sets beside them,
+# the filter could be silently off, so the job is refused.
+[ "${RUNNER_CI_HOOK:-}" = 1 ] || refuse "runner settings missing from the hook's environment (RUNNER_CI_HOOK)"
 event=${GITHUB_EVENT_PATH:-}
 [ -r "$event" ] || refuse "event payload unreadable (GITHUB_EVENT_PATH)"
 field() { jq -r "$1 // empty" "$event" 2>/dev/null; }
@@ -24,7 +29,7 @@ if jq -e '.workflow_run' "$event" >/dev/null 2>&1; then
 fi
 if [ -n "${ALLOWED_ACTORS:-}" ]; then
   for actor in "${GITHUB_ACTOR:-}" "${GITHUB_TRIGGERING_ACTOR:-${GITHUB_ACTOR:-}}"; do
-    [[ ",${ALLOWED_ACTORS// /}," == *",$actor,"* ]] || refuse "actor \"${actor:-unknown}\" not in ALLOWED_ACTORS"
+    [ -n "$actor" ] && [[ ",${ALLOWED_ACTORS// /}," == *",$actor,"* ]] || refuse "actor \"${actor:-unknown}\" not in ALLOWED_ACTORS"
   done
 fi
 echo "runner-ci: job accepted (${GITHUB_EVENT_NAME:-event} by ${GITHUB_ACTOR:-?} on ${GITHUB_REPOSITORY:-$repo})"

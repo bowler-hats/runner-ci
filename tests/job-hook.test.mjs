@@ -12,7 +12,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-hook-'));
 const run = (event, env = {}) => {
   const file = path.join(dir, `${Math.random()}.json`);
   fs.writeFileSync(file, JSON.stringify(event));
-  const r = spawnSync('bash', [hook], { encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_EVENT_PATH: file, GITHUB_ACTOR: 'alice', ...env } });
+  const r = spawnSync('bash', ['-e', hook], { encoding: 'utf8', env: { PATH: process.env.PATH, RUNNER_CI_HOOK: '1', GITHUB_EVENT_PATH: file, GITHUB_ACTOR: 'alice', ...env } });
   return { code: r.status, out: r.stdout + r.stderr };
 };
 const repo = { full_name: 'acme/app', private: true };
@@ -47,6 +47,19 @@ test('actors: any actor when ALLOWED_ACTORS is empty, only the listed ones other
 });
 
 test('refused: unreadable event payload', () => {
-  const r = spawnSync('bash', [hook], { encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_EVENT_PATH: '/nonexistent' } });
+  const r = spawnSync('bash', ['-e', hook], { encoding: 'utf8', env: { PATH: process.env.PATH, RUNNER_CI_HOOK: '1', GITHUB_EVENT_PATH: '/nonexistent' } });
   assert.equal(r.status, 1);
+});
+
+test('refused: runner settings missing from the environment (filter would be off)', () => {
+  const r = run({ repository: repo }, { RUNNER_CI_HOOK: '' });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /runner settings missing/);
+});
+
+test('actors: a trailing comma admits no empty actor; a comment on a fork pull request is filtered by actor', () => {
+  assert.equal(run({ repository: repo }, { ALLOWED_ACTORS: 'alice,', GITHUB_ACTOR: '' }).code, 1);
+  const comment = { repository: repo, issue: { pull_request: { url: 'https://api.github.com/repos/acme/app/pulls/1' } }, comment: { body: '/run' } };
+  assert.equal(run(comment, { ALLOWED_ACTORS: 'alice', GITHUB_ACTOR: 'mallory' }).code, 1);
+  assert.equal(run(comment, { ALLOWED_ACTORS: 'alice' }).code, 0);
 });
