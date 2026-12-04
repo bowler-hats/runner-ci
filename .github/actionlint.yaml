@@ -1,0 +1,5 @@
+# actionlint 1.7.12 (latest on 2026-12-04) does not list the GitHub-hosted label ubuntu-26.04 yet (generally available
+# since 2026-09-17). Declared here only so that actionlint accepts it: this repository never uses a self-hosted runner.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04

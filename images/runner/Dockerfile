@@ -4,14 +4,17 @@
 # Docker) nor its sudo rule. Bases: version and digest bumped together by Renovate (dockerfile manager).
 FROM ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300 AS upstream
 
-# Runner folder kept: the runner, its .NET runtime, and the bundled Node versions as bare binaries (they run the actions
-# that ask for them). Dropped: Alpine builds of Node, Node headers, bundled npm and corepack (the runner never calls them,
-# the jobs install their own Node with setup-node), the Kubernetes container hooks. The signing key of Google's apt
+# Runner folder kept: the runner, its .NET runtime, and the newest bundled Node as a bare binary (it runs every JavaScript
+# action: node12/16/20 actions run on Node 24 since June 2026, Node 20 removed from GitHub's runners on 2026-09-23, and
+# the runner's own Node use is on Node 24 since 2.338.0). Dropped: older bundled Node versions, Alpine builds of Node,
+# Node headers, bundled npm and corepack (the runner never calls them, the jobs install their own Node with setup-node),
+# the Kubernetes container hooks. The signing key of Google's apt
 # repository is fetched here, where curl exists.
 FROM upstream AS runner-files
 USER root
 RUN cd /home/runner \
  && rm -rf k8s k8s-novolume externals/node*_alpine externals/node*/include \
+ && ls -d externals/node[0-9]* | sort -V | head -n -1 | xargs -r rm -rf \
  && for d in externals/node*; do \
       rm -rf "$d/lib/node_modules/npm" "$d/lib/node_modules/corepack" "$d/bin/npm" "$d/bin/npx" "$d/bin/corepack"; done \
  && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub -o /google-chrome.asc

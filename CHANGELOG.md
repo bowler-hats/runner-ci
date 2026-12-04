@@ -2,6 +2,10 @@
 
 # v1.x — Self-hosted GitHub Actions runner stack, published as ready-made images pinned by version and digest.
 
+## v1.2.0 (2026-12-04)
+
+Runners without swap and with rotated logs, so neither a job nor the runner's verbose log reaches the host's disk, and only the newest bundled Node (Node 20 is gone from GitHub's runners), which lightens each job's start by a third; the proxy now stops in one second. The network test also proves that a public name pointing to a private address is refused and that jobs cannot resolve names without the proxy.
+
 ## v1.1.0 (2026-12-04)
 
 Lighter, tighter runner image: official runner files on the plain .NET base, without the unused Docker engine, the sudo rule, Node headers, Alpine builds or bundled npm, in one apt layer; the proxy only tunnels to port 443 and Trivy leaves out the kernel headers. The CI now writes the pinned compose of each release on the deploy branch, which a Dockhand Git stack follows: the stack updates itself, nothing to paste, with 4 GB of work folder and 7 GB of memory per runner by default.

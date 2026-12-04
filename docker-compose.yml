@@ -5,6 +5,9 @@
 # (personal account: a runner registers on a single repository). Each runner is ephemeral: one job, then Docker restarts
 # it fresh. Step by step: GUIDE.md.
 
+x-logging: &logging                   # Docker's "local" driver: rotated and compressed (5 files of 20 MB), host disk bounded
+  driver: local
+
 x-proxy: &proxy                       # egress environment of the runners, inherited by the runner and every job
   http_proxy: http://egress:3128
   https_proxy: http://egress:3128
@@ -15,7 +18,7 @@ x-proxy: &proxy                       # egress environment of the runners, inher
   NODE_USE_ENV_PROXY: "1"             # Node >= 24.5 fetch through the proxy
 
 x-runner: &runner
-  image: ${IMAGE_RUNNER:-ghcr.io/bowler-hats/runner-ci:1.1.0}
+  image: ${IMAGE_RUNNER:-ghcr.io/bowler-hats/runner-ci:1.2.0}
   restart: unless-stopped             # restarts after each job (ephemeral runner), unless deliberately stopped
   read_only: true
   tmpfs:                              # exec: the runner, Node, Chrome and cargo's build.rs run from here
@@ -33,13 +36,15 @@ x-runner: &runner
     - no-new-privileges:true          # after switching to runner: no capability, sudo ineffective
   pids_limit: ${PIDS_MAX:-2048}       # a verifier's browser + Rust compilation
   mem_limit: ${MEMORY_MAX:-7g}        # tmpfs and shm included: compare with the host's RAM (GUIDE, prerequisites)
+  memswap_limit: ${MEMORY_MAX:-7g}    # same value as the memory limit: no swap, so nothing of a job (code, secrets, caches) reaches the host's disk
   cpus: ${CPU_MAX:-3}
   shm_size: 1g                        # Chrome (64 MB by default: crashes)
   depends_on: [egress]
+  logging: *logging                   # the runner prints its whole diagnostic log (ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT)
 
 services:
   egress:                             # egress proxy of the runners: public Internet only (images/egress/squid.conf)
-    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.1.0}
+    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.2.0}
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp, /run, /var/spool/squid, /var/log/squid]
@@ -48,6 +53,8 @@ services:
       - no-new-privileges:true
     pids_limit: 256
     mem_limit: 256m
+    memswap_limit: 256m
+    logging: *logging                 # one access log line per request
     networks: [runners-1, runners-2, egress]
 
   repo-1:

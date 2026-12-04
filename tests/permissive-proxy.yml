@@ -1,4 +1,4 @@
 # Overlay of token-test.sh (counter-test): proxy that lets everything through, local network included.
 services:
   egress:
-    entrypoint: ["/bin/sh", "-c", "printf 'http_port 3128\\nhttp_access allow all\\npid_filename none\\ncache deny all\\ncache_mem 0 MB\\naccess_log stdio:/dev/stdout\\ncache_log stdio:/dev/stderr\\ncoredump_dir /tmp\\npinger_enable off\\n' > /tmp/p.conf && exec /usr/sbin/squid-gnutls -N -f /tmp/p.conf"]
+    entrypoint: ["/bin/sh", "-c", "printf 'http_port 3128\\nhttp_access allow all\\npid_filename none\\ncache deny all\\ncache_mem 0 MB\\naccess_log stdio:/dev/stdout\\ncache_log stdio:/dev/stderr\\ncoredump_dir /tmp\\npinger_enable off\\nshutdown_lifetime 1 seconds\\n' > /tmp/p.conf && exec /usr/sbin/squid-gnutls -N -f /tmp/p.conf"]

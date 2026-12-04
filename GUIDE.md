@@ -3,7 +3,7 @@
 `runner-ci` stack: one runner per served private repository, ephemeral (one job, then it restarts fresh). The jobs it takes no longer consume the account's Actions quota; those left on `ubuntu-latest` still do.
 
 <!-- BEGIN GENERATED: version -->
-This guide describes version **1.1.0** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.1.0` and `ghcr.io/bowler-hats/runner-ci-egress:1.1.0`. The compose attached to the [release v1.1.0](https://github.com/bowler-hats/runner-ci/releases/tag/v1.1.0) pins them by digest.
+This guide describes version **1.2.0** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.2.0` and `ghcr.io/bowler-hats/runner-ci-egress:1.2.0`. The compose attached to the [release v1.2.0](https://github.com/bowler-hats/runner-ci/releases/tag/v1.2.0) pins them by digest.
 <!-- END GENERATED: version -->
 
 ![Architecture: private repositories on GitHub, runner-ci stack on a Docker host, egress proxy, local network closed](docs/architecture.svg)
@@ -26,7 +26,7 @@ Both images are built by this repository's CI from `images/`; the runner has no 
 | `runner-ci-egress` | Copied file | `squid.conf` to `/etc/squid/egress.conf` |
 <!-- END GENERATED: images -->
 
-The runner also keeps the Node versions bundled with the official runner image, as bare binaries (no npm, npx or corepack) for the actions that ask for them; a job that needs npm installs its own Node.
+The runner also keeps the newest Node bundled with the official runner image, as a bare binary (no npm, npx or corepack): every JavaScript action runs on it, including those that declare `node20` or older, as on GitHub's runners since Node 20 was removed (2026-09-23). A job that needs npm installs its own Node.
 
 ## 0. Prerequisites
 
@@ -66,8 +66,8 @@ Variables of the Dockhand stack. Only `REPO_1` and `PAT_1` are required; every o
 | `REPO_2` | empty | Private repository served by the second service (profile `second`, section 6). |
 | `PAT_2` | empty | Fine-grained token of `REPO_2`. |
 | `COMPOSE_PROFILES` | empty | `second` turns the second service on. |
-| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.1.0` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
-| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.1.0` | Proxy image, pinned likewise; set only to roll back. |
+| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.2.0` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
+| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.2.0` | Proxy image, pinned likewise; set only to roll back. |
 | `RUNNER_PREFIX` | `docker` | Start of the runner names, `<prefix>-<repo>-<container>`; the label stays `docker`. |
 | `RUNNERS_1` | `1` | Number of runners of the first repository; above 1, they can reach each other. |
 | `RUNNERS_2` | `1` | Number of runners of the second repository. |

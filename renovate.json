@@ -63,6 +63,12 @@
       "enabled": false
     }
   ],
+  "docker-compose": {
+    "managerFilePatterns": [
+      "/(^|/)(?:docker-)?compose[^/]*\\.ya?ml$/",
+      "/^tests/[^/]+\\.ya?ml$/"
+    ]
+  },
   "pip-compile": {
     "managerFilePatterns": [
       "/^\\.github/zizmor-requirements\\.txt$/"
