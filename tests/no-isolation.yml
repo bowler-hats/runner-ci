@@ -1,0 +1,4 @@
+# Overlay of token-test.sh (counter-test): internal runners network but without the isolated mode, as under Docker < 28.
+networks:
+  runners-1:
+    driver_opts: !reset {}

@@ -1,0 +1,5 @@
+# Overlay of token-test.sh (counter-test): ordinary runners network, with a route to the outside.
+networks:
+  runners-1:
+    internal: false
+    driver_opts: !reset {}

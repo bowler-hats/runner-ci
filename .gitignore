@@ -1,0 +1,4 @@
+.DS_Store
+dist/
+trivy-sarif/
+node_modules/

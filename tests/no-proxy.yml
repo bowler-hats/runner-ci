@@ -1,0 +1,8 @@
+# Overlay of token-test.sh (counter-test): runner with no proxy declared, hence without the local network refusal.
+services:
+  repo-1:
+    environment:
+      http_proxy: ""
+      HTTP_PROXY: ""
+      https_proxy: ""
+      HTTPS_PROXY: ""

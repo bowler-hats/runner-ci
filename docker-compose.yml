@@ -1,0 +1,84 @@
+# Self-hosted GitHub Actions runners for private repositories, to deploy as a Dockhand stack with its .env (.env.example).
+# Nothing to install on the host or to build: both images are published by this repository (the compose attached to each
+# GitHub release pins them by version and digest), the token comes from the .env, the local network is closed by Docker
+# (runners on an internal network per repository, egress through the "egress" proxy). One service per served repository
+# (personal account: a runner registers on a single repository). Each runner is ephemeral: one job, then Docker restarts
+# it fresh. Step by step: GUIDE.md.
+
+x-proxy: &proxy                       # egress environment of the runners, inherited by the runner and every job
+  http_proxy: http://egress:3128
+  https_proxy: http://egress:3128
+  HTTP_PROXY: http://egress:3128
+  HTTPS_PROXY: http://egress:3128
+  no_proxy: localhost,127.0.0.1,::1
+  NO_PROXY: localhost,127.0.0.1,::1
+  NODE_USE_ENV_PROXY: "1"             # Node >= 24.5 fetch through the proxy
+
+x-runner: &runner
+  image: ${IMAGE_RUNNER:-ghcr.io/bowler-hats/runner-ci:1.0.0}
+  restart: unless-stopped             # restarts after each job (ephemeral runner), unless deliberately stopped
+  read_only: true
+  tmpfs:                              # exec: the runner, Node, Chrome and cargo's build.rs run from here
+    # The tmpfs mounts (and shm_size) count towards the memory limit (3 + 1 + 1 GB leave at least 1 GB to processes under 6 GB).
+    # Measured on a Rust + Playwright project: runner 0.7 GB + repository 0.1 + contract target ~ 1.1 + cargo registry 0.2 ~ 2.1 GB.
+    - /tmp:exec,size=${TMP_SIZE:-1g}
+    - /home/runner:exec,uid=1001,gid=1001,mode=0755,size=${WORK_SIZE:-3g}
+  cap_drop: [ALL]
+  cap_add:                            # exception to cap_drop ALL, needed by the entrypoint only
+    - SETUID                          # switch from root (reading the token) to the runner user
+    - SETGID
+    - KILL                            # stop the runner (other uid) on docker stop, then unregister it
+  security_opt:
+    - no-new-privileges:true          # after switching to runner: no capability, sudo ineffective
+  pids_limit: ${PIDS_MAX:-2048}       # a verifier's browser + Rust compilation
+  mem_limit: ${MEMORY_MAX:-6g}        # tmpfs and shm included: compare with the host's RAM (GUIDE, prerequisites)
+  cpus: ${CPU_MAX:-3}
+  shm_size: 1g                        # Chrome (64 MB by default: crashes)
+  depends_on: [egress]
+
+services:
+  egress:                             # egress proxy of the runners: public Internet only (images/egress/squid.conf)
+    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.0.0}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp, /run, /var/spool/squid, /var/log/squid]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 256m
+    networks: [runners-1, runners-2, egress]
+
+  repo-1:
+    <<: *runner
+    environment:
+      <<: *proxy
+      GH_REPO: "${REPO_1:?REPO_1 to set: served private repository, as owner/repo (GUIDE, step 3)}"
+      PAT: "${PAT_1:?PAT_1 to set: fine-grained token of the REPO_1 repository, Administration permission (GUIDE, step 1)}"
+      RUNNER_PREFIX: ${RUNNER_PREFIX:-docker}
+    networks: [runners-1]             # one internal network per repository: the jobs of one repository cannot reach those of another
+    deploy:
+      replicas: ${RUNNERS_1:-1}       # above 1, the replicas of the same repository can reach each other
+
+  repo-2:
+    <<: *runner
+    profiles: [second]                # COMPOSE_PROFILES=second in .env, after adapting the workflows of that repository
+    environment:
+      <<: *proxy
+      GH_REPO: ${REPO_2:-}            # required for the second profile: the entrypoint refuses to start without it
+      PAT: ${PAT_2:-}                 # required for the second profile: the entrypoint refuses to start without it
+      RUNNER_PREFIX: ${RUNNER_PREFIX:-docker}
+    networks: [runners-2]
+    deploy:
+      replicas: ${RUNNERS_2:-1}
+
+networks:
+  runners-1: &internal
+    internal: true                    # no route: neither local network nor direct Internet
+    enable_ipv6: false                # IPv4 only: the entrypoint refuses to register if an IPv6 address appears
+    driver_opts:                      # and no host address on this bridge: the host is unreachable (Docker >= 28.0;
+      com.docker.network.bridge.gateway_mode_ipv4: isolated   # Docker 27 refuses the stack, Docker 26 and earlier ignore the option)
+  runners-2: *internal
+  egress:
+    driver: bridge
+    enable_ipv6: false                # the proxy only goes out over IPv4: its IPv6 address lists are just a second guard
