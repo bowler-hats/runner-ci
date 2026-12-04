@@ -26,7 +26,7 @@ Both images are built by this repository's CI from `images/`; the runner has no 
 | `runner-ci-egress` | Copied file | `squid.conf` to `/etc/squid/egress.conf` |
 <!-- END GENERATED: images -->
 
-The runner also keeps the newest Node bundled with the official runner image, as a bare binary (no npm, npx or corepack): every JavaScript action runs on it, including those that declare `node20` or older, as on GitHub's runners since Node 20 was removed (2026-09-23). A job that needs npm installs its own Node. The runners have no swap (`memswap_limit` equal to `MEMORY_MAX`) and their logs, like the proxy's, rotate (Docker's `local` driver, about 100 MB per container).
+The runner also keeps the Node versions bundled with the official runner image that are 24 or newer (today Node 24 alone), as bare binaries (no npm, npx or corepack): every JavaScript action runs on them, including those that declare `node20` or older, as on GitHub's runners since Node 20 was removed (2026-09-23). A job that needs npm installs its own Node. The runners have no swap (`memswap_limit` equal to `MEMORY_MAX`) and their logs, like the proxy's, rotate (Docker's `local` driver, about 100 MB per container; it replaces the host's default log driver for this stack only).
 
 ## 0. Prerequisites
 
