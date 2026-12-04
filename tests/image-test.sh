@@ -27,6 +27,7 @@ verdict "no Kubernetes hooks" yes "$(in_image 'none /opt/runner-image/k8s /opt/r
 echo "== Kept"
 verdict "runner (Runner.Listener, run.sh)" yes "$(in_image 'test -x /opt/runner-image/bin/Runner.Listener && test -x /opt/runner-image/run.sh')"
 verdict "job-started hook executable, refuses a public repository" yes "$(in_image 'test -x /usr/local/bin/job-started.sh && echo "{\"repository\":{\"private\":false}}" > /tmp/e.json && ! GITHUB_EVENT_PATH=/tmp/e.json /usr/local/bin/job-started.sh')"
+verdict "job-started hook owned by root, mode 755 (the job user cannot change it)" "0 755" "$(docker run --rm --network none --entrypoint stat "$image" -c '%u %a' /usr/local/bin/job-started.sh 2>/dev/null)"
 verdict "bundled Node binaries run (Node 24 or newer)" yes "$(in_image 'for n in /opt/runner-image/externals/node[0-9]*/bin/node; do v=$("$n" --version) && m=${v#v} && [ "${m%%.*}" -ge 24 ] || exit 1; done')"
 # The .NET runner itself starts on this base (as the job user), and is the version the Dockerfile copies (it prints its
 # version, then a log line).
