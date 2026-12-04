@@ -24,7 +24,7 @@ x-runner: &runner
     - /tmp:exec,size=${TMP_SIZE:-1g}
     - /home/runner:exec,uid=1001,gid=1001,mode=0755,size=${WORK_SIZE:-3g}
   cap_drop: [ALL]
-  cap_add:                            # exception (nginx case of the compose rules): during the entrypoint only
+  cap_add:                            # exception to cap_drop ALL, needed by the entrypoint only
     - SETUID                          # switch from root (reading the token) to the runner user
     - SETGID
     - KILL                            # stop the runner (other uid) on docker stop, then unregister it
