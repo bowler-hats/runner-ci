@@ -25,9 +25,10 @@ verdict "no Kubernetes hooks" yes "$(in_image 'none /opt/runner-image/k8s /opt/r
 echo "== Kept"
 verdict "runner (Runner.Listener, config.sh)" yes "$(in_image 'test -x /opt/runner-image/bin/Runner.Listener && test -x /opt/runner-image/config.sh')"
 verdict "bundled Node binary runs" yes "$(in_image 'n=$(ls -d /opt/runner-image/externals/node* | grep -E "/node[0-9]+$" | sort -V | tail -n 1) && "$n/bin/node" --version')"
-# The .NET runner itself starts on this base (as the job user), and is the version the Dockerfile copies.
+# The .NET runner itself starts on this base (as the job user), and is the version the Dockerfile copies (it prints its
+# version, then a log line).
 want=$(sed -n 's/^FROM ghcr\.io\/actions\/actions-runner:\([0-9.]*\)@.*/\1/p' images/runner/Dockerfile)
-got=$(docker run --rm --network none --user 1001 --entrypoint /opt/runner-image/bin/Runner.Listener "$image" --version 2>/dev/null | tr -d '\r' | tail -n 1)
+got=$(docker run --rm --network none --user 1001 --entrypoint /opt/runner-image/bin/Runner.Listener "$image" --version 2>/dev/null | tr -d '\r' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
 verdict "Runner.Listener --version runs (${want:-?})" "${want:-?}" "${got:-none}"
 verdict "runner folder owned by uid 1001" yes "$(in_image 'test "$(stat -c %u /opt/runner-image/bin/Runner.Listener)" = 1001')"
 verdict "runner user uid 1001" yes "$(in_image 'test "$(id -u runner)" = 1001')"
