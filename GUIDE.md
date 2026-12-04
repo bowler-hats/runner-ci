@@ -1,9 +1,9 @@
 # Self-hosted GitHub Actions runner: deployment and maintenance
 
-`runner-ci` stack: one runner per served private repository, ephemeral (one job, then it restarts fresh). The jobs it takes no longer consume the account's Actions quota; those left on `ubuntu-latest` still do.
+`runner-ci` stack: runners for the private repositories of one organization, or of one repository at a time on a personal account, ephemeral (one job, then they restart fresh). The jobs it takes no longer consume the account's Actions quota; those left on `ubuntu-latest` still do.
 
 <!-- BEGIN GENERATED: version -->
-This guide describes version **1.2.0** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.2.0` and `ghcr.io/bowler-hats/runner-ci-egress:1.2.0`. The compose attached to the [release v1.2.0](https://github.com/bowler-hats/runner-ci/releases/tag/v1.2.0) pins them by digest.
+This guide describes version **1.3.0** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.3.0` and `ghcr.io/bowler-hats/runner-ci-egress:1.3.0`. The compose attached to the [release v1.3.0](https://github.com/bowler-hats/runner-ci/releases/tag/v1.3.0) pins them by digest.
 <!-- END GENERATED: version -->
 
 ![Architecture: private repositories on GitHub, runner-ci stack on a Docker host, egress proxy, local network closed](docs/architecture.svg)
@@ -21,7 +21,7 @@ Both images are built by this repository's CI from `images/`; the runner has no 
 | `runner-ci` | Job tools, Google Chrome stable and Playwright system dependencies | `git`, `jq`, `curl`, `ca-certificates`, `gnupg`, `lsb-release`, `unzip`, `xz-utils`, `zstd`, `python3`, `python3-venv`, `pipx`, `build-essential`, `pkg-config`, `gh`, `util-linux`, `google-chrome-stable`, `fonts-liberation`; `playwright@1.65.1` system dependencies of webkit, chromium |
 | `runner-ci` | Read-only Rust | toolchains `1.97.0`, targets `wasm32v1-none` |
 | `runner-ci` | Copied from `ghcr.io/actions/actions-runner:2.338.2` | `/home/runner` to `/opt/runner-image` |
-| `runner-ci` | Copied file | `entrypoint.sh` to `/usr/local/bin/entrypoint.sh` |
+| `runner-ci` | Copied file | `entrypoint.sh job-started.sh` to `/usr/local/bin/` |
 | `runner-ci-egress` | Base image | `ubuntu/squid:7.2-26.04_stable` |
 | `runner-ci-egress` | Copied file | `squid.conf` to `/etc/squid/egress.conf` |
 <!-- END GENERATED: images -->
@@ -33,42 +33,48 @@ The runner also keeps the Node versions bundled with the official runner image t
 - **Docker 28.0 or newer** on the host (Dockhand, environment page: engine version). Below that, the host would stay reachable by the jobs: Docker 27 refuses the stack; Docker 26 and earlier ignore the protection, and the runner, which notices it in its startup check, then refuses to register.
 - Room: each runner takes up to `MEMORY_MAX` of memory (work folder included) and `CPU_MAX` cores; defaults in the table of step 3. Beyond its memory, a job is killed: it fails, it does not slow the host down.
 - **Dockhand 1.0.60 or newer** (Git stacks with variables kept in Dockhand, secrets included).
-- Served repository **private**: the runner reads the repository's visibility at every start and refuses to register on a public repository.
+- Served repositories **private**: at every start, the runner reads the repository's visibility (repository mode) or the runner group's setting (organization mode) and refuses to register if public repositories could send it jobs; before every job, its job-started hook refuses a public repository and a pull request from a fork.
 
 ## 1. Runner token (github.com, ~3 min)
 
-The runner itself asks GitHub for a one-hour registration token at every start, using a fine-grained personal token, **one per served repository** (its leak only gives administration of that repository; GitHub requires this permission to register a repository runner).
+At every start, the runner asks GitHub for a just-in-time configuration (valid for that runner and one job) with a fine-grained personal token. Settings -> Developer settings -> Personal access tokens -> Fine-grained tokens -> **Generate new token**, name `runner-ci`, expiration 1 year at most (date noted), then:
 
-1. Settings -> Developer settings -> Personal access tokens -> Fine-grained tokens -> **Generate new token**.
-2. Name `runner-ci <repo>`, expiration 1 year (date noted), **Only select repositories** -> the served repository.
-3. Repository permissions -> **Administration: Read and write**. Nothing else (Metadata, read-only, comes by itself).
+- **Organization** (one runner set for all its private repositories): **Resource owner** -> the organization; Organization permissions -> **Self-hosted runners: Read and write**. If the organization requires approval, approve the request (organization Settings -> Personal access tokens -> Pending requests). One token in all, whatever the number of repositories. The organization's runner group (`Default` unless `RUNNER_GROUP` says otherwise) must not allow public repositories, which is GitHub's default: the runner checks it.
+- **Repository** (personal account, where a runner registers on a single repository): **Only select repositories** -> the served repository; Repository permissions -> **Administration: Read and write** (GitHub requires it to register a repository runner). One token per served repository: its leak only gives administration of that repository.
+
+Nothing else: Metadata, read-only, comes by itself.
 
 ## 2. Status token, for the fallback to GitHub (~2 min)
 
-Each workflow of the served repository first asks whether the runner is online, and otherwise goes back to GitHub-hosted runners (job `choose`). It needs a second, read-only token: **Generate new token**, name `runner-ci status`, the served repositories, **Administration: Read-only**; then, in each served repository, Settings -> Secrets and variables -> Actions -> secret `RUNNER_STATUS_TOKEN`.
+Each workflow of a served repository first asks whether the runner is online, and otherwise goes back to GitHub-hosted runners (job `choose`, on `ubuntu-slim`: about ten seconds, billed one minute at the lowest rate). It needs a second, read-only token, the same for every served repository: **Generate new token**, name `runner-ci status`, then Organization permissions -> **Self-hosted runners: Read-only** (organization; it lists the organization's runners), or the served repositories with **Administration: Read-only** (repository mode). Then, in each served repository, Settings -> Secrets and variables -> Actions -> secret `RUNNER_STATUS_TOKEN`: organization secrets do not reach private repositories on GitHub Free.
 
 ## 3. Stack in Dockhand (~5 min)
 
 1. Settings -> Git -> add the repository `https://github.com/bowler-hats/runner-ci.git`, without credential (public repository).
 2. New Git stack `runner-ci`: that repository, branch **`deploy`**, compose file `docker-compose.yml`, Auto-sync on, schedule `7-59/15 * * * *` (every 15 minutes, off the hour).
-3. Environment variables of the stack: `REPO_1=` the served repository (`owner/repo`), `PAT_1=` the token from step 1, marked as a secret (key icon). The other lines of `env.example` are the recommended values, to be added only to change them; never `IMAGE_RUNNER` nor `IMAGE_EGRESS`, which would replace the pinned images (see the rollback, section 7).
+3. Environment variables of the stack: `ORG_1=` the organization, or `REPO_1=` the served repository (`owner/repo`), and `PAT_1=` the token from step 1, marked as a secret (key icon); `ALLOWED_ACTORS=` the logins allowed to start jobs on the runner (yours and your bots', comma-separated) is recommended. The other lines of `env.example` are the recommended values, to be added only to change them; never `IMAGE_RUNNER` nor `IMAGE_EGRESS`, which would replace the pinned images (see the rollback, section 7).
 4. Deploy: Dockhand pulls both images.
 
 ### Settings of the `.env`
 
-Variables of the Dockhand stack. Only `REPO_1` and `PAT_1` are required; every other line of `env.example` is a recommended value, added only to change it.
+Variables of the Dockhand stack. `PAT_1` and one of `ORG_1` or `REPO_1` are required; every other line of `env.example` is a recommended value, added only to change it.
 
 <!-- BEGIN GENERATED: variables -->
 | Variable | Default | Description |
 |---|---|---|
-| `REPO_1` | **required** | Private repository served by the first service, as `owner/repo` (step 3). |
-| `PAT_1` | **required** | Fine-grained token of `REPO_1` (step 1), to be marked as a secret in Dockhand. |
+| `PAT_1` | **required** | Fine-grained token of `ORG_1` or `REPO_1` (step 1), to be marked as a secret in Dockhand. |
+| `REPO_1` | empty | Private repository served by the first service, as `owner/repo` (repository mode, step 3). |
+| `ORG_1` | empty | Organization served by the first service (organization mode, step 1); exactly one of `ORG_1` or `REPO_1`. |
+| `PAT_2` | empty | Fine-grained token of `ORG_2` or `REPO_2`. |
 | `REPO_2` | empty | Private repository served by the second service (profile `second`, section 6). |
-| `PAT_2` | empty | Fine-grained token of `REPO_2`. |
+| `ORG_2` | empty | Organization served by the second service; exactly one of `ORG_2` or `REPO_2` with the profile `second`. |
 | `COMPOSE_PROFILES` | empty | `second` turns the second service on. |
-| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.2.0` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
-| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.2.0` | Proxy image, pinned likewise; set only to roll back. |
-| `RUNNER_PREFIX` | `docker` | Start of the runner names, `<prefix>-<repo>-<container>`; the label stays `docker`. |
+| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.3.0` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
+| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.3.0` | Proxy image, pinned likewise; set only to roll back. |
+| `RUNNER_PREFIX` | `docker` | Start of the runner names, `<prefix>-<organization or repo>-<container>-<random>`; the label stays `docker`. |
+| `RUNNER_GROUP` | `Default` | Organization mode: runner group the runners join; it must not allow public repositories (checked at every start). |
+| `JOB_TIMEOUT_MINUTES` | `360` | Longest job, in minutes: beyond it, the runner and the job are stopped (GitHub allows 5 days on a self-hosted runner). |
+| `ALLOWED_ACTORS` | empty | Comma-separated logins allowed to start jobs on the runner (for example yours and `renovate[bot]`); empty: any actor of the served repositories. |
 | `RUNNERS_1` | `1` | Number of runners of the first repository; above 1, they can reach each other. |
 | `RUNNERS_2` | `1` | Number of runners of the second repository. |
 | `MEMORY_MAX` | `7g` | Memory limit of each runner, its in-memory folders and shared memory included. |
@@ -81,7 +87,7 @@ Variables of the Dockhand stack. Only `REPO_1` and `PAT_1` are required; every o
 ## 4. Verification (~1 min)
 
 - Log of the `repo-1` service: `Network: direct egress closed, local network refused and public Internet accepted by the proxy`, then `Connected to GitHub` and `Listening for Jobs`. On a mismatch (`MISMATCH network: ...`, public repository, token refused), the runner stops without registering, Docker restarts it in a loop, the workflows stay on GitHub, and the message says what to fix.
-- Served repository -> Settings -> Actions -> Runners: `docker-<repo>-...` **Idle**.
+- Organization (or served repository) -> Settings -> Actions -> Runners: `docker-<organization or repo>-...` **Idle**.
 
 ## 5. Switch (~1 min)
 
@@ -89,9 +95,9 @@ Variables of the Dockhand stack. Only `REPO_1` and `PAT_1` are required; every o
 
 Served repository -> Settings -> Secrets and variables -> Actions -> Variables -> `RUNNER_DOCKER` = `yes`. Without it, its workflows stay entirely on GitHub. Rollback: delete it (everything goes back to GitHub without touching the workflows), then stop the stack.
 
-## 6. Second served repository
+## 6. Another served repository
 
-`REPO_2`, `PAT_2` (its token, step 1) and `COMPOSE_PROFILES=second` in the `.env`, then redeploy. Beyond two repositories: one more service and one more network in this repository's compose, through a pull request. In the served repository's workflows: job `choose` and a computed `runs-on` on the heavy jobs, secret `RUNNER_STATUS_TOKEN` (step 2), then `RUNNER_DOCKER` (step 5).
+In organization mode, nothing changes on the stack: every private repository of the organization can send jobs to its runners. On a personal account, a second repository takes the second service: `REPO_2`, `PAT_2` (its token, step 1) and `COMPOSE_PROFILES=second` in the `.env`, then redeploy; beyond two, one more service and one more network in this repository's compose, through a pull request. In either case, in the served repository: job `choose` and a computed `runs-on` on the heavy jobs, secret `RUNNER_STATUS_TOKEN` (step 2), then `RUNNER_DOCKER` (step 5). More runners for parallel jobs: `RUNNERS_1`.
 
 A tool missing from the image (another Rust toolchain, another browser) is added to `images/runner/Dockerfile` through a pull request: at runtime, the runner has no right to install anything. Jobs that build Docker images stay on GitHub: the runner has no access to the host's Docker.
 
@@ -101,7 +107,7 @@ A tool missing from the image (another Rust toolchain, another browser) is added
 - **Rollback**: in the stack's variables, `IMAGE_RUNNER` and `IMAGE_EGRESS` set to the pinned images of the previous release (its `docker-compose.yml`), then redeploy; to follow the `deploy` branch again, delete them and redeploy (until then, the stack keeps the rollback images).
 - **The runner updates itself** at every start when GitHub publishes a version (default behavior, kept: GitHub stops sending jobs to a runner that has not installed a release within 30 days, and at once after a critical security release; [changelog of 2026-06-12](https://github.blog/changelog/2026-06-12-github-actions-minimum-version-enforcement-timeline-for-self-hosted-runners/)).
 - **Tokens**: renew before expiration. An expired token shows as the runner missing from the list and a container restarting in a loop (fallback to GitHub in the meantime).
-- **Signs to review**: a job that fails only on the runner (missing tool, memory, site outside ports 80 and 443), an Actions bill that goes back up (runner offline, permanent fallback), a Trivy finding in the Security tab.
+- **Signs to review**: a job that fails only on the runner (missing tool, memory, site outside ports 80 and 443, a job refused by the job-started hook: its log says why, longer than `JOB_TIMEOUT_MINUTES`), an Actions bill that goes back up (runner offline, permanent fallback), a Trivy finding in the Security tab.
 
 ## What the stack guarantees, and what it does not
 
@@ -118,5 +124,7 @@ Egress rules of the proxy (`images/egress/squid.conf`):
 | A job reaches neither the local network, nor the host, nor other containers (including the jobs of another repository: one network per repository), even when ignoring the proxy (internal IPv4-only network, Docker 28 isolated mode). Beyond one runner per repository (`RUNNERS_1`), the runners of the same repository can reach each other | A container's isolation is not that of a virtual machine: a kernel flaw remains a risk; keep the kernel and Docker up to date |
 | Through the proxy, public Internet over HTTP(S) only; every private address refused, even behind a public name | A service the router exposes on the Internet, and the router itself through its public address, stay reachable as from the Internet |
 | The code of the jobs does not read the runner token (fresh environment under the `runner` user) | A job's code sees that job's GitHub token and the secrets the workflow passes it, as on GitHub |
-| Nothing from a job survives into the next: work folder in memory, read-only filesystem, container restarted | A job sent to the runner when it goes down right after the choice waits in the queue (up to 24 h): rerun it |
+| Nothing from a job survives into the next: work folder in memory, read-only filesystem, container restarted, just-in-time runner valid for one job | A job sent to the runner when it goes down right after the choice waits in the queue (up to 24 h): rerun it |
+| Before every job, the job-started hook of the image refuses a public repository, a pull request or a run coming from another repository (a fork), and any actor outside `ALLOWED_ACTORS` when it is set; the workflow cannot change it | In organization mode, the runners of one service serve every private repository of the organization: above one runner (`RUNNERS_1`), jobs of different repositories can reach each other |
+| A job that runs longer than `JOB_TIMEOUT_MINUTES` (6 h by default) is stopped with its runner | Within that time, a job uses the runner's processor and memory as it likes, up to `CPU_MAX` and `MEMORY_MAX` |
 | The image pulled is the one the CI built, tested and scanned (digest of the release compose) | The code of the repository, its CI and the actions it calls is trusted: whoever takes control of it makes its code run on the host, within 15 minutes, through the `deploy` branch. Mitigations: review of every bump, actions pinned by digest, no automatic merge |

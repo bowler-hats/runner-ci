@@ -70,7 +70,7 @@ ENV PATH=/opt/cargo/bin:${PATH}
 # The runner folder, copied at every start to an in-memory /home/runner (entrypoint): nothing survives from one job to the
 # next.
 COPY --from=runner-files --chown=1001:1001 /home/runner /opt/runner-image
-COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY --chmod=0755 entrypoint.sh job-started.sh /usr/local/bin/
 
 LABEL org.opencontainers.image.source="https://github.com/bowler-hats/runner-ci" \
       org.opencontainers.image.description="Ephemeral, hardened GitHub Actions runner (runner-ci)" \

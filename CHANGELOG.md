@@ -2,6 +2,10 @@
 
 # v1.x — Self-hosted GitHub Actions runner stack, published as ready-made images pinned by version and digest.
 
+## v1.3.0 (2026-12-04)
+
+Organization mode: one token and one runner set serve every private repository of an organization whose runner group refuses public repositories (checked at every start), and runners now register just in time, for one job each. A hook in the image refuses forks, public repositories and actors outside `ALLOWED_ACTORS` before every job, and a job running longer than `JOB_TIMEOUT_MINUTES` (6 h by default) is stopped.
+
 ## v1.2.0 (2026-12-04)
 
 Runners without swap and with rotated logs, so neither a job nor the runner's verbose log reaches the host's disk, and only bundled Node 24 or newer (Node 20 is gone from GitHub's runners), which lightens each job's start by a third; the proxy now stops in one second. The network test also proves that a public name pointing to a private address is refused and that jobs cannot resolve names without the proxy.

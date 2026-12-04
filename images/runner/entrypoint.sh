@@ -1,40 +1,71 @@
 #!/usr/bin/env bash
 # Ephemeral runner: one job, then the container stops and Docker restarts it fresh (/home/runner and /tmp as tmpfs).
-# The personal token (PAT, PAT variable of this root process) is used to obtain a one-hour registration token; the runner
-# and the jobs run as the runner user, with a fresh environment without the PAT: neither /proc/1/environ (root, 0400)
-# nor the header that carries the PAT (root folder 0700, erased) is readable by them.
+# Scope: one private repository (REPO_x, owner/repo) or one organization (ORG_x, its runner group closed to public
+# repositories). The personal token (PAT, PAT variable of this root process) is used to obtain a just-in-time runner
+# configuration, valid for this runner and one job only; the runner and the jobs run as the runner user, with a fresh
+# environment without the PAT: neither /proc/1/environ (root, 0400) nor the header that carries the PAT (root folder
+# 0700, erased) is readable by them.
 set -euo pipefail
-# Variables: REPO_1, PAT_1... of the .env, passed by the compose under these two names.
-: "${GH_REPO:?served repository empty: set REPO_1 (or REPO_2 for the second service) in .env, as owner/repo}"
+# Variables: REPO_1 or ORG_1, PAT_1... of the .env, passed by the compose under the names GH_REPO, GH_ORG and PAT.
+GH_REPO=${GH_REPO:-} GH_ORG=${GH_ORG:-}
+if [ -n "$GH_REPO" ] && [ -n "$GH_ORG" ] || [ -z "$GH_REPO$GH_ORG" ]; then
+  echo "scope: set exactly one of REPO_1 (owner/repo) or ORG_1 (organization) in .env (REPO_2 or ORG_2 for the second service): stopping" >&2; exit 1
+fi
 : "${PAT:?personal token (PAT) empty: set PAT_1 (or PAT_2 for the second service) in .env}"
-[[ "$GH_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "served repository \"$GH_REPO\": owner/repo form expected: stopping" >&2; exit 1; }
-pid=""
-api() {   # api METHOD path jq-filter ; return code: that of curl or jq (token refused: stop before any registration)
+if [ -n "$GH_REPO" ]; then
+  [[ "$GH_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "served repository \"$GH_REPO\": owner/repo form expected: stopping" >&2; exit 1; }
+  base="/repos/$GH_REPO" scope="repository $GH_REPO" short="${GH_REPO#*/}"
+else
+  [[ "$GH_ORG" =~ ^[A-Za-z0-9-]+$ ]] || { echo "organization \"$GH_ORG\": name expected (no slash): stopping" >&2; exit 1; }
+  base="/orgs/$GH_ORG" scope="organization $GH_ORG" short="$GH_ORG"
+fi
+# Longest job, in minutes, before the runner is stopped (GitHub allows 5 days on a self-hosted runner, 6 h on its own).
+timeout_minutes=${JOB_TIMEOUT_MINUTES:-360}
+[[ "$timeout_minutes" =~ ^[1-9][0-9]*$ ]] || { echo "JOB_TIMEOUT_MINUTES \"$timeout_minutes\": whole number of minutes expected: stopping" >&2; exit 1; }
+pid="" runner_id=""
+api() {   # api METHOD path jq-filter [JSON body file] ; return code: that of curl or jq (token refused: stop before any registration)
   local d r=0; d=$(mktemp -d)   # root, 0700: the PAT does not appear in curl's command line
   printf 'Authorization: Bearer %s\n' "$PAT" > "$d/h"
   curl -fsS -X "$1" -H @"$d/h" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
-    "https://api.github.com/repos/${GH_REPO}$2" | jq -er "$3" || r=$?
+    ${4:+--data-binary @"$4"} "https://api.github.com$2" | jq -er "$3" || r=$?
   rm -rf "$d"
   return "$r"
 }
 # Environment of the runner and the jobs: only what follows (egress through the stack's proxy included, and the three ENV
-# of the official image, images/Dockerfile of the runner), never the PAT.
+# of the official image, images/Dockerfile of the runner), never the PAT. The job-started hook (job-started.sh, in the image)
+# runs before every job and refuses a public repository, a pull request from a fork and, when ALLOWED_ACTORS is set, any
+# other actor: the workflow cannot change it, since it lives in the image and in the runner's own environment.
 as_runner() { setpriv --reuid=runner --regid=runner --init-groups --reset-env -- \
   env HOME=/home/runner PATH="$PATH" RUSTUP_HOME="$RUSTUP_HOME" CARGO_HOME=/home/runner/cargo \
   http_proxy="${http_proxy:-}" https_proxy="${https_proxy:-}" HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" \
   no_proxy="${no_proxy:-}" NO_PROXY="${NO_PROXY:-}" NODE_USE_ENV_PROXY="${NODE_USE_ENV_PROXY:-}" \
   RUNNER_MANUALLY_TRAP_SIG="${RUNNER_MANUALLY_TRAP_SIG:-}" ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT="${ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT:-}" \
-  ImageOS="${ImageOS:-}" "$@"; }
+  ImageOS="${ImageOS:-}" ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/bin/job-started.sh ALLOWED_ACTORS="${ALLOWED_ACTORS:-}" "$@"; }
 
-# Stop requested (docker stop): stop the runner (CAP_KILL: it runs under another uid), then unregister it.
+# Stop requested (docker stop): stop the runner (CAP_KILL: it runs under another uid), then unregister it (a just-in-time
+# runner that took its job is removed by GitHub; one stopped before its job is deleted here).
 on_stop() {
   [ -n "$pid" ] && { kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true; }
-  if [ -f /home/runner/.runner ]; then
-    tok=$(api POST /actions/runners/remove-token .token 2>/dev/null) && (cd /home/runner && as_runner ./config.sh remove --token "$tok" >/dev/null 2>&1) || true
-  fi
+  [ -n "$runner_id" ] && { api DELETE "$base/actions/runners/$runner_id" . >/dev/null 2>&1 || true; }
   exit 0
 }
 trap on_stop TERM INT
+
+# Job duration cap: once a job runs (a Runner.Worker process exists), the runner and every process of the runner user are
+# killed after LIMIT seconds; GitHub then fails the job (runner lost) and Docker restarts the container fresh.
+# watch_job PID LIMIT_SECONDS POLL_SECONDS
+watch_job() {
+  local start="" p
+  while kill -0 "$1" 2>/dev/null; do
+    if [ -z "$start" ] && grep -qsa 'Runner\.Worker' /proc/[0-9]*/cmdline; then start=$SECONDS; fi
+    if [ -n "$start" ] && (( SECONDS - start >= $2 )); then
+      echo "Job running for more than $(( $2 / 60 )) min (JOB_TIMEOUT_MINUTES): stopping the runner and the job" >&2
+      for p in /proc/[0-9]*; do [ "$(stat -c %u "$p" 2>/dev/null)" = 1001 ] && kill -KILL "${p#/proc/}" 2>/dev/null; done
+      return 0
+    fi
+    sleep "$3"
+  done
+}
 
 # Network check at every start, as the jobs' user: with no direct route to the outside and with the proxy refusing the
 # local network, the runner registers; otherwise it stops without registering (badly deployed stack, Docker < 28...).
@@ -75,21 +106,43 @@ as_runner curl -sS -m 10 -o /dev/null https://api.github.com/zen 2>/dev/null \
 echo "Network: direct egress closed, local network refused and public Internet accepted by the proxy (startup check)"
 
 # Never on a public repository: the code of a pull request from a fork would run on the host (GitHub docs, security of
-# self-hosted runners). The repository must say it is private (the API's private field, readable with the runner token alone).
-private=$(api GET "" ".private | tostring") || { echo "repository $GH_REPO unreadable: GitHub refuses the PAT (expired, wrong repository) or does not answer (curl line above): stopping" >&2; exit 1; }
-[ "$private" = true ] || { echo "repository $GH_REPO public (or visibility unknown: $private): a self-hosted runner never serves a public repository: stopping" >&2; exit 1; }
+# self-hosted runners). Repository: it must say it is private (the API's private field). Organization: the runner group
+# must refuse public repositories (allows_public_repositories false, the default), so GitHub never sends their jobs here.
+if [ -n "$GH_REPO" ]; then
+  private=$(api GET "$base" ".private | tostring") || { echo "$scope unreadable: GitHub refuses the PAT (expired, wrong repository) or does not answer (curl line above): stopping" >&2; exit 1; }
+  [ "$private" = true ] || { echo "$scope public (or visibility unknown: $private): a self-hosted runner never serves a public repository: stopping" >&2; exit 1; }
+  group_id=1   # a repository's runners are in its default group
+else
+  group=${RUNNER_GROUP:-Default}
+  [[ "$group" =~ ^[A-Za-z0-9\ ._-]+$ ]] || { echo "RUNNER_GROUP \"$group\": letters, digits, spaces, dots, dashes or underscores expected: stopping" >&2; exit 1; }
+  found=$(api GET "$base/actions/runner-groups?per_page=100" ".runner_groups[] | select(.name == \"$group\") | \"\\(.id) \\(.allows_public_repositories)\"") \
+    || { echo "runner group \"$group\" of $scope unreadable: GitHub refuses the PAT (expired, wrong organization, Self-hosted runners permission missing), the group does not exist, or GitHub does not answer: stopping" >&2; exit 1; }
+  read -r group_id public <<<"$found"
+  [ "$public" = false ] || { echo "runner group \"$group\" of $scope allows public repositories ($public): a self-hosted runner never serves a public repository: stopping" >&2; exit 1; }
+fi
 
-reg=$(api POST /actions/runners/registration-token .token) || { echo "no registration token: GitHub refuses the PAT (expired, wrong repository, Administration permission missing) or does not answer (curl line above): stopping" >&2; exit 1; }
+# Just-in-time configuration: valid for this runner and one job; an unused one is removed by GitHub. Unique name (the
+# container keeps its hostname from one job to the next).
+name="${RUNNER_PREFIX:-docker}-${short}-$(hostname)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
+body=$(mktemp)
+jq -n --arg name "$name" --argjson group "$group_id" \
+  '{name: $name, runner_group_id: $group, labels: ["self-hosted", "Linux", "X64", "docker"], work_folder: "_work"}' > "$body"
+read -r runner_id jit < <(api POST "$base/actions/runners/generate-jitconfig" '"\(.runner.id) \(.encoded_jit_config)"' "$body") \
+  || { rm -f "$body"; echo "no runner configuration: GitHub refuses the PAT (expired, wrong $scope, permission missing: Administration for a repository, Self-hosted runners for an organization) or does not answer (curl line above): stopping" >&2; exit 1; }
+rm -f "$body"
+[[ "$runner_id" =~ ^[0-9]+$ && -n "${jit:-}" ]] || { echo "unexpected answer to the runner configuration request: stopping" >&2; exit 1; }
 
 # Fresh runner folder: /home/runner is a tmpfs owned by the runner user (without CAP_CHOWN or CAP_DAC_OVERRIDE, root
 # cannot write there: the copy is done as runner).
 as_runner sh -c 'cp -a /opt/runner-image/. /home/runner/ && mkdir -p /home/runner/cargo /home/runner/_work'
 
-name="${RUNNER_PREFIX:-docker}-${GH_REPO#*/}-$(hostname)"
+# The configuration holds this runner's credentials, as the .credentials file of a classically registered runner does:
+# readable by the runner user, hence by its job, and worthless once the job is done.
 cd /home/runner
-as_runner ./config.sh --unattended --ephemeral --replace \
-  --url "https://github.com/${GH_REPO}" --token "$reg" --name "$name" --labels docker --work _work
-unset reg
-
-as_runner ./run.sh & pid=$!
-wait "$pid"
+echo "Runner $name ($scope, group id $group_id, label docker): just-in-time configuration received"
+as_runner ./run.sh --jitconfig "$jit" & pid=$!
+unset jit
+watch_job "$pid" $(( timeout_minutes * 60 )) 15 &
+set +e; wait "$pid"; rc=$?; set -e
+kill "$!" 2>/dev/null || true
+exit "$rc"

@@ -25,7 +25,8 @@ verdict "no bundled npm, npx or corepack" yes "$(in_image "none $r/node*/bin/npm
 verdict "no Kubernetes hooks" yes "$(in_image 'none /opt/runner-image/k8s /opt/runner-image/k8s-novolume')"
 
 echo "== Kept"
-verdict "runner (Runner.Listener, config.sh)" yes "$(in_image 'test -x /opt/runner-image/bin/Runner.Listener && test -x /opt/runner-image/config.sh')"
+verdict "runner (Runner.Listener, run.sh)" yes "$(in_image 'test -x /opt/runner-image/bin/Runner.Listener && test -x /opt/runner-image/run.sh')"
+verdict "job-started hook executable, refuses a public repository" yes "$(in_image 'test -x /usr/local/bin/job-started.sh && echo "{\"repository\":{\"private\":false}}" > /tmp/e.json && ! GITHUB_EVENT_PATH=/tmp/e.json /usr/local/bin/job-started.sh')"
 verdict "bundled Node binaries run (Node 24 or newer)" yes "$(in_image 'for n in /opt/runner-image/externals/node[0-9]*/bin/node; do v=$("$n" --version) && m=${v#v} && [ "${m%%.*}" -ge 24 ] || exit 1; done')"
 # The .NET runner itself starts on this base (as the job user), and is the version the Dockerfile copies (it prints its
 # version, then a log line).
