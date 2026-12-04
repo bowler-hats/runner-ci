@@ -26,7 +26,7 @@ env:
 jobs:
   checks:
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -37,7 +37,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24'
+          node-version: '26'
       - name: Dependencies of the guide page (marked, locked)
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Stack tests (generated blocks of GUIDE.md and guide page included)
@@ -62,7 +62,7 @@ jobs:
   images:
     # On pull requests (required check) and by hand; on main, publish builds, tests and scans the image it pushes.
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
       contents: read
@@ -94,7 +94,7 @@ jobs:
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [checks]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     concurrency: publish
     permissions:
@@ -232,7 +232,7 @@ jobs:
     # latest release).
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [publish]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     concurrency:
       group: pages
@@ -250,7 +250,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24'
+          node-version: '26'
       - name: Build the page
         env:
           GH_TOKEN: ${{ github.token }}
@@ -270,7 +270,7 @@ jobs:
 
   weekly-scan:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
