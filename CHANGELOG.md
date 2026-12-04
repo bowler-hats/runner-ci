@@ -2,6 +2,10 @@
 
 # v1.x — Self-hosted GitHub Actions runner stack, published as ready-made images pinned by version and digest.
 
+## v1.1.0 (2026-12-04)
+
+Lighter, tighter runner image: official runner files on the plain .NET base, without the unused Docker engine, the sudo rule, Node headers, Alpine builds or bundled npm, in one apt layer; the proxy only tunnels to port 443 and Trivy leaves out the kernel headers. The CI now writes the pinned compose of each release on the deploy branch, which a Dockhand Git stack follows: the stack updates itself, nothing to paste, with 4 GB of work folder and 7 GB of memory per runner by default.
+
 ## v1.0.0 (2026-12-04)
 
 Self-hosted GitHub Actions runner stack published as ready-made images (runner and egress proxy) on GHCR with SBOM and provenance, plus a Compose file that pins each image by version and digest. One ephemeral runner per served private repository, on an internal Docker network whose only way out is a proxy that refuses private addresses; the runner refuses to register on a public repository.

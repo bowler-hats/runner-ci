@@ -28,3 +28,16 @@ test('page: repeated headings get distinct anchors', () => {
 test('page: the generated-block markers disappear', () => {
   assert.doesNotMatch(page('<!-- BEGIN GENERATED: x -->\nA\n<!-- END GENERATED: x -->'), /GENERATED|&lt;!--/);
 });
+
+test('diagrams: a text color never fills a box (GitHub shows the SVG with its own style)', async () => {
+  const fs = await import('node:fs');
+  for (const f of ['docs/architecture.svg', 'docs/job-routing.svg']) {
+    const svg = fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+    const style = svg.match(/<style>([\s\S]*?)<\/style>/)[1];
+    const filled = new Set([...style.matchAll(/(?<![\w.])\.([a-z]+)\{[^}]*fill:/g)].map((m) => m[1]));
+    for (const [, cls] of svg.matchAll(/<(?:rect|path)[^>]* class="([^"]+)"/g)) {
+      const own = cls.split(/\s+/);
+      for (const c of own.slice(1)) assert.ok(!filled.has(c), `${f}: class "${c}" of a shape is a bare fill rule`);
+    }
+  }
+});

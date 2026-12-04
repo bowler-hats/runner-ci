@@ -2,9 +2,9 @@
 <style>
 svg{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 .zone{fill:#e3edf7;stroke:#cfdbe8}.box{fill:#fff;stroke:#cfdbe8}.box.a{stroke:#0a5a92}.box.r{stroke:#a8322a}.box.d{stroke-dasharray:5 4}
-text{fill:#0b2239}.f{fill:#4f6781}.r{fill:#a8322a}.a{fill:#0a5a92}.ln{stroke:#0a5a92;fill:none}.lr{stroke:#a8322a;fill:none}.ha{fill:#0a5a92}.hr{fill:#a8322a}
+text{fill:#0b2239}text.f{fill:#4f6781}text.r{fill:#a8322a}text.a{fill:#0a5a92}.ln{stroke:#0a5a92;fill:none}.lr{stroke:#a8322a;fill:none}.ha{fill:#0a5a92}.hr{fill:#a8322a}
 @media (prefers-color-scheme:dark){.zone{fill:#0f3050;stroke:#1f3d5b}.box{fill:#0c2640;stroke:#1f3d5b}.box.a{stroke:#7fd4ff}.box.r{stroke:#ff8f8f}
-text{fill:#e9f2fb}.f{fill:#93b4d2}.r{fill:#ff8f8f}.a{fill:#7fd4ff}.ln{stroke:#7fd4ff}.lr{stroke:#ff8f8f}.ha{fill:#7fd4ff}.hr{fill:#ff8f8f}}
+text{fill:#e9f2fb}text.f{fill:#93b4d2}text.r{fill:#ff8f8f}text.a{fill:#7fd4ff}.ln{stroke:#7fd4ff}.lr{stroke:#ff8f8f}.ha{fill:#7fd4ff}.hr{fill:#ff8f8f}}
 </style>
 <defs>
 <marker id="arch-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ha" d="M0,0L10,5L0,10z"/></marker>

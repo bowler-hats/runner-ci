@@ -1,10 +1,12 @@
 # Checks, tests and publishing of the runner-ci stack. Public repository: everything runs on GitHub-hosted runners (free),
 # never on a runner the owner hosts (the code of a pull request from a fork would run there).
 # - checks: stack tests (node --test), version bump required when the images or the compose change, zizmor;
-# - images: build of both images, isolation and token tests, Trivy (fails on a critical vulnerability with a fix);
+# - images (pull requests): build of both images, isolation, token and runner contents tests, Trivy (fails on a critical vulnerability
+#   with a fix);
 # - publish: only on main, when VERSION has no tag yet: rebuilds, reruns tests and scan, pushes the images to GHCR
 #   (SBOM, provenance, GitHub attestation), then creates the tag and the GitHub release with the compose and the
-#   .env.example where each image is pinned by its version and digest;
+#   .env.example where each image is pinned by its version and digest; then writes those two files on the `deploy` branch,
+#   which the Dockhand stack follows (tools/deploy-branch.sh);
 # - site: on main, the web page of the guide (GUIDE.md, tools/site.mjs) deployed to GitHub Pages;
 # - weekly: zizmor and Trivy on the published images (findings in the Security tab).
 name: CI
@@ -58,7 +60,8 @@ jobs:
           zizmor --format plain .github/workflows/
 
   images:
-    if: github.event_name != 'schedule'
+    # On pull requests (required check) and by hand; on main, publish builds, tests and scans the image it pushes.
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -67,6 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # tags: the latest release, for the size comparison
       - name: Docker >= 28 (isolated mode of the runner networks)
         run: tools/docker-28.sh
       - name: Build
@@ -82,12 +86,14 @@ jobs:
           IMAGE_RUNNER: runner-ci-runner:test
           IMAGE_EGRESS: runner-ci-egress:test
         run: tests/token-test.sh
+      - name: Runner image contents and size
+        run: tests/image-test.sh runner-ci-runner:test
       - name: Trivy
         run: tools/trivy.sh runner-ci-runner:test runner-ci-egress:test
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [checks, images]
+    needs: [checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     concurrency: publish
@@ -139,6 +145,7 @@ jobs:
         run: |
           tests/network-test.sh
           tests/token-test.sh
+          tests/image-test.sh "$IMAGE_RUNNER"
           tools/trivy.sh "$IMAGE_RUNNER" "$IMAGE_EGRESS"
       - if: steps.v.outputs.publish == 'yes'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -198,6 +205,27 @@ jobs:
           } >> dist/notes.md
           gh release create "v$V" --target "$GITHUB_SHA" --title "v$V" --notes-file dist/notes.md \
             dist/docker-compose.yml dist/env.example
+      # Runs on every push to main, so that a failed write is repaired by the next one: the branch gets exactly the files
+      # attached to the release of VERSION, and nothing when it already holds them.
+      - name: Deploy branch followed by Dockhand (release files)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release download "v$V" --repo "$GITHUB_REPOSITORY" --dir deploy-files --pattern docker-compose.yml --pattern env.example
+          tools/deploy-branch.sh deploy-files "$V"
+      - name: Compressed size of the images against the previous release (information, read from GHCR)
+        if: steps.v.outputs.publish == 'yes'
+        continue-on-error: true # information only: never fails the publication nor skips the page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          prev=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=10" --jq "[.[] | select(.tag_name != \"v$V\")][0].tag_name // empty")
+          for image in "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY-egress"; do
+            for tag in "$V" ${prev:+"${prev#v}"}; do echo "$image:$tag $(tools/image-size.sh "$image" "$tag" || echo unreadable)"; done
+          done
 
   site:
     # Web page of the guide, rebuilt from GUIDE.md on every push to main, once the publication is done (digests of the

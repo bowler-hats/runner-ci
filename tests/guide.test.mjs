@@ -46,7 +46,9 @@ test('guide: apt packages are listed whatever the order of the options', () => {
 test('guide: an install the guide cannot list fails the check', () => {
   for (const cmd of ['pipx install ruff', 'curl -fsSL https://x/y.tgz | tar -xz -C /opt', 'npm install -g z', 'wget -q https://x/z',
     'DEBIAN_FRONTEND=noninteractive apt-get satisfy z', 'curl -fsSLo /tmp/z.tgz https://x/z.tgz && tar -xzf /tmp/z.tgz',
-    'uv tool install z', 'curl -fsSL https://x/i.sh | sudo bash', 'sudo dpkg -i /tmp/z.deb']) {
+    'uv tool install z', 'curl -fsSL https://x/i.sh | sudo bash', 'sudo dpkg -i /tmp/z.deb', 'rustup component add clippy',
+    'rustup toolchain install nightly --profile minimal --target wasm32v1-none', 'echo $(curl -fsSL https://x/i.sh)', 'ls `curl x`',
+    'true & curl -fsSL https://x/i.sh', 'curl -fsSL https://x/z -o /etc/apt/keyrings/z.asc']) {
     assert.throws(() => imageRows(`FROM a:1\nRUN ${cmd}\n`), /cannot list/, cmd);
     const changed = { ...files, 'images/runner/Dockerfile': files['images/runner/Dockerfile'] + `\nRUN ${cmd}\n` };
     assert.match(problems(guide, changed).join('\n'), /cannot list/, cmd);
@@ -58,6 +60,8 @@ test('guide: assignments, sudo and apt spelled differently do not hide an instal
     assert.deepEqual(imageRows(`FROM a:1\nRUN ${run}\n`).map((r) => r.join(' ')), ['Base image `a:1`', 'Installed `git`'], run);
   }
   assert.throws(() => imageRows('FROM a:1\nADD https://x/z.tgz /opt/\n'), /cannot list/, 'ADD');
+  assert.throws(() => imageRows('FROM a:1\nRUN --mount=type=bind,from=evil/img:1,target=/m cp -a /m/bin /usr/local/bin\n'), /cannot list/, 'mount from an image');
+  assert.doesNotThrow(() => imageRows('FROM a:1 AS up\nFROM b:1\nRUN --mount=type=bind,from=up,target=/m ls /m 2>&1\n'), 'mount from a stage');
 });
 
 test('guide: a multi-stage Dockerfile shows its final stage, and what it copies from the others', () => {
@@ -79,6 +83,9 @@ test('guide: the egress block follows the http_access rules, not only the acl li
   assert.throws(() => egress(late), /last allow/, 'a deny after "allow all" protects nothing');
   assert.throws(() => egress(squid.replace('http_access allow all', 'http_access deny dstdomain_x\nhttp_access allow all')),
     /cannot describe/, 'a rule the block does not state');
+  for (const extra of ['include /etc/squid/conf.d/*.conf', 'cache_peer 10.0.0.1 parent 3128 0', 'never_direct allow all', 'acl x dst -n 10.0.0.0/8']) {
+    assert.throws(() => egress(`${extra}\n${squid}`), /cannot describe/, extra);
+  }
   assert.throws(() => egress(squid.replace('http_access allow all', 'http_access allow localnet\nhttp_access allow all')),
     /last allow/, 'a second allow');
 });
