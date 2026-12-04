@@ -1,0 +1,24 @@
+/* Sortable and filterable tables, with tables.js. */
+.tf{display:flex;flex-wrap:wrap;gap:.45rem .6rem;align-items:center;margin:.6rem 0 .3rem;font-size:.85rem}
+.tf input,.tf button{font:inherit;color:inherit}
+.tf-q{background:var(--paper);border:1px solid color-mix(in srgb,var(--ink) 30%,transparent);border-radius:.4rem;padding:.25rem .5rem;min-width:min(14rem,100%)}
+.tf button{background:none;border:1px solid color-mix(in srgb,var(--ink) 30%,transparent);border-radius:.4rem;padding:.2rem .55rem;cursor:pointer}
+.tf-reset{color:var(--accent,var(--ink));border-color:var(--accent,var(--ink))!important}
+.tf-n{opacity:.7;font-variant-numeric:tabular-nums}
+.tf-panel{flex-basis:100%;display:flex;flex-wrap:wrap;gap:.6rem 1.4rem;background:color-mix(in srgb,var(--ink) 5%,var(--paper));border-radius:.5rem;padding:.5rem .7rem}
+.tf-panel[hidden]{display:none}
+.tf-panel fieldset{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:.3rem;align-items:center}
+.tf-panel legend{float:left;margin-right:.4rem;opacity:.7;font-size:.8rem}
+.tf-panel input[type=number]{width:5.5rem;background:var(--paper);border:1px solid color-mix(in srgb,var(--ink) 30%,transparent);border-radius:.3rem;padding:.1rem .3rem}
+.tf-chip{display:inline-flex;align-items:center;gap:.3rem;border:1px solid color-mix(in srgb,var(--ink) 25%,transparent);border-radius:1rem;padding:.1rem .55rem;cursor:pointer}
+.tf-chip.on{border-color:var(--accent,var(--ink));background:color-mix(in srgb,var(--accent,var(--ink)) 12%,var(--paper))}
+.tf-chip input{margin:0}
+.tf-chip span{opacity:.6;font-size:.8em}
+.tf :focus-visible,th[data-sort-col]:focus-visible{outline:2px solid var(--accent,var(--ink));outline-offset:-2px}
+table.tf-active{box-shadow:0 0 0 1px var(--accent,var(--ink))}
+table.tf-active tr.total{opacity:.45} /* the total row stays that of all rows: faded while a filter hides rows */
+th[data-sort-col]{cursor:pointer;user-select:none}
+th[data-sort-col]::after{content:" ↕";opacity:.35;font-weight:400}
+th[aria-sort=ascending]::after{content:" ↑";opacity:1}
+th[aria-sort=descending]::after{content:" ↓";opacity:1}
+@media print{.tf{display:none!important}th[data-sort-col]::after{content:none}}

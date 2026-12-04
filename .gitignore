@@ -2,3 +2,5 @@
 dist/
 trivy-sarif/
 node_modules/
+_site/
+release/

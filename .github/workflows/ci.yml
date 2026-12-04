@@ -5,6 +5,7 @@
 # - publish: only on main, when VERSION has no tag yet: rebuilds, reruns tests and scan, pushes the images to GHCR
 #   (SBOM, provenance, GitHub attestation), then creates the tag and the GitHub release with the compose and the
 #   .env.example where each image is pinned by its version and digest;
+# - site: on main, the web page of the guide (GUIDE.md, tools/site.mjs) deployed to GitHub Pages;
 # - weekly: zizmor and Trivy on the published images (findings in the Security tab).
 name: CI
 on:
@@ -35,8 +36,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - name: Stack tests
+      - name: Dependencies of the guide page (marked, locked)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Stack tests (generated blocks of GUIDE.md and guide page included)
         run: node --test 'tests/*.test.mjs'
+      - name: Guide page builds
+        run: node tools/site.mjs _site
       - name: Version bumped when the images or the compose change
         if: github.event_name == 'pull_request'
         env:
@@ -193,6 +198,47 @@ jobs:
           } >> dist/notes.md
           gh release create "v$V" --target "$GITHUB_SHA" --title "v$V" --notes-file dist/notes.md \
             dist/docker-compose.yml dist/env.example
+
+  site:
+    # Web page of the guide, rebuilt from GUIDE.md on every push to main, once the publication is done (digests of the
+    # latest release).
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write # deployment to GitHub Pages
+      id-token: write # identity of the deployment
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Build the page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          v=$(cat VERSION)
+          # The release of VERSION exists (the publish job made it or found it): any failure here stops the deployment.
+          gh release download "v$v" --repo "$GITHUB_REPOSITORY" --pattern docker-compose.yml --dir release
+          node tools/site.mjs _site release/docker-compose.yml
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   weekly-scan:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

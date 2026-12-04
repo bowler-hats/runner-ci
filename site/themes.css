@@ -1,0 +1,49 @@
+/* Themes: auto / light / dark (data-theme on <html>), one declaration per colour with light-dark(); blue palette
+   (data-pal="blue"): night blue with a faint grid, headings barred in yellow, cyan links. */
+:root{
+  color-scheme:light dark;
+  --paper:  light-dark(#f5f6f2, #121821);
+  --card:   light-dark(#ffffff, #1a2230);
+  --ink:    light-dark(#1b2622, #e9eeea);
+  --faint:  light-dark(#5e6c65, #93a19a);
+  --rule:   light-dark(#d5ddd6, #2c3645);
+  --accent: light-dark(#1f6b52, #7cc7a6);
+  --accent2:light-dark(#8a4b12, #f0b37a);
+  --ok:     light-dark(#1a6a40, #6fd39c);
+  --estimate:    light-dark(#835a00, #e8c168);
+  --bad:     light-dark(#a3342a, #f08f86);
+  --warn:   light-dark(#b0540c, #f5a25e);
+  --band:   light-dark(#e7f1ea, #1c2e2c);
+  --band2:  light-dark(#f4ece2, #2e241b);
+  --mono: ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --hi: var(--accent);   
+  
+  --maxw: 1240px;
+  --gut: max(var(--gut-min, 1rem), calc((100vw - var(--maxw)) / 2));
+}
+:root[data-theme="light"]{color-scheme:light}
+:root[data-theme="dark"]{color-scheme:dark}
+
+:root[data-pal="blue"]{
+  --paper:  light-dark(#f3f7fb, #071b2f);
+  --card:   light-dark(#ffffff, #0c2640);
+  --ink:    light-dark(#0b2239, #e9f2fb);
+  --faint:  light-dark(#4f6781, #93b4d2);
+  --rule:   light-dark(#cfdbe8, #1f3d5b);
+  --accent: light-dark(#0a5a92, #7fd4ff);
+  --accent2:light-dark(#8a5a00, #ffd166);
+  --ok:     light-dark(#17693f, #7ee8a6);
+  --estimate:    light-dark(#835a00, #f2c46b);
+  --bad:     light-dark(#a8322a, #ff8f8f);
+  --warn:   light-dark(#b0540c, #ff9d7a);
+  --band:   light-dark(#e3edf7, #0f3050);
+  --band2:  light-dark(#f7efdc, #2a2a1c);
+  --hi:     light-dark(#b07d00, #ffd166);
+  --grid:   light-dark(transparent, rgba(255,255,255,.028));
+}
+body{background-color:var(--paper);color:var(--ink);background-image:linear-gradient(var(--grid,transparent) 1px,transparent 1px),linear-gradient(90deg,var(--grid,transparent) 1px,transparent 1px);background-size:28px 28px}
+
+:root[data-pal="blue"] h2{border-top:0;border-left:4px solid var(--hi);padding:.05rem 0 .05rem .8rem}
+:root[data-pal="blue"] [role=tab][aria-selected=true]{border-bottom-color:var(--hi)}
+:root[data-pal="blue"] th{color:var(--accent);letter-spacing:.01em}
+@media print{body{background-image:none}}

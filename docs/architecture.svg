@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 520" role="img" aria-label="Architecture: private repositories on GitHub, runner-ci stack on a Docker host, egress proxy, local network closed">
+<style>
+svg{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.zone{fill:#e3edf7;stroke:#cfdbe8}.box{fill:#fff;stroke:#cfdbe8}.box.a{stroke:#0a5a92}.box.r{stroke:#a8322a}.box.d{stroke-dasharray:5 4}
+text{fill:#0b2239}.f{fill:#4f6781}.r{fill:#a8322a}.a{fill:#0a5a92}.ln{stroke:#0a5a92;fill:none}.lr{stroke:#a8322a;fill:none}.ha{fill:#0a5a92}.hr{fill:#a8322a}
+@media (prefers-color-scheme:dark){.zone{fill:#0f3050;stroke:#1f3d5b}.box{fill:#0c2640;stroke:#1f3d5b}.box.a{stroke:#7fd4ff}.box.r{stroke:#ff8f8f}
+text{fill:#e9f2fb}.f{fill:#93b4d2}.r{fill:#ff8f8f}.a{fill:#7fd4ff}.ln{stroke:#7fd4ff}.lr{stroke:#ff8f8f}.ha{fill:#7fd4ff}.hr{fill:#ff8f8f}}
+</style>
+<defs>
+<marker id="arch-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ha" d="M0,0L10,5L0,10z"/></marker>
+</defs>
+<rect class="zone" x="16" y="16" width="330" height="488" rx="12"/>
+<text x="34" y="46" font-size="19" font-weight="700">GitHub</text>
+<rect class="box a" x="34" y="62" width="294" height="118" rx="9"/>
+<text x="48" y="86" font-size="15" font-weight="700">Served private repository</text>
+<text x="48" y="108" font-size="13" class="f">job choose: GitHub-hosted, ~1 min</text>
+<text x="48" y="128" font-size="13" class="f">heavy jobs: runs-on computed</text>
+<text x="48" y="148" font-size="13" class="f">secret RUNNER_STATUS_TOKEN</text>
+<text x="48" y="168" font-size="13" class="f">variable RUNNER_DOCKER = yes</text>
+<rect class="box d" x="34" y="192" width="294" height="78" rx="9"/>
+<text x="48" y="216" font-size="15" font-weight="700">Second private repository</text>
+<text x="48" y="238" font-size="13" class="f">optional: profile second</text>
+<text x="48" y="258" font-size="13" class="f">its own token and network</text>
+<rect class="box r" x="34" y="282" width="294" height="78" rx="9"/>
+<text x="48" y="306" font-size="15" font-weight="700">Public repositories</text>
+<text x="48" y="328" font-size="13" class="r">never on this runner</text>
+<text x="48" y="348" font-size="13" class="f">(a fork would run its code there)</text>
+<rect class="box" x="34" y="372" width="294" height="118" rx="9"/>
+<text x="48" y="396" font-size="15" font-weight="700">runner-ci CI (this repository)</text>
+<text x="48" y="418" font-size="13" class="f">builds, tests and scans both images,</text>
+<text x="48" y="438" font-size="13" class="f">publishes them on GHCR with SBOM</text>
+<text x="48" y="458" font-size="13" class="f">and provenance, and a release whose</text>
+<text x="48" y="478" font-size="13" class="f">compose pins them by digest</text>
+<rect class="zone" x="420" y="16" width="564" height="488" rx="12"/>
+<text x="438" y="46" font-size="19" font-weight="700">Docker host · Dockhand · stack runner-ci</text>
+<rect class="box a" x="438" y="62" width="214" height="112" rx="9"/>
+<text x="452" y="86" font-size="15" font-weight="700">egress proxy (squid)</text>
+<text x="452" y="108" font-size="13" class="f">public Internet only</text>
+<text x="452" y="128" font-size="13" class="f">HTTP and HTTPS only</text>
+<text x="452" y="148" font-size="13" class="r">private addresses refused</text>
+<rect class="box a" x="712" y="62" width="254" height="96" rx="9"/>
+<text x="726" y="86" font-size="15" font-weight="700">runner repo-1</text>
+<text x="726" y="108" font-size="13" class="f">ephemeral: one job, then fresh</text>
+<text x="726" y="128" font-size="13" class="f">memory and CPUs capped (.env)</text>
+<text x="726" y="148" font-size="13" class="f">internal network, no route</text>
+<rect class="box d" x="712" y="172" width="254" height="78" rx="9"/>
+<text x="726" y="196" font-size="15" font-weight="700">runner repo-2</text>
+<text x="726" y="218" font-size="13" class="f">profile second, off by default</text>
+<text x="726" y="238" font-size="13" class="f">its own internal network</text>
+<path class="ln" d="M710 110 L656 110" stroke-width="2" marker-end="url(#arch-a)"/>
+<path class="ln" d="M710 210 L656 150" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arch-a)"/>
+<rect class="box r" x="438" y="190" width="214" height="78" rx="9"/>
+<text x="452" y="214" font-size="15" font-weight="700">Local network</text>
+<text x="452" y="236" font-size="13" class="f">router, NAS, the host itself</text>
+<text x="452" y="256" font-size="13" class="r">unreachable by the jobs</text>
+<path class="lr" d="M710 240 L656 240" stroke-width="2" stroke-dasharray="3 5"/>
+<text x="675" y="247" font-size="20" class="r" font-weight="700">✕</text>
+<rect class="box" x="438" y="286" width="528" height="92" rx="9"/>
+<text x="452" y="310" font-size="15" font-weight="700">Network check at every runner start</text>
+<text x="452" y="332" font-size="13" class="f">no IPv6, no direct route, host unreachable, local network refused by the proxy;</text>
+<text x="452" y="352" font-size="13" class="f">otherwise the runner stops without registering on GitHub</text>
+<rect class="box" x="438" y="394" width="528" height="96" rx="9"/>
+<text x="452" y="418" font-size="15" font-weight="700">Registration token (one fine-grained token per repository)</text>
+<text x="452" y="440" font-size="13" class="f">read as root just long enough to get a one-hour token, then the environment is</text>
+<text x="452" y="460" font-size="13" class="f">cleared: jobs run as the runner user (uid 1001) and never see it</text>
+<path class="ln" d="M436 112 L332 112" stroke-width="2.5" marker-end="url(#arch-a)"/>
+<text x="352" y="84" font-size="12" class="a" font-weight="600">HTTPS</text>
+<text x="352" y="100" font-size="12" class="a" font-weight="600">outbound</text>
+<text x="350" y="132" font-size="12" class="a">jobs in</text>
+</svg>
