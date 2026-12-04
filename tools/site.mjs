@@ -36,13 +36,14 @@ const safeHref = (href) => /^(https?:\/\/|mailto:|#)/i.test(href) || !/^[^/?#]*:
 
 export function renderPage(guide, { version, images = [] }) {
   const headings = [];
-  const used = new Map();
-  // Anchor of a heading, made unique on the page (a repeated heading gets -2, -3...).
+  // Anchors of the page frame, then of each heading, made unique (a repeated heading gets -2, -3...).
+  const used = new Set(['top', 'release-h', 'toc-h']);
   const uniqueId = (text) => {
     const base = slug(text) || 'section';
-    const n = (used.get(base) ?? 0) + 1;
-    used.set(base, n);
-    return n === 1 ? base : `${base}-${n}`;
+    let id = base;
+    for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
+    used.add(id);
+    return id;
   };
   const marked = new Marked({
     gfm: true,
@@ -119,6 +120,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!out) throw new Error('usage: node tools/site.mjs <output folder> [<release compose>]');
   const version = read('VERSION').trim();
   const images = compose ? releaseImages(readFileSync(compose, 'utf8')).filter((i) => i.version === version) : [];
+  // A release compose given, but not both images of VERSION pinned in it: the page would lose its digests silently.
+  if (compose && images.length !== 2) throw new Error(`${compose}: ${images.length} image(s) of ${version} pinned by digest instead of 2`);
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'index.html'), renderPage(read('GUIDE.md'), { version, images }));
   console.log(`${join(out, 'index.html')}: version ${version}, ${images.length} image(s) pinned by digest`);

@@ -19,7 +19,7 @@ h3{font-size:1.12rem;margin:1.6rem 0 .5rem}
 h2 a.anchor,h3 a.anchor{color:var(--faint);text-decoration:none;font-weight:400;margin-left:.4rem;opacity:0}
 h2:hover a.anchor,h3:hover a.anchor,a.anchor:focus-visible{opacity:1}
 code{font-family:var(--mono);font-size:.87em;background:var(--band);padding:.08em .35em;border-radius:.3rem;overflow-wrap:anywhere}
-td:first-child>code:only-child{overflow-wrap:normal;white-space:nowrap}
+td:first-child>code:only-child{overflow-wrap:normal}
 pre{background:var(--card);border:1px solid var(--rule);border-radius:.6rem;padding:.8rem 1rem;overflow:auto}
 pre code{background:none;padding:0}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:1rem;margin:1.2rem 0}

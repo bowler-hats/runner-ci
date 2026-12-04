@@ -60,13 +60,28 @@ const expand = (s, vars) => s.replace(/\$\{?([A-Z_][A-Z0-9_]*)(?:%%[^}]*)?\}?/g,
 const label = (comment) => (comment.match(/^[^:.]+/)?.[0] ?? '').trim();
 const base = (from) => from.split(/\s+/)[0].replace(/@sha256:[0-9a-f]{64}$/, '');
 
-// Commands that install software without the guide being able to list it: the check refuses them, so that the guide
-// never leaves out part of an image.
-const UNLISTED = /\b(?:pipx|pip3?|npm|gem|cargo|go) install\b|\bdpkg -i\b|\bapk add\b|\bwget\b|\bcurl\b[^|]*\|\s*(?:tar|sh|bash)\b/;
+// Commands a RUN of the final stage may hold besides the installs the guide lists (apt, Playwright, rustup): they install
+// nothing. Any other command (curl, pipx, npm, uv, a script piped to a shell...) fails the check, so that the guide never
+// leaves out part of an image; to add one, list what it installs here first.
+const QUIET = new Set(['rm', 'echo', 'test', '[', 'groupadd', 'useradd', 'usermod', 'chmod', 'chown', 'mkdir', 'ln', 'cp',
+  'mv', 'install', 'cd', 'ls', 'true', 'for', 'done', 'continue', 'set']);
+// An apt signing key fetched into a keyring folder: it installs nothing by itself (the packages of its source are listed).
+const APT_KEY = /^curl\s[^|]*https:\/\/\S+(?:\s*\|\s*gpg --dearmor)?\s+-o\s+\/(?:usr\/share|etc\/apt)\/keyrings\/\S+$/;
+const QUIET_APT = new Set(['update', 'upgrade', 'clean', 'autoremove', 'autoclean']);
+
+// One shell command of a RUN, without its leading variable assignments, sudo, "do" or "then".
+function command(segment) {
+  let c = segment.trim();
+  for (let prev; prev !== c;) {
+    prev = c;
+    c = c.replace(/^(?:do|then|else|sudo)\s+/, '').replace(/^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\$\([^)]*\)|\S*)\s*/, '');
+  }
+  return c;
+}
 
 // What each image is made of, read from its Dockerfile: base image of the final stage, what every RUN of that stage
 // installs (apt packages, Playwright system dependencies, Rust toolchains), and what it copies, from the build context or
-// from an earlier stage (named by its base image). Throws on an install it cannot list.
+// from an earlier stage (named by its base image). Throws on a command it cannot account for.
 export function imageRows(dockerfile) {
   const all = instructions(dockerfile);
   const vars = args(all);
@@ -76,32 +91,46 @@ export function imageRows(dockerfile) {
     return stages.get(ref) ?? base(ref);
   };
   let start = 0;
+  let index = 0;
   all.forEach((i, n) => {
     if (i.op !== 'FROM') return;
+    const image = external(i.text);
+    stages.set(String(index++), image);
     const m = i.text.match(/\s+AS\s+(\S+)$/i);
-    if (m) stages.set(m[1], external(i.text));
+    if (m) stages.set(m[1], image);
     start = n;
   });
   const ins = all.slice(start);
   const rows = [['Base image', code(external(ins[0].text))]];
-  for (const i of ins.filter((x) => x.op === 'RUN')) {
+  const refuse = (what) => {
+    throw new Error(`Dockerfile: "${what.slice(0, 80)}" may install something the guide cannot list (tools/guide.mjs)`);
+  };
+  for (const i of ins) {
+    if (i.op === 'ADD') refuse(`ADD ${i.text}`);
+    if (i.op !== 'RUN') continue;
     const parts = [];
-    for (const cmd of expand(i.text, vars).split(/&&|;/).map((c) => c.trim())) {
+    const text = expand(i.text, vars).replace(/--mount=\S+\s*/g, '');
+    for (const segment of text.split(/&&|\|\||;/)) {
+      const cmd = command(segment);
+      if (!cmd) continue;
       const words = cmd.split(/\s+/);
-      if (/^apt-get(\s+-\S+)*\s+install\b/.test(cmd)) {
-        const pkgs = words.slice(words.indexOf('install') + 1).filter((w) => !w.startsWith('-'));
-        parts.push(pkgs.map(code).join(', '));
-      } else if (/\bnpx\b.*\binstall-deps\b/.test(cmd)) {
+      if (/^apt(-get)?$/.test(words[0])) {
+        const sub = words.slice(1).find((w) => !w.startsWith('-'));
+        if (sub === 'install') parts.push(words.slice(words.indexOf('install') + 1).filter((w) => !w.startsWith('-')).map(code).join(', '));
+        else if (!QUIET_APT.has(sub)) refuse(cmd);
+      } else if (words[0] === 'npx' && words.includes('install-deps')) {
         const pkg = words.find((w) => /^"?[a-z@/-]+@[0-9]/.test(w))?.replaceAll('"', '');
         const browsers = words.slice(words.indexOf('install-deps') + 1).filter((w) => !w.startsWith('-'));
         parts.push(`${code(pkg)} system dependencies of ${browsers.join(', ')}`);
-      } else if (/\brustup\b/.test(cmd)) {
+      } else if (/(^|\/)rustup$/.test(words[0]) || /^curl\s+\S*\s*https:\/\/sh\.rustup\.rs\s*\|/.test(cmd)) {
         if (/toolchain install/.test(cmd) && vars.RUST_TOOLCHAINS) {
           parts.push(`toolchains ${vars.RUST_TOOLCHAINS.split(/\s+/).map(code).join(', ')}` +
             (vars.RUST_TARGETS ? `, targets ${vars.RUST_TARGETS.split(/\s+/).map(code).join(', ')}` : ''));
         }
-      } else if (UNLISTED.test(cmd)) {
-        throw new Error(`Dockerfile: "${cmd.slice(0, 80)}" installs something the guide cannot list (tools/guide.mjs)`);
+      } else if (APT_KEY.test(cmd)) {
+        continue;
+      } else if (!QUIET.has(words[0]) || /\|/.test(cmd)) {
+        refuse(cmd);
       }
     }
     if (parts.length) rows.push([label(i.comment) || 'Installed', parts.join('; ')]);
@@ -161,12 +190,18 @@ export function egress(squid) {
     const m = l.match(/^acl (\S+) (\S+) (.+)$/);
     if (m) acls.set(m[1], { type: m[2], values: [...(acls.get(m[1])?.values ?? []), ...m[3].split(/\s+/)] });
   }
-  const rules = [];
-  for (const l of lines) {
-    if (!l.startsWith('http_access ')) continue;
-    if (/^http_access allow\b/.test(l)) break;
-    rules.push(l.replace(/^http_access deny\s+/, '').split(/\s+/));
+  const access = lines.filter((l) => l.startsWith('http_access '));
+  const first = access.findIndex((l) => /^http_access allow\b/.test(l));
+  if (first !== access.length - 1 || access[first] !== 'http_access allow all') {
+    throw new Error('squid.conf: the guide expects deny rules, then "http_access allow all" as the only and last allow');
   }
+  const rules = access.slice(0, first).map((l) => l.replace(/^http_access deny\s+/, '').split(/\s+/));
+  const known = (r) =>
+    (r.length === 1 && (['to_localhost', 'manager'].includes(r[0]) || acls.get(r[0])?.type === 'dst' ||
+      (r[0].startsWith('!') && acls.get(r[0].slice(1))?.type === 'port'))) ||
+    (r.length === 2 && r[0] === 'CONNECT' && r[1].startsWith('!') && acls.get(r[1].slice(1))?.type === 'port');
+  const unknown = access.slice(0, first).filter((l, n) => !/^http_access deny /.test(l) || !known(rules[n]));
+  if (unknown.length) throw new Error(`squid.conf: rule(s) the guide cannot describe: ${unknown.join('; ')} (tools/guide.mjs)`);
   const of = (name, type) => (acls.get(name)?.type === type ? acls.get(name).values : []);
   const ports = rules.filter((r) => r.length === 1 && r[0].startsWith('!')).flatMap((r) => of(r[0].slice(1), 'port'));
   const tunnels = rules.filter((r) => r.length === 2 && r[0] === 'CONNECT' && r[1].startsWith('!')).flatMap((r) => of(r[1].slice(1), 'port'));

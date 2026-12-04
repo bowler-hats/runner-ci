@@ -44,17 +44,27 @@ test('guide: apt packages are listed whatever the order of the options', () => {
 });
 
 test('guide: an install the guide cannot list fails the check', () => {
-  for (const cmd of ['pipx install ruff', 'curl -fsSL https://x/y.tgz | tar -xz -C /opt', 'npm install -g z', 'wget -q https://x/z']) {
+  for (const cmd of ['pipx install ruff', 'curl -fsSL https://x/y.tgz | tar -xz -C /opt', 'npm install -g z', 'wget -q https://x/z',
+    'DEBIAN_FRONTEND=noninteractive apt-get satisfy z', 'curl -fsSLo /tmp/z.tgz https://x/z.tgz && tar -xzf /tmp/z.tgz',
+    'uv tool install z', 'curl -fsSL https://x/i.sh | sudo bash', 'sudo dpkg -i /tmp/z.deb']) {
     assert.throws(() => imageRows(`FROM a:1\nRUN ${cmd}\n`), /cannot list/, cmd);
     const changed = { ...files, 'images/runner/Dockerfile': files['images/runner/Dockerfile'] + `\nRUN ${cmd}\n` };
     assert.match(problems(guide, changed).join('\n'), /cannot list/, cmd);
   }
 });
 
+test('guide: assignments, sudo and apt spelled differently do not hide an install', () => {
+  for (const run of ['DEBIAN_FRONTEND=noninteractive apt-get install -y git', 'sudo apt install -y git', 'apt-get -y install git']) {
+    assert.deepEqual(imageRows(`FROM a:1\nRUN ${run}\n`).map((r) => r.join(' ')), ['Base image `a:1`', 'Installed `git`'], run);
+  }
+  assert.throws(() => imageRows('FROM a:1\nADD https://x/z.tgz /opt/\n'), /cannot list/, 'ADD');
+});
+
 test('guide: a multi-stage Dockerfile shows its final stage, and what it copies from the others', () => {
   const staged = imageRows('FROM a/b:1@sha256:' + '0'.repeat(64) + ' AS up\nFROM up AS pruned\nRUN apt-get install -y nope\n' +
-    'FROM c/d:2\nCOPY --from=pruned /home/r /opt/r\nCOPY e.sh /e.sh\n').map((r) => r.join(' '));
-  assert.deepEqual(staged, ['Base image `c/d:2`', 'Copied from `a/b:1` `/home/r` to `/opt/r`', 'Copied file `e.sh` to `/e.sh`']);
+    'FROM c/d:2\nCOPY --from=pruned /home/r /opt/r\nCOPY --from=0 /k /k\nCOPY e.sh /e.sh\n').map((r) => r.join(' '));
+  assert.deepEqual(staged, ['Base image `c/d:2`', 'Copied from `a/b:1` `/home/r` to `/opt/r`', 'Copied from `a/b:1` `/k` to `/k`',
+    'Copied file `e.sh` to `/e.sh`']);
 });
 
 test('guide: the egress block follows the http_access rules, not only the acl lines', () => {
@@ -66,7 +76,11 @@ test('guide: the egress block follows the http_access rules, not only the acl li
     assert.match(problems(guide, changed).join('\n'), /squid\.conf: .* missing/, rule);
   }
   const late = squid.replace('http_access deny private_addresses\n', '') + 'http_access deny private_addresses\n';
-  assert.throws(() => egress(late), /missing/, 'a deny after "allow all" protects nothing');
+  assert.throws(() => egress(late), /last allow/, 'a deny after "allow all" protects nothing');
+  assert.throws(() => egress(squid.replace('http_access allow all', 'http_access deny dstdomain_x\nhttp_access allow all')),
+    /cannot describe/, 'a rule the block does not state');
+  assert.throws(() => egress(squid.replace('http_access allow all', 'http_access allow localnet\nhttp_access allow all')),
+    /last allow/, 'a second allow');
 });
 
 test('guide: blocks only rewrite their own content', () => {

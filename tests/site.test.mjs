@@ -19,8 +19,10 @@ test('page: links and images only to web, mail, in-page or relative targets', ()
 });
 
 test('page: repeated headings get distinct anchors', () => {
-  const ids = [...page('## Notes\n\nx\n\n## Notes\n\ny\n\n## Notes').matchAll(/<h2 id="([^"]+)"/g)].map((m) => m[1]).filter((id) => !id.endsWith('-h'));
-  assert.deepEqual(ids, ['notes', 'notes-2', 'notes-3']);
+  const html = page('## Notes\n\nx\n\n## Notes\n\ny\n\n## Notes 2\n\n## Top\n\n## Release h');
+  const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(ids).size, ids.length, ids.join(' '));
+  assert.ok(['notes', 'notes-2', 'notes-2-2', 'top-2', 'release-h-2'].every((id) => ids.includes(id)), ids.join(' '));
 });
 
 test('page: the generated-block markers disappear', () => {
