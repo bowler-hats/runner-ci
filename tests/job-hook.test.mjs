@@ -63,3 +63,18 @@ test('actors: a trailing comma admits no empty actor; a comment on a fork pull r
   assert.equal(run(comment, { ALLOWED_ACTORS: 'alice', GITHUB_ACTOR: 'mallory' }).code, 1);
   assert.equal(run(comment, { ALLOWED_ACTORS: 'alice' }).code, 0);
 });
+
+// End-of-life date of the runner version (entrypoint's eol_state), with a stand-in for the GitHub API.
+const entry = new URL('../images/runner/entrypoint.sh', import.meta.url).pathname;
+const eol = (answer, version = '2.338.2') => spawnSync('bash', ['-c', `eval "$(sed -n '/^eol_state()/,/^}/p' "$1")"
+  api() { [ "$ANSWER" = fail ] && return 22; echo "$ANSWER"; }; base=/repos/a/b version="$2"; eol_state`, '_', entry, version],
+  { encoding: 'utf8', env: { PATH: process.env.PATH, ANSWER: answer } }).stdout.trim();
+
+test('runner end-of-life date: passed, scheduled, none, unreadable', () => {
+  assert.match(eol('2020-01-01T00:00:00Z'), /^passed 2020-01-01/);
+  assert.match(eol('2999-01-01T00:00:00Z'), /^until 2999-01-01/);
+  assert.equal(eol('none'), 'none');
+  assert.match(eol('not-a-date'), /^unknown date unreadable/);
+  assert.match(eol('fail'), /^unknown deprecations endpoint unreadable/);
+  assert.match(eol('2020-01-01T00:00:00Z', ''), /^unknown version unreadable/);
+});

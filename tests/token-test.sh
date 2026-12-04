@@ -100,6 +100,19 @@ hung=$(docker exec test-token-job bash -c '
 echo "$hung" | sed 's/^/    /'
 verdict "registration gone, no job: stop announced" yes "$(yes_no grep -q 'no longer registered' <<<"$hung")"
 verdict "registration gone, no job: runner killed" yes "$(yes_no grep -qx 'main exit 137' <<<"$hung")"
+# End-of-life date of the runner version passed while it waits for a job (stand-in answers): stopped and removed.
+old_version=$(docker exec test-token-job bash -c '
+  eval "$(sed -n "/^as_runner()/,/; }\$/p" /usr/local/bin/entrypoint.sh)"
+  eval "$(grep "^kill_runner_user()" /usr/local/bin/entrypoint.sh)"
+  eval "$(sed -n "/^watch_job()/,/^}/p" /usr/local/bin/entrypoint.sh)"
+  api_status() { echo 200; }; eol_state() { echo "passed 2026-01-01T00:00:00Z"; }; api() { echo "api $1 $2"; }
+  base=/repos/test/test runner_id=7 version=2.0.0
+  as_runner sleep 60 & main=$!
+  watch_job "$main" 3600 1 2
+  wait "$main"; echo "main exit $?"' 2>&1)
+echo "$old_version" | sed 's/^/    /'
+verdict "end-of-life passed, no job: stop announced" yes "$(yes_no grep -q 'past its end-of-life date' <<<"$old_version")"
+verdict "end-of-life passed, no job: runner killed" yes "$(yes_no grep -qx 'main exit 137' <<<"$old_version")"
 docker rm -f test-token-job >/dev/null 2>&1; "${C[@]}" down -v >/dev/null 2>&1
 
 echo "== C. Counter-tests: the startup check stops a badly isolated runner"

@@ -62,8 +62,10 @@ trap on_stop TERM INT
 
 # Job duration cap: once a job runs (a Runner.Worker process exists), the runner and every process of the runner user are
 # killed after LIMIT seconds; GitHub then fails the job (runner lost) and Docker restarts the container fresh.
-# Before that, every CHECK seconds, the registration is read: gone (404) while no job runs means GitHub dropped this
-# runner (a listener that took a job and hangs without starting it, actions/runner#4855): stopped the same way.
+# Before that, every CHECK seconds: the registration is read, gone (404) while no job runs means GitHub dropped this
+# runner (a listener that took a job and hangs without starting it, actions/runner#4855); and the end-of-life date of the
+# runner version is read again, passed means GitHub no longer sends it jobs while it still shows online (the served
+# repositories would keep choosing it): in both cases it is stopped the same way, and removed in the second.
 # watch_job PID LIMIT_SECONDS POLL_SECONDS CHECK_SECONDS
 kill_runner_user() { local p; for p in /proc/[0-9]*; do [ "$(stat -c %u "$p" 2>/dev/null)" = 1001 ] && kill -KILL "${p#/proc/}" 2>/dev/null || true; done; }
 watch_job() {
@@ -79,6 +81,10 @@ watch_job() {
       if [ "$(api_status "$base/actions/runners/$runner_id")" = 404 ]; then
         echo "Runner no longer registered on GitHub and no job started: stopping it (restarted fresh)" >&2
         kill_runner_user; return 0
+      fi
+      if [[ "$(eol_state)" == passed\ * ]]; then
+        echo "runner $version past its end-of-life date (GitHub) while waiting for a job: stopping and removing it" >&2
+        kill_runner_user; api DELETE "$base/actions/runners/$runner_id" . >/dev/null 2>&1 || true; return 0
       fi
     fi
     sleep "$3"
@@ -145,25 +151,27 @@ as_runner sh -c 'cp -a /opt/runner-image/. /home/runner/ && mkdir -p /home/runne
 
 # Runner version: a just-in-time runner never updates itself (its configuration disables it), so the image must follow
 # GitHub's releases (Renovate, then a release of this stack). Past the date GitHub gives for this version, no job reaches
-# it: the runner is then not registered at all, so the served repositories fall back to GitHub's runners; before that
-# date, it is printed at every start. The check waits one hour before stopping (Docker restarts the container).
+# it: the runner is then not registered at all (and an idle one is stopped, see watch_job), so the served repositories
+# fall back to GitHub's runners; before that date, it is printed at every start. The check waits one hour before
+# stopping (Docker restarts the container).
 version=$(as_runner /home/runner/bin/Runner.Listener --version 2>/dev/null | tr -d '\r' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
-if [ -z "$version" ]; then
-  echo "runner version unreadable (bin/Runner.Listener --version): end-of-life date not checked" >&2
-elif eol=$(api GET "$base/actions/runners/deprecations/$version" '.runtime_deprecates_at // "none"' 2>/dev/null); then
-  eol_s=$(date -d "$eol" +%s 2>/dev/null || true)
-  if [ "$eol" != none ] && [ -z "$eol_s" ]; then
-    echo "end-of-life date of runner $version unreadable ($eol): not checked" >&2
-  elif [ "$eol" != none ]; then
-    if (( eol_s <= $(date +%s) )); then
-      echo "runner $version no longer receives jobs since $eol (GitHub): a new release of this stack is needed; not registering, retry in 1 h" >&2
-      sleep 3600 & wait $! || true; exit 1
-    fi
-    echo "WARNING runner $version receives jobs until $eol (GitHub): merge the runner bump and release this stack before then" >&2
-  fi
-else
-  echo "end-of-life date of runner $version unreadable (deprecations endpoint): not checked" >&2
-fi
+# eol_state: prints "passed DATE", "until DATE", "none" or "unknown REASON" for this version
+eol_state() {
+  local eol eol_s
+  [ -n "$version" ] || { echo "unknown version unreadable (bin/Runner.Listener --version)"; return; }
+  eol=$(api GET "$base/actions/runners/deprecations/$version" '.runtime_deprecates_at // "none"' 2>/dev/null) \
+    || { echo "unknown deprecations endpoint unreadable"; return; }
+  [ "$eol" = none ] && { echo none; return; }
+  eol_s=$(date -d "$eol" +%s 2>/dev/null) || { echo "unknown date unreadable ($eol)"; return; }
+  if (( eol_s <= $(date +%s) )); then echo "passed $eol"; else echo "until $eol"; fi
+}
+state=$(eol_state)
+case "$state" in
+  passed\ *) echo "runner $version no longer receives jobs since ${state#passed } (GitHub): a new release of this stack is needed; not registering, retry in 1 h" >&2
+            sleep 3600 & wait $! || true; exit 1 ;;
+  until\ *) echo "WARNING runner $version receives jobs until ${state#until } (GitHub): merge the runner bump and release this stack before then" >&2 ;;
+  unknown\ *) echo "end-of-life date of runner ${version:-?} not checked: ${state#unknown }" >&2 ;;
+esac
 
 # Just-in-time configuration: valid for this runner and one job; an unused one is removed by GitHub. Unique name (the
 # container keeps its hostname from one job to the next).
