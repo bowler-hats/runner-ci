@@ -12,6 +12,7 @@ Pile Docker Compose d'un runner GitHub Actions auto-hébergé, éphémère et du
 - Jamais de runner auto-hébergé sur ce dépôt (test `workflows` de `tests/compose.test.mjs`). L'entrée du runner refuse un dépôt public.
 - Aucune commande sur l'hôte : tout se fait depuis l'interface de Dockhand (pile Git sur `deploy`, variables de la pile). La fusion d'une demande est la seule validation : Dockhand redéploie seul dans les 15 min qui suivent la publication.
 - Fusion jamais automatique ; workflows, droits et réglages = propriétaire.
+- Mise à jour automatique du runner gardée (pas de `--disableupdate`, audit C1 du 04/12 écarté) : GitHub coupe un runner qui n'a pas installé une version sous 30 jours, et sur-le-champ après une version de sécurité critique (changelog GitHub du 2026-06-12) ; l'image ne suit qu'au rythme de Renovate et des fusions. Coût accepté : entre une sortie du runner et la nouvelle image, chaque job retélécharge ~228 Mo et la mémoire de travail porte deux runners. À revoir si un job échoue par manque de mémoire pendant une telle fenêtre, ou si Renovate et la fusion suivent chaque sortie sous 3 jours ; retour : ajouter `--disableupdate` à `config.sh` dans `images/runner/entrypoint.sh`.
 
 ## Savoir
 - Docker ≥ 28 requis sur l'hôte : en dessous, l'isolement des réseaux internes ne protège pas l'hôte ; le runner le détecte au démarrage et refuse de s'inscrire.

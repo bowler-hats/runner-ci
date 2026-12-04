@@ -26,7 +26,7 @@ Both images are built by this repository's CI from `images/`; the runner has no 
 | `runner-ci-egress` | Copied file | `squid.conf` to `/etc/squid/egress.conf` |
 <!-- END GENERATED: images -->
 
-The runner also keeps the Node versions bundled with the official runner image: the newest with npm, the older ones as a bare binary for the actions that ask for them.
+The runner also keeps the Node versions bundled with the official runner image, as bare binaries (no npm, npx or corepack) for the actions that ask for them; a job that needs npm installs its own Node.
 
 ## 0. Prerequisites
 
@@ -98,7 +98,7 @@ A tool missing from the image (another Rust toolchain, another browser) is added
 ## 7. Maintenance
 
 - **New version** (runner, base images, fixes): Renovate proposes the bump, it is reviewed then merged with a repository version; the CI publishes the images and the GitHub release, then moves the `deploy` branch. Within 15 minutes, Dockhand sees the new compose, pulls the new images and recreates the containers: nothing to do. The merge is the only approval. A job running at that moment is cut off: rerun it.
-- **Rollback**: in the stack's variables, `IMAGE_RUNNER` and `IMAGE_EGRESS` set to the pinned images of the previous release (its `docker-compose.yml`), then redeploy; delete them to follow the `deploy` branch again.
+- **Rollback**: in the stack's variables, `IMAGE_RUNNER` and `IMAGE_EGRESS` set to the pinned images of the previous release (its `docker-compose.yml`), then redeploy; to follow the `deploy` branch again, delete them and redeploy (until then, the stack keeps the rollback images).
 - **The runner updates itself** at every start when GitHub publishes a version (default behavior, kept: GitHub stops sending jobs to a runner that has not installed a release within 30 days, and at once after a critical security release; [changelog of 2026-06-12](https://github.blog/changelog/2026-06-12-github-actions-minimum-version-enforcement-timeline-for-self-hosted-runners/)).
 - **Tokens**: renew before expiration. An expired token shows as the runner missing from the list and a container restarting in a loop (fallback to GitHub in the meantime).
 - **Signs to review**: a job that fails only on the runner (missing tool, memory, site outside ports 80 and 443), an Actions bill that goes back up (runner offline, permanent fallback), a Trivy finding in the Security tab.

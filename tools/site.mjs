@@ -121,7 +121,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const version = read('VERSION').trim();
   const images = compose ? releaseImages(readFileSync(compose, 'utf8')).filter((i) => i.version === version) : [];
   // A release compose given, but not both images of VERSION pinned in it: the page would lose its digests silently.
-  if (compose && new Set(images.map((i) => i.name)).size !== 2) throw new Error(`${compose}: ${images.length} image(s) of ${version} pinned by digest instead of 2`);
+  if (compose && new Set(images.map((i) => i.name)).size !== 2) throw new Error(`${compose}: ${new Set(images.map((i) => i.name)).size} distinct image(s) of ${version} pinned by digest instead of 2`);
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'index.html'), renderPage(read('GUIDE.md'), { version, images }));
   console.log(`${join(out, 'index.html')}: version ${version}, ${images.length} image(s) pinned by digest`);

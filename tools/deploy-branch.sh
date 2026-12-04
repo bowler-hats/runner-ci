@@ -16,7 +16,10 @@ Written by the CI of this repository after each release: \`docker-compose.yml\` 
 \`env.example\` lists the variables. The Dockhand stack follows this branch (GUIDE.md, step 3). Never edited by hand.
 EOF
 
-tree=$(jq -n --arg c "$(blob "$dir/docker-compose.yml")" --arg e "$(blob "$dir/env.example")" --arg r "$(blob "$readme")" \
+# Each blob in its own assignment: set -e stops the script when one fails (inside jq's arguments it would not).
+c=$(blob "$dir/docker-compose.yml"); e=$(blob "$dir/env.example"); r=$(blob "$readme")
+for sha in "$c" "$e" "$r"; do [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "blob not written: '$sha'" >&2; exit 1; }; done
+tree=$(jq -n --arg c "$c" --arg e "$e" --arg r "$r" \
   '{tree: [{path: "docker-compose.yml", mode: "100644", type: "blob", sha: $c},
            {path: "env.example", mode: "100644", type: "blob", sha: $e},
            {path: "README.md", mode: "100644", type: "blob", sha: $r}]}' |

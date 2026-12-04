@@ -49,6 +49,9 @@ for target in "http://$LAN/" "http://$NEIGHBOR/" "http://$GW/" "http://$HOST/" "
 done
 verdict "proxy public port 22 refused" "403/*|*/403" "$(job -p http://1.1.1.1:22/)"
 verdict "proxy tunnel to public port 80 refused" "403/*|*/403" "$(job -p http://1.1.1.1:80/)"
+# Squid's cache manager answers on any host's /squid-internal-mgr/ path: refused like the rest (first rule of squid.conf),
+# next to the same host in plain HTTP, accepted.
+verdict "proxy cache manager refused" "403/*" "$(job http://example.com/squid-internal-mgr/menu)"
 echo "== IPv6 in the job (addresses other than lo)"
 if docker exec test-network-repo-1-1 test -e /proc/net/if_inet6; then
   verdict "IPv6 addresses other than lo" 0 "$(docker exec test-network-repo-1-1 awk '$6 != "lo"' /proc/net/if_inet6 | wc -l)"
@@ -59,5 +62,6 @@ echo "== Job through the proxy: public Internet (tunnel open; -k: certificate of
 for target in https://registry.npmjs.org/ https://index.crates.io/config.json https://example.com/; do
   verdict "proxy $target" "200/200" "$(job -k "$target")"
 done
+verdict "proxy http://example.com/ (plain HTTP, port 80)" "200/000" "$(job http://example.com/)"
 echo "== $failures mismatch(es)"
 [ "$failures" -eq 0 ]

@@ -215,6 +215,16 @@ jobs:
           set -euo pipefail
           gh release download "v$V" --repo "$GITHUB_REPOSITORY" --dir deploy-files --pattern docker-compose.yml --pattern env.example
           tools/deploy-branch.sh deploy-files "$V"
+      - name: Compressed size of the images against the previous release (information, read from GHCR)
+        if: steps.v.outputs.publish == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          prev=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=10" --jq "[.[] | select(.tag_name != \"v$V\")][0].tag_name // empty")
+          for image in "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY-egress"; do
+            for tag in "$V" ${prev:+"${prev#v}"}; do echo "$image:$tag $(tools/image-size.sh "$image" "$tag" || echo unreadable)"; done
+          done
 
   site:
     # Web page of the guide, rebuilt from GUIDE.md on every push to main, once the publication is done (digests of the

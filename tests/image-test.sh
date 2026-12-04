@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Contents of the runner image: what the audit removed stays out (Docker engine, sudo, Alpine Node, Node headers, bundled
-# npm), what the jobs need stays in (runner, bundled Node binary, job tools, Chrome, Rust and its target). Then its size,
-# next to the image of the latest release when there is one (information, not a verdict).
+# npm), what the jobs need stays in (runner that starts, bundled Node binary, job tools, Chrome, Rust and its target).
+# Then its size (information, not a verdict). Run from the repository root (reads images/runner/Dockerfile).
 # Usage: tests/image-test.sh <runner image>
 set -uo pipefail
 image=${1:?runner image}
@@ -10,18 +10,25 @@ verdict() { # label expected obtained
   local ok=no; [ "$2" = "$3" ] && ok=yes || failures=$((failures + 1))
   printf '%-58s expected %-4s obtained %-4s %s\n' "$1" "$2" "$3" "$([ $ok = yes ] && echo ok || echo MISMATCH)"
 }
-in_image() { docker run --rm --network none --entrypoint bash "$image" -c "$1" >/dev/null 2>&1 && echo yes || echo no; }
+# none PATH...: true only when no path (globs expanded in the image) exists; each one is checked on its own.
+NONE='none() { local p; for p in "$@"; do [ -e "$p" ] && return 1; done; return 0; }'
+in_image() { docker run --rm --network none --entrypoint bash "$image" -c "$NONE; $1" >/dev/null 2>&1 && echo yes || echo no; }
 
 echo "== Removed"
-for b in dockerd containerd runc docker sudo; do verdict "$b absent" yes "$(in_image "! command -v $b && ! ls /usr/bin/$b /usr/local/bin/$b")"; done
-verdict "no Alpine build of Node in the runner folder" yes "$(in_image '! ls -d /opt/runner-image/externals/node*_alpine')"
-verdict "no Node headers" yes "$(in_image '! ls -d /opt/runner-image/externals/node*/include')"
-verdict "no bundled npm, npx or corepack" yes "$(in_image '! ls /opt/runner-image/externals/node*/bin/{npm,npx,corepack} /opt/runner-image/externals/node*/lib/node_modules/npm')"
-verdict "no Kubernetes hooks" yes "$(in_image '! ls -d /opt/runner-image/k8s /opt/runner-image/k8s-novolume')"
+for b in dockerd containerd runc docker sudo; do verdict "$b absent" yes "$(in_image "! command -v $b && none /usr/bin/$b /usr/local/bin/$b /usr/sbin/$b")"; done
+r=/opt/runner-image/externals
+verdict "no Alpine build of Node in the runner folder" yes "$(in_image "none $r/node*_alpine")"
+verdict "no Node headers" yes "$(in_image "none $r/node*/include")"
+verdict "no bundled npm, npx or corepack" yes "$(in_image "none $r/node*/bin/npm $r/node*/bin/npx $r/node*/bin/corepack $r/node*/lib/node_modules/npm $r/node*/lib/node_modules/corepack")"
+verdict "no Kubernetes hooks" yes "$(in_image 'none /opt/runner-image/k8s /opt/runner-image/k8s-novolume')"
 
 echo "== Kept"
 verdict "runner (Runner.Listener, config.sh)" yes "$(in_image 'test -x /opt/runner-image/bin/Runner.Listener && test -x /opt/runner-image/config.sh')"
 verdict "bundled Node binary runs" yes "$(in_image 'n=$(ls -d /opt/runner-image/externals/node* | grep -E "/node[0-9]+$" | sort -V | tail -n 1) && "$n/bin/node" --version')"
+# The .NET runner itself starts on this base (as the job user), and is the version the Dockerfile copies.
+want=$(sed -n 's/^FROM ghcr\.io\/actions\/actions-runner:\([0-9.]*\)@.*/\1/p' images/runner/Dockerfile)
+got=$(docker run --rm --network none --user 1001 --entrypoint /opt/runner-image/bin/Runner.Listener "$image" --version 2>/dev/null | tr -d '\r' | tail -n 1)
+verdict "Runner.Listener --version runs (${want:-?})" "${want:-?}" "${got:-none}"
 verdict "runner folder owned by uid 1001" yes "$(in_image 'test "$(stat -c %u /opt/runner-image/bin/Runner.Listener)" = 1001')"
 verdict "runner user uid 1001" yes "$(in_image 'test "$(id -u runner)" = 1001')"
 for t in git jq curl python3 pipx gcc make pkg-config gh setpriv zstd unzip xz google-chrome-stable; do
@@ -29,11 +36,6 @@ for t in git jq curl python3 pipx gcc make pkg-config gh setpriv zstd unzip xz g
 done
 verdict "Rust 1.97.0 default, wasm32v1-none target" yes "$(in_image 'rustc --version | grep -q "^rustc 1.97.0" && rustup target list --installed | grep -qx wasm32v1-none')"
 
-echo "== Size"
-size() { docker image inspect --format '{{.Size}}' "$1" 2>/dev/null | awk '{printf "%.2f GB", $1 / 1e9}'; }
-echo "this image: $(size "$image") uncompressed"
-latest=$(git describe --tags --abbrev=0 2>/dev/null || true)
-if [ -n "$latest" ] && docker pull -q "ghcr.io/bowler-hats/runner-ci:${latest#v}" >/dev/null 2>&1; then
-  echo "release $latest: $(size "ghcr.io/bowler-hats/runner-ci:${latest#v}") uncompressed"
-fi
+echo "== Size (information; the compressed size against the previous release is read from GHCR by the publish job)"
+docker image inspect --format '{{.Size}}' "$image" | awk '{printf "this image: %.2f GB uncompressed\n", $1 / 1e9}'
 [ "$failures" -eq 0 ]
