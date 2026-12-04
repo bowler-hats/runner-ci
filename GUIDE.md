@@ -99,7 +99,7 @@ A tool missing from the image (another Rust toolchain, another browser) is added
 
 - **New version** (runner, base images, fixes): Renovate proposes the bump, it is reviewed then merged with a repository version; the CI publishes the images and the GitHub release, then moves the `deploy` branch. Within 15 minutes, Dockhand sees the new compose, pulls the new images and recreates the containers: nothing to do. The merge is the only approval. A job running at that moment is cut off: rerun it.
 - **Rollback**: in the stack's variables, `IMAGE_RUNNER` and `IMAGE_EGRESS` set to the pinned images of the previous release (its `docker-compose.yml`), then redeploy; delete them to follow the `deploy` branch again.
-- **The runner updates itself** at every start when GitHub publishes a version (default behavior, kept: a runner that is too old no longer receives jobs after 63 days).
+- **The runner updates itself** at every start when GitHub publishes a version (default behavior, kept: GitHub stops sending jobs to a runner that has not installed a release within 30 days, and at once after a critical security release; [changelog of 2026-06-12](https://github.blog/changelog/2026-06-12-github-actions-minimum-version-enforcement-timeline-for-self-hosted-runners/)).
 - **Tokens**: renew before expiration. An expired token shows as the runner missing from the list and a container restarting in a loop (fallback to GitHub in the meantime).
 - **Signs to review**: a job that fails only on the runner (missing tool, memory, site outside ports 80 and 443), an Actions bill that goes back up (runner offline, permanent fallback), a Trivy finding in the Security tab.
 
