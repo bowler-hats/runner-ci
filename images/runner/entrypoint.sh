@@ -180,7 +180,7 @@ body=$(mktemp)
 jq -n --arg name "$name" --argjson group "$group_id" \
   '{name: $name, runner_group_id: $group, labels: ["self-hosted", "Linux", "X64", "docker"], work_folder: "_work"}' > "$body"
 read -r runner_id jit < <(api POST "$base/actions/runners/generate-jitconfig" '"\(.runner.id) \(.encoded_jit_config)"' "$body") \
-  || { rm -f "$body"; echo "no runner configuration: GitHub refuses the PAT (expired, wrong $scope, permission missing: Administration for a repository, Self-hosted runners for an organization) or does not answer (curl line above): stopping" >&2; exit 1; }
+  || { rm -f "$body"; echo "no runner configuration: GitHub refuses the PAT (expired, wrong $scope, permission missing: Administration for a repository, Self-hosted runners for an organization; repository runners not allowed by its organization) or does not answer (curl line above): stopping" >&2; exit 1; }
 rm -f "$body"
 [[ "$runner_id" =~ ^[0-9]+$ && -n "${jit:-}" ]] || { echo "unexpected answer to the runner configuration request: stopping" >&2; exit 1; }
 
