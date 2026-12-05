@@ -33,7 +33,7 @@ ENV RUNNER_MANUALLY_TRAP_SIG=1 \
 # install webkit`, without --with-deps: no sudo at runtime). Playwright requires Node >= 20, which the Ubuntu archive does
 # not have: the newest Node bundled with the official image runs it, mounted, not copied, like Google's signing key. One
 # heavy apt layer, one index download (Playwright refreshes it once more for its own list); additions come last.
-# REFRESH (the day, starting at 05:00 UTC, away from night work; set by the CI) rebuilds this layer and every later one
+# REFRESH (the day, starting at 05:00 UTC; set by the CI) rebuilds this layer and every later one
 # each day: the CI reuses unchanged layers from its build cache within a day only, so the packages (apt-get upgrade,
 # Chrome) are never older than the build day.
 # To rebuild from scratch the same day (urgent package fix), change the text of the `echo` below in that release.

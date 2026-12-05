@@ -4,7 +4,7 @@
 
 ## v1.3.2 (2026-12-05)
 
-The CI reuses unchanged image layers built earlier the same day from a build cache that pull requests cannot write, and rebuilds the whole image every day so packages stay current; additions for served repositories go in a small late layer, so a host downloads only what changed. Runners left offline on GitHub by a stopped container are deleted at the next start, stopping leaves 30 s to unregister and logs the result, and the guide sets Dockhand's sync every 5 minutes instead of 15.
+The CI reuses unchanged image layers built earlier the same day from a build cache that pull requests cannot write, and rebuilds the whole image every day so packages stay current; additions for served repositories go in a small late layer, so a release built the same day as the previous one makes a host download only what changed. Runners left offline on GitHub by a stopped container are deleted at the next start, stopping leaves 30 s to unregister and logs the result, and the guide sets Dockhand's sync every 5 minutes instead of 15.
 
 ## v1.3.1 (2026-12-05)
 
