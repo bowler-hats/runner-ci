@@ -3,7 +3,7 @@
 `runner-ci` stack: runners for the private repositories of one organization, or of one repository at a time on a personal account, ephemeral (one job, then they restart fresh). The jobs it takes no longer consume the account's Actions quota; those left on `ubuntu-latest` still do.
 
 <!-- BEGIN GENERATED: version -->
-This guide describes version **1.3.0** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.3.0` and `ghcr.io/bowler-hats/runner-ci-egress:1.3.0`. The compose attached to the [release v1.3.0](https://github.com/bowler-hats/runner-ci/releases/tag/v1.3.0) pins them by digest.
+This guide describes version **1.3.1** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.3.1` and `ghcr.io/bowler-hats/runner-ci-egress:1.3.1`. The compose attached to the [release v1.3.1](https://github.com/bowler-hats/runner-ci/releases/tag/v1.3.1) pins them by digest.
 <!-- END GENERATED: version -->
 
 ![Architecture: private repositories on GitHub, runner-ci stack on a Docker host, egress proxy, local network closed](docs/architecture.svg)
@@ -18,7 +18,7 @@ Both images are built by this repository's CI from `images/`; the runner has no 
 | Image | Part | Content |
 |---|---|---|
 | `runner-ci` | Base image | `mcr.microsoft.com/dotnet/runtime-deps:8.0-noble` |
-| `runner-ci` | Job tools, Google Chrome stable and Playwright system dependencies | `git`, `jq`, `curl`, `ca-certificates`, `gnupg`, `lsb-release`, `unzip`, `xz-utils`, `zstd`, `python3`, `python3-venv`, `pipx`, `build-essential`, `pkg-config`, `gh`, `util-linux`, `google-chrome-stable`, `fonts-liberation`; `playwright@1.65.1` system dependencies of webkit, chromium |
+| `runner-ci` | Job tools, Google Chrome stable and Playwright system dependencies | `git`, `jq`, `curl`, `ca-certificates`, `gnupg`, `lsb-release`, `unzip`, `xz-utils`, `zstd`, `python3`, `python3-venv`, `pipx`, `build-essential`, `pkg-config`, `gh`, `util-linux`, `google-chrome-stable`, `fonts-liberation`, `fonts-dejavu-core`, `fontconfig`; `playwright@1.65.1` system dependencies of webkit, chromium |
 | `runner-ci` | Read-only Rust | toolchains `1.97.0`, targets `wasm32v1-none` |
 | `runner-ci` | Copied from `ghcr.io/actions/actions-runner:2.338.2` | `/home/runner` to `/opt/runner-image` |
 | `runner-ci` | Copied file | `entrypoint.sh job-started.sh` to `/usr/local/bin/` |
@@ -71,8 +71,8 @@ Variables of the Dockhand stack. `PAT_1` and one of `ORG_1` or `REPO_1` are requ
 | `REPO_2` | empty | Private repository served by the second service (profile `second`, section 6). |
 | `ORG_2` | empty | Organization served by the second service; exactly one of `ORG_2` or `REPO_2` with the profile `second`. |
 | `COMPOSE_PROFILES` | empty | `second` turns the second service on. |
-| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.3.0` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
-| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.3.0` | Proxy image, pinned likewise; set only to roll back. |
+| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.3.1` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
+| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.3.1` | Proxy image, pinned likewise; set only to roll back. |
 | `RUNNER_PREFIX` | `docker` | Start of the runner names, `<prefix>-<organization or repo>-<container>-<random>`; the label stays `docker`. |
 | `RUNNER_GROUP` | `Default` | Organization mode: runner group the runners join; it must not allow public repositories (checked at every start). |
 | `JOB_TIMEOUT_MINUTES` | `360` | Longest job, in minutes: beyond it, the runner and the job are stopped (GitHub allows 5 days on a self-hosted runner). |
@@ -88,7 +88,7 @@ Variables of the Dockhand stack. `PAT_1` and one of `ORG_1` or `REPO_1` are requ
 
 ## 4. Verification (~1 min)
 
-- Log of the `repo-1` service (container `runner-ci-repo-1-1`), among other lines and in this order: `Network: direct egress closed, local network refused and public Internet accepted by the proxy (startup check)`, `Runner docker-<organization or repo>-… (…, label docker): just-in-time configuration received`, then `√ Connected to GitHub` and `Listening for Jobs`. On a mismatch (`MISMATCH network: ...`, public repository, token refused), the runner stops without registering, Docker restarts it in a loop, the workflows stay on GitHub, and the message says what to fix.
+- Log of the `repo-1` service (container `runner-ci-repo-1-1`, then `-2`… with `RUNNERS_1` above 1): search it for these fixed parts of lines, which come in this order among others: `startup check` (the line reads `Network: direct egress closed, local network refused and public Internet accepted by the proxy (startup check)`), `just-in-time configuration received` (the line starts with the runner's name, which changes at every start), then `Connected to GitHub` and `Listening for Jobs`. On a mismatch (`MISMATCH network: ...`, public repository, token refused), the runner stops without registering, Docker restarts it in a loop, the workflows stay on GitHub, and the message says what to fix.
 - Organization (or served repository) -> Settings -> Actions -> Runners: `docker-<organization or repo>-...` **Idle**.
 
 ## 5. Switch (~1 min)
@@ -106,7 +106,7 @@ A tool missing from the image (another Rust toolchain, another browser) is added
 ## 7. Maintenance
 
 - **New version** (runner, base images, fixes): Renovate proposes the bump, it is reviewed then merged with a repository version; the CI publishes the images and the GitHub release, then moves the `deploy` branch. Within 15 minutes, Dockhand sees the new compose, pulls the new images and recreates the containers: nothing to do. The merge is the only approval. A job running at that moment is cut off: rerun it.
-- **Rollback**: in the stack's variables, `IMAGE_RUNNER` and `IMAGE_EGRESS` set to the pinned images of the previous release (its `docker-compose.yml`), then redeploy; to follow the `deploy` branch again, delete them and redeploy (until then, the stack keeps the rollback images). Organization mode starts with 1.3.0: no earlier release serves an organization, so until a later one exists, roll back by switching the repositories back to GitHub (section 5) and wait for a fix.
+- **Rollback**: in the stack's variables, `IMAGE_RUNNER` and `IMAGE_EGRESS` set to the pinned images of the previous release (its `docker-compose.yml`), then redeploy; to follow the `deploy` branch again, delete them and redeploy (until then, the stack keeps the rollback images). Organization mode starts with 1.3.0: no earlier release serves an organization, so roll back no further than 1.3.0, or switch the repositories back to GitHub (section 5) and wait for a fix.
 - **Runner version**: a just-in-time runner never updates itself, so the runner version follows the image: merge Renovate's runner bump with a release of this stack. GitHub stops sending jobs to a runner version 63 days after a newer one becomes available, and at once after a critical security release ([self-hosted runners reference](https://docs.github.com/en/actions/reference/runners/self-hosted-runners#runner-software-updates-on-self-hosted-runners), read 2026-12-04). At every start the runner reads that date for its version from GitHub (`runtime_deprecates_at`): it prints it as a `WARNING` once one is set, and past it, it does not register, an idle runner stops within 5 minutes (the served repositories fall back to GitHub), and it retries every hour.
 - **Tokens**: renew before expiration. An expired token shows as the runner missing from the list and a container restarting in a loop (fallback to GitHub in the meantime).
 - **Signs to review**: a job that fails only on the runner (missing tool, memory, site outside ports 80 and 443, a job refused by the job-started hook: its log says why, longer than `JOB_TIMEOUT_MINUTES`), a `WARNING runner … receives jobs until` line in the runner's log (runner bump to merge before that date), an Actions bill that goes back up (runner offline, permanent fallback), a Trivy finding in the Security tab.

@@ -39,6 +39,14 @@ verdict "runner user uid 1001" yes "$(in_image 'test "$(id -u runner)" = 1001')"
 for t in git jq curl python3 pipx gcc make pkg-config gh setpriv zstd unzip xz google-chrome-stable; do
   verdict "$t present" yes "$(in_image "command -v $t")"
 done
+# Fonts: text measured by the jobs' rendering checks must match GitHub's runners, so each generic family resolves in the
+# image as on this host when it is a GitHub runner (CI); elsewhere, only the fixed-width font is checked.
+verdict "CSS monospace resolves to DejaVu Sans Mono (0.6 em per character)" "DejaVu Sans Mono" "$(docker run --rm --network none --entrypoint fc-match "$image" -f '%{family[0]}' monospace 2>/dev/null)"
+if [ "${GITHUB_ACTIONS:-}" = true ] && command -v fc-match >/dev/null; then
+  for f in monospace sans-serif serif; do
+    verdict "$f resolves as on GitHub's runner" "$(fc-match -f '%{family[0]}' "$f")" "$(docker run --rm --network none --entrypoint fc-match "$image" -f '%{family[0]}' "$f" 2>/dev/null)"
+  done
+fi
 verdict "Rust 1.97.0 default, wasm32v1-none target" yes "$(in_image 'rustc --version | grep -q "^rustc 1.97.0" && rustup target list --installed | grep -qx wasm32v1-none')"
 
 echo "== Size (information; the compressed size against the previous release is read from GHCR by the publish job)"

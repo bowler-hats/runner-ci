@@ -6,12 +6,12 @@
 # environment without the PAT: neither /proc/1/environ (root, 0400) nor the header that carries the PAT (root folder
 # 0700, erased) is readable by them.
 set -euo pipefail
-# Variables: REPO_1 or ORG_1, PAT_1... of the .env, passed by the compose under the names GH_REPO, GH_ORG and PAT.
+# Variables: REPO_1 or ORG_1, PAT_1... of the stack's variables, passed by the compose under the names GH_REPO, GH_ORG and PAT.
 GH_REPO=${GH_REPO:-} GH_ORG=${GH_ORG:-}
 if [ -n "$GH_REPO" ] && [ -n "$GH_ORG" ] || [ -z "$GH_REPO$GH_ORG" ]; then
-  echo "scope: set exactly one of REPO_1 (owner/repo) or ORG_1 (organization) in .env (REPO_2 or ORG_2 for the second service): stopping" >&2; exit 1
+  echo "scope: set exactly one of REPO_1 (owner/repo) or ORG_1 (organization) (REPO_2 or ORG_2 for the second service) in the stack's variables: stopping" >&2; exit 1
 fi
-: "${PAT:?personal token (PAT) empty: set PAT_1 (or PAT_2 for the second service) in .env}"
+: "${PAT:?personal token (PAT) empty: set PAT_1 (or PAT_2 for the second service) in the variables of the stack}"
 if [ -n "$GH_REPO" ]; then
   [[ "$GH_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "served repository \"$GH_REPO\": owner/repo form expected: stopping" >&2; exit 1; }
   base="/repos/$GH_REPO" scope="repository $GH_REPO" short="${GH_REPO#*/}"

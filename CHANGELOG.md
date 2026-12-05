@@ -2,6 +2,10 @@
 
 # v1.x — Self-hosted GitHub Actions runner stack, published as ready-made images pinned by version and digest.
 
+## v1.3.1 (2026-12-05)
+
+The runner image now has DejaVu fonts, so CSS `monospace` in Chrome resolves to a Latin fixed-width font (it fell back to a half-width CJK font) and text measured by a job's rendering checks matches GitHub's runners; the image test checks it. The guide gives fixed parts of log lines to search for, and messages and comments refer to the stack's variables instead of a `.env` file.
+
 ## v1.3.0 (2026-12-04)
 
 Organization mode: one token and one runner set serve every private repository of an organization whose runner group refuses public repositories (checked at every start), and runners register just in time, for one job each, without self-update: past GitHub's end-of-life date for their version, they no longer register. A hook in the image refuses forks, public repositories and actors outside `ALLOWED_ACTORS` before every job, and a job running longer than `JOB_TIMEOUT_MINUTES` (6 h by default) is stopped.
