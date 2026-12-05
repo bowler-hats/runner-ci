@@ -39,13 +39,20 @@ verdict "runner user uid 1001" yes "$(in_image 'test "$(id -u runner)" = 1001')"
 for t in git jq curl python3 pipx gcc make pkg-config gh setpriv zstd unzip xz google-chrome-stable; do
   verdict "$t present" yes "$(in_image "command -v $t")"
 done
-# Fonts: text measured by the jobs' rendering checks must match GitHub's runners, so each generic family resolves in the
-# image as on this host when it is a GitHub runner (CI); elsewhere, only the fixed-width font is checked.
+# Fonts: the jobs' rendering checks measure text in Chrome, so Chrome must measure it as on the GitHub-hosted runner the
+# served repositories fall back to. FONT_REFERENCE: widths measured there (CI job fonts-reference, tools/font-widths.sh);
+# required in CI, printed only elsewhere. Without a Latin fixed-width font, monospace fell back to a half-width CJK font.
 verdict "CSS monospace resolves to DejaVu Sans Mono (0.6 em per character)" "DejaVu Sans Mono" "$(docker run --rm --network none --entrypoint fc-match "$image" -f '%{family[0]}' monospace 2>/dev/null)"
-if [ "${GITHUB_ACTIONS:-}" = true ] && command -v fc-match >/dev/null; then
-  for f in monospace sans-serif serif; do
-    verdict "$f resolves as on GitHub's runner" "$(fc-match -f '%{family[0]}' "$f")" "$(docker run --rm --network none --entrypoint fc-match "$image" -f '%{family[0]}' "$f" 2>/dev/null)"
+widths=$(tools/font-widths.sh "$image" 2>/dev/null || echo none)
+echo "widths in Chrome, this image: $widths"
+if [ -n "${FONT_REFERENCE:-}" ]; then
+  echo "widths in Chrome, GitHub-hosted reference: $FONT_REFERENCE"
+  for f in monospace bold-monospace sans-serif serif system-ui; do
+    want=$(tr ' ' '\n' <<<"$FONT_REFERENCE" | sed -n "s/^$f=//p"); got=$(tr ' ' '\n' <<<"$widths" | sed -n "s/^$f=//p")
+    verdict "text width in $f as on GitHub's runner (px)" "${want:-none}" "${got:-none}"
   done
+elif [ "${GITHUB_ACTIONS:-}" = true ]; then
+  verdict "font reference from GitHub's runner (FONT_REFERENCE)" set missing
 fi
 verdict "Rust 1.97.0 default, wasm32v1-none target" yes "$(in_image 'rustc --version | grep -q "^rustc 1.97.0" && rustup target list --installed | grep -qx wasm32v1-none')"
 
