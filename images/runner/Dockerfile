@@ -33,14 +33,14 @@ ENV RUNNER_MANUALLY_TRAP_SIG=1 \
 # install webkit`, without --with-deps: no sudo at runtime). Playwright requires Node >= 20, which the Ubuntu archive does
 # not have: the newest Node bundled with the official image runs it, mounted, not copied, like Google's signing key. One
 # heavy apt layer, one index download (Playwright refreshes it once more for its own list); additions come last.
-# REFRESH (the ISO week, set by the CI) rebuilds this layer and every later one at least once a week: the CI reuses
-# unchanged layers from its build cache, and without it the packages (apt-get upgrade, Chrome) would stay as first built.
+# REFRESH (the UTC date, set by the CI) rebuilds this layer and every later one each day: the CI reuses unchanged layers
+# from its build cache within a day only, so the packages (apt-get upgrade, Chrome) are never older than the build day.
 ARG REFRESH=none
 # renovate: datasource=npm depName=playwright
 ARG PLAYWRIGHT_VERSION=1.65.1
 RUN --mount=type=bind,from=upstream,source=/home/runner/externals,target=/tmp/externals \
     --mount=type=bind,from=runner-files,source=/google-chrome.asc,target=/tmp/google-chrome.asc \
-    echo "build of week ${REFRESH}" \
+    echo "build of ${REFRESH}" \
  && install -m 0644 -D /tmp/google-chrome.asc /etc/apt/keyrings/google-chrome.asc \
  && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" \
       > /etc/apt/sources.list.d/google-chrome.list \

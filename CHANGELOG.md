@@ -4,7 +4,7 @@
 
 ## v1.3.2 (2026-12-05)
 
-The CI reuses unchanged image layers from a build cache that only publishing on main writes, and rebuilds the whole image at least once a week so packages stay current; additions for served repositories go in a small late layer, so a host downloads only what changed. The guide sets Dockhand's sync every 5 minutes instead of 15.
+The CI reuses unchanged image layers built earlier the same day from a build cache that pull requests cannot write, and rebuilds the whole image every day so packages stay current; additions for served repositories go in a small late layer, so a host downloads only what changed. The guide sets Dockhand's sync every 5 minutes instead of 15.
 
 ## v1.3.1 (2026-12-05)
 
