@@ -3,7 +3,7 @@
 `runner-ci` stack: runners for the private repositories of one organization, or of one repository at a time on a personal account, ephemeral (one job, then they restart fresh). The jobs it takes no longer consume the account's Actions quota; those left on `ubuntu-latest` still do.
 
 <!-- BEGIN GENERATED: version -->
-This guide describes version **1.3.1** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.3.1` and `ghcr.io/bowler-hats/runner-ci-egress:1.3.1`. The compose attached to the [release v1.3.1](https://github.com/bowler-hats/runner-ci/releases/tag/v1.3.1) pins them by digest.
+This guide describes version **1.3.2** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.3.2` and `ghcr.io/bowler-hats/runner-ci-egress:1.3.2`. The compose attached to the [release v1.3.2](https://github.com/bowler-hats/runner-ci/releases/tag/v1.3.2) pins them by digest.
 <!-- END GENERATED: version -->
 
 ![Architecture: private repositories on GitHub, runner-ci stack on a Docker host, egress proxy, local network closed](docs/architecture.svg)
@@ -18,8 +18,9 @@ Both images are built by this repository's CI from `images/`; the runner has no 
 | Image | Part | Content |
 |---|---|---|
 | `runner-ci` | Base image | `mcr.microsoft.com/dotnet/runtime-deps:8.0-noble` |
-| `runner-ci` | Job tools, Google Chrome stable and Playwright system dependencies | `git`, `jq`, `curl`, `ca-certificates`, `gnupg`, `lsb-release`, `unzip`, `xz-utils`, `zstd`, `python3`, `python3-venv`, `pipx`, `build-essential`, `pkg-config`, `gh`, `util-linux`, `google-chrome-stable`, `fonts-liberation`, `fonts-dejavu-core`, `fontconfig`; `playwright@1.65.1` system dependencies of webkit, chromium |
+| `runner-ci` | Job tools, Google Chrome stable and Playwright system dependencies | `git`, `jq`, `curl`, `ca-certificates`, `gnupg`, `lsb-release`, `unzip`, `xz-utils`, `zstd`, `python3`, `python3-venv`, `pipx`, `build-essential`, `pkg-config`, `gh`, `util-linux`, `google-chrome-stable`, `fonts-liberation`; `playwright@1.65.1` system dependencies of webkit, chromium |
 | `runner-ci` | Read-only Rust | toolchains `1.97.0`, targets `wasm32v1-none` |
+| `runner-ci` | Additions for the served repositories, grown on demand (one image for all of them) | `fonts-dejavu-core`, `fontconfig` |
 | `runner-ci` | Copied from `ghcr.io/actions/actions-runner:2.338.2` | `/home/runner` to `/opt/runner-image` |
 | `runner-ci` | Copied file | `entrypoint.sh job-started.sh` to `/usr/local/bin/` |
 | `runner-ci-egress` | Base image | `ubuntu/squid:7.2-26.04_stable` |
@@ -53,7 +54,7 @@ Each workflow of a served repository first asks whether the runner is online, an
 Dockhand follows the browser's language; French labels in brackets.
 
 1. Settings (Paramètres) -> Git -> Repositories (Dépôts) -> Add repository (Ajouter un dépôt): Name `runner-ci`, Repository URL `https://github.com/bowler-hats/runner-ci.git`, Branch `deploy`, Credential None (public repository). Test, then Add repository.
-2. Stacks -> From Git (Depuis Git): Repository `runner-ci`, Stack name `runner-ci`, Branch **`deploy`**, Compose file path `docker-compose.yml`, Additional env file empty (the `.env` of the branch is read by itself), Enable scheduled sync (Activer la synchronisation planifiée) on, Custom, `7,22,37,52 * * * *` (every 15 minutes, off the hour; Dockhand's cron editor refuses a step on a range such as `7-59/15`). Build images on deploy, Re-pull images, Force redeployment and the webhook stay off: the images are built and pinned by digest, and GitHub cannot reach the host.
+2. Stacks -> From Git (Depuis Git): Repository `runner-ci`, Stack name `runner-ci`, Branch **`deploy`**, Compose file path `docker-compose.yml`, Additional env file empty (the `.env` of the branch is read by itself), Enable scheduled sync (Activer la synchronisation planifiée) on, Custom, `*/5 * * * *` (every 5 minutes: a read of a public Git branch, at no cost; Dockhand's cron editor accepts a step on `*` but refuses one on a range such as `7-59/15`). Build images on deploy, Re-pull images, Force redeployment and the webhook stay off: the images are built and pinned by digest, and GitHub cannot reach the host.
 3. Environment variables, in the right panel: **Populate** (Remplir) lists the variables of the branch's `.env` at their recommended values. Set `ORG_1=` the organization, or `REPO_1=` the served repository (`owner/repo`), and `PAT_1=` the token from step 1, marked as a secret (key icon, Mark as secret); `ALLOWED_ACTORS=` the logins allowed to start jobs on the runner (yours and your bots', comma-separated) is recommended. Leave the other values as they are: Dockhand stores only the values that differ from the file (and the secrets), so the others follow each release. Never set `IMAGE_RUNNER` nor `IMAGE_EGRESS`, which would replace the pinned images (see the rollback, section 7). A secret reaches the compose through the shell environment, which takes precedence over the `.env` ([interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/), read 2026-12-05).
 4. Turn Deploy now (Déployer maintenant) on, then **Deploy** (Déployer): Dockhand pulls both images.
 
@@ -71,8 +72,8 @@ Variables of the Dockhand stack. `PAT_1` and one of `ORG_1` or `REPO_1` are requ
 | `REPO_2` | empty | Private repository served by the second service (profile `second`, section 6). |
 | `ORG_2` | empty | Organization served by the second service; exactly one of `ORG_2` or `REPO_2` with the profile `second`. |
 | `COMPOSE_PROFILES` | empty | `second` turns the second service on. |
-| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.3.1` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
-| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.3.1` | Proxy image, pinned likewise; set only to roll back. |
+| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.3.2` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
+| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.3.2` | Proxy image, pinned likewise; set only to roll back. |
 | `RUNNER_PREFIX` | `docker` | Start of the runner names, `<prefix>-<organization or repo>-<container>-<random>`; the label stays `docker`. |
 | `RUNNER_GROUP` | `Default` | Organization mode: runner group the runners join; it must not allow public repositories (checked at every start). |
 | `JOB_TIMEOUT_MINUTES` | `360` | Longest job, in minutes: beyond it, the runner and the job are stopped (GitHub allows 5 days on a self-hosted runner). |
@@ -105,7 +106,7 @@ A tool missing from the image (another Rust toolchain, another browser) is added
 
 ## 7. Maintenance
 
-- **New version** (runner, base images, fixes): Renovate proposes the bump, it is reviewed then merged with a repository version; the CI publishes the images and the GitHub release, then moves the `deploy` branch. Within 15 minutes, Dockhand sees the new compose, pulls the new images and recreates the containers: nothing to do. The merge is the only approval. A job running at that moment is cut off: rerun it.
+- **New version** (runner, base images, fixes): Renovate proposes the bump, it is reviewed then merged with a repository version; the CI publishes the images and the GitHub release, then moves the `deploy` branch. Within 5 minutes, Dockhand sees the new compose, pulls the new images and recreates the containers: nothing to do. The merge is the only approval. A job running at that moment is cut off: rerun it.
 - **Rollback**: in the stack's variables, `IMAGE_RUNNER` and `IMAGE_EGRESS` set to the pinned images of the previous release (its `docker-compose.yml`), then redeploy; to follow the `deploy` branch again, delete them and redeploy (until then, the stack keeps the rollback images). Organization mode starts with 1.3.0: no earlier release serves an organization, so roll back no further than 1.3.0, or switch the repositories back to GitHub (section 5) and wait for a fix.
 - **Runner version**: a just-in-time runner never updates itself, so the runner version follows the image: merge Renovate's runner bump with a release of this stack. GitHub stops sending jobs to a runner version 63 days after a newer one becomes available, and at once after a critical security release ([self-hosted runners reference](https://docs.github.com/en/actions/reference/runners/self-hosted-runners#runner-software-updates-on-self-hosted-runners), read 2026-12-04). At every start the runner reads that date for its version from GitHub (`runtime_deprecates_at`): it prints it as a `WARNING` once one is set, and past it, it does not register, an idle runner stops within 5 minutes (the served repositories fall back to GitHub), and it retries every hour.
 - **Tokens**: renew before expiration. An expired token shows as the runner missing from the list and a container restarting in a loop (fallback to GitHub in the meantime).
@@ -129,4 +130,4 @@ Egress rules of the proxy (`images/egress/squid.conf`):
 | Nothing from a job survives into the next: work folder in memory, read-only filesystem, container restarted, just-in-time runner valid for one job | A job sent to the runner when it goes down right after the choice waits in the queue (up to 24 h): rerun it |
 | Before every job, the job-started hook of the image refuses a public repository, a pull request or a run coming from another repository (a fork), and any actor outside `ALLOWED_ACTORS` when it is set; the workflow cannot change it. A runner whose registration GitHub dropped before any job is stopped and restarted fresh | In organization mode, the runners of one service serve every private repository of the organization: above one runner (`RUNNERS_1`), jobs of different repositories can reach each other. A workflow started by a comment on a fork's pull request runs the default branch's code and passes the hook (unless `ALLOWED_ACTORS` filters the commenter): it must not check out the fork's code |
 | A job that runs longer than `JOB_TIMEOUT_MINUTES` (6 h by default) is stopped with its runner | Within that time, a job uses the runner's processor and memory as it likes, up to `CPU_MAX` and `MEMORY_MAX` |
-| The image pulled is the one the CI built, tested and scanned (digest of the release compose) | The code of the repository, its CI and the actions it calls is trusted: whoever takes control of it makes its code run on the host, within 15 minutes, through the `deploy` branch. Mitigations: review of every bump, actions pinned by digest, no automatic merge |
+| The image pulled is the one the CI built, tested and scanned (digest of the release compose) | The code of the repository, its CI and the actions it calls is trusted: whoever takes control of it makes its code run on the host, within 5 minutes, through the `deploy` branch. Mitigations: review of every bump, actions pinned by digest, no automatic merge |

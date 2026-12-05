@@ -30,22 +30,26 @@ ENV RUNNER_MANUALLY_TRAP_SIG=1 \
 # Job tools, Google Chrome stable and Playwright system dependencies: git, jq, curl, python3 (checks), compilation (cargo),
 # gh (release workflows), util-linux (setpriv); Chrome for the verifiers that launch "channel: chrome" (playwright-core),
 # as on ubuntu-latest; the system libraries of WebKit and Chromium, whose browsers the job still downloads (`playwright
-# install webkit`, without --with-deps: no sudo at runtime). DejaVu fonts and fontconfig's tools: Playwright's font list
-# has no Latin monospace font, so CSS `monospace` fell back to WenQuanYi Zen Hei Mono (half-width, 0.5 em per character
-# instead of 0.6), and the text measured by the rendering checks of served repositories differed from GitHub's runners. Playwright requires Node >= 20, which the Ubuntu archive does
+# install webkit`, without --with-deps: no sudo at runtime). Playwright requires Node >= 20, which the Ubuntu archive does
 # not have: the newest Node bundled with the official image runs it, mounted, not copied, like Google's signing key. One
-# apt layer, one index download (Playwright refreshes it once more for its own list).
+# heavy apt layer, one index download (Playwright refreshes it once more for its own list); additions come last.
+# REFRESH (the day, starting at 05:00 UTC; set by the CI) rebuilds this layer and every later one
+# each day: the CI reuses unchanged layers from its build cache within a day only, so the packages (apt-get upgrade,
+# Chrome) are never older than the build day.
+# To rebuild from scratch the same day (urgent package fix), change the text of the `echo` below in that release.
+ARG REFRESH=none
 # renovate: datasource=npm depName=playwright
 ARG PLAYWRIGHT_VERSION=1.65.1
 RUN --mount=type=bind,from=upstream,source=/home/runner/externals,target=/tmp/externals \
     --mount=type=bind,from=runner-files,source=/google-chrome.asc,target=/tmp/google-chrome.asc \
-    install -m 0644 -D /tmp/google-chrome.asc /etc/apt/keyrings/google-chrome.asc \
+    echo "build of ${REFRESH}" \
+ && install -m 0644 -D /tmp/google-chrome.asc /etc/apt/keyrings/google-chrome.asc \
  && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" \
       > /etc/apt/sources.list.d/google-chrome.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       git jq curl ca-certificates gnupg lsb-release unzip xz-utils zstd python3 python3-venv pipx build-essential pkg-config \
-      gh util-linux google-chrome-stable fonts-liberation fonts-dejavu-core fontconfig \
+      gh util-linux google-chrome-stable fonts-liberation \
  && NODE_DIR=$(ls -d /tmp/externals/node* | grep -E '/node[0-9]+$' | sort -V | tail -n 1) \
  && test -x "$NODE_DIR/bin/npx" \
  && PATH="$NODE_DIR/bin:$PATH" npx -y "playwright@${PLAYWRIGHT_VERSION}" install-deps webkit chromium \
@@ -72,6 +76,14 @@ ENV PATH=/opt/cargo/bin:${PATH}
 # The runner folder, copied at every start to an in-memory /home/runner (entrypoint): nothing survives from one job to the
 # next.
 COPY --from=runner-files --chown=1001:1001 /home/runner /opt/runner-image
+
+# Additions for the served repositories, grown on demand (one image for all of them): a late, small layer, so that adding
+# a package makes the host download only this layer and the next ones. DejaVu fonts and fontconfig's tools: Playwright's
+# font list has no Latin monospace font, so CSS `monospace` fell back to WenQuanYi Zen Hei Mono (half-width), and the
+# text measured by the rendering checks of served repositories differed from GitHub's runners.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends fonts-dejavu-core fontconfig \
+ && rm -rf /var/lib/apt/lists/*
 COPY --chmod=0755 entrypoint.sh job-started.sh /usr/local/bin/
 
 LABEL org.opencontainers.image.source="https://github.com/bowler-hats/runner-ci" \

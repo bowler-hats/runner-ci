@@ -23,6 +23,7 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
+  DOCKER_BUILD_RECORD_UPLOAD: false # no build record artifact (public) for each image build
   TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 jobs:
   checks:
@@ -97,10 +98,26 @@ jobs:
           fetch-depth: 0 # tags: the latest release, for the size comparison
       - name: Docker >= 28 (isolated mode of the runner networks)
         run: tools/docker-28.sh
-      - name: Build
-        run: |
-          docker build -t runner-ci-runner:test images/runner
-          docker build -t runner-ci-egress:test images/egress
+      - id: day
+        run: echo "refresh=$(date -u -d '-5 hours' +%F)" >> "$GITHUB_OUTPUT" # day starting at 05:00 UTC
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Build cache (GitHub Actions cache, scoped by branch): a pull request reads what main wrote and can only write in its
+      # own scope, so neither a fork nor an unmerged branch can poison the cache the publish job reads.
+      - name: Build the runner
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/runner
+          load: true
+          tags: runner-ci-runner:test
+          build-args: REFRESH=${{ steps.day.outputs.refresh }}
+          cache-from: type=gha,scope=runner
+      - name: Build the proxy
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/egress
+          load: true
+          tags: runner-ci-egress:test
+          cache-from: type=gha,scope=egress
       - name: Network test
         env:
           IMAGE_EGRESS: runner-ci-egress:test
@@ -148,7 +165,11 @@ jobs:
         run: tools/docker-28.sh
       - if: steps.v.outputs.publish == 'yes'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # Built once in this job's builder: tested and scanned, then pushed from its cache.
+      - id: day
+        if: steps.v.outputs.publish == 'yes'
+        run: echo "refresh=$(date -u -d '-5 hours' +%F)" >> "$GITHUB_OUTPUT" # day starting at 05:00 UTC
+      # Built once in this job's builder, reusing the unchanged layers built earlier the same day (build cache; REFRESH, the
+      # day starting at 05:00 UTC, rebuilds from scratch every day): tested and scanned, then pushed from that builder, which writes the cache.
       - name: Build the runner
         if: steps.v.outputs.publish == 'yes'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -156,6 +177,8 @@ jobs:
           context: images/runner
           load: true
           tags: runner-ci-runner:test
+          build-args: REFRESH=${{ steps.day.outputs.refresh }}
+          cache-from: type=gha,scope=runner
       - name: Build the proxy
         if: steps.v.outputs.publish == 'yes'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -163,6 +186,7 @@ jobs:
           context: images/egress
           load: true
           tags: runner-ci-egress:test
+          cache-from: type=gha,scope=egress
       - name: Tests and Trivy before publishing
         if: steps.v.outputs.publish == 'yes'
         env:
@@ -188,6 +212,8 @@ jobs:
           context: images/runner
           push: true
           tags: ghcr.io/bowler-hats/runner-ci:${{ steps.v.outputs.version }}
+          build-args: REFRESH=${{ steps.day.outputs.refresh }}
+          cache-to: type=gha,scope=runner,mode=max,ignore-error=true
           provenance: mode=max
           sbom: true
       - name: Publish the proxy
@@ -198,6 +224,7 @@ jobs:
           context: images/egress
           push: true
           tags: ghcr.io/bowler-hats/runner-ci-egress:${{ steps.v.outputs.version }}
+          cache-to: type=gha,scope=egress,mode=max,ignore-error=true
           provenance: mode=max
           sbom: true
       - if: steps.v.outputs.publish == 'yes'

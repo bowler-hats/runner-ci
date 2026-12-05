@@ -17,15 +17,16 @@ x-proxy: &proxy                       # egress environment of the runners, inher
   NO_PROXY: localhost,127.0.0.1,::1
   NODE_USE_ENV_PROXY: "1"             # Node >= 24.5 fetch through the proxy
 
-x-settings: &settings                 # settings shared by every runner (GUIDE, settings of the .env)
+x-settings: &settings                 # settings shared by every runner (GUIDE, variables of the stack)
   RUNNER_PREFIX: ${RUNNER_PREFIX:-docker}
   RUNNER_GROUP: ${RUNNER_GROUP:-Default}      # organization only: runner group, which must refuse public repositories
   JOB_TIMEOUT_MINUTES: ${JOB_TIMEOUT_MINUTES:-360}   # longest job before the runner is stopped (GitHub allows 5 days)
   ALLOWED_ACTORS: ${ALLOWED_ACTORS:-}         # empty: any actor of the served repositories; otherwise comma-separated logins
 
 x-runner: &runner
-  image: ${IMAGE_RUNNER:-ghcr.io/bowler-hats/runner-ci:1.3.1}
+  image: ${IMAGE_RUNNER:-ghcr.io/bowler-hats/runner-ci:1.3.2}
   restart: unless-stopped             # restarts after each job (ephemeral runner), unless deliberately stopped
+  stop_grace_period: 30s              # time to stop the runner and unregister it (Docker's default, 10 s, cut it short)
   read_only: true
   tmpfs:                              # exec: the runner, Node, Chrome and cargo's build.rs run from here
     # The tmpfs mounts (and shm_size) count towards the memory limit (4 + 1 + 1 GB leave at least 1 GB to processes under 7 GB).
@@ -50,7 +51,7 @@ x-runner: &runner
 
 services:
   egress:                             # egress proxy of the runners: public Internet only (images/egress/squid.conf)
-    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.3.1}
+    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.3.2}
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp, /run, /var/spool/squid, /var/log/squid]
