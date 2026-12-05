@@ -3,7 +3,7 @@
 `runner-ci` stack: runners for the private repositories of one organization, or of one repository at a time on a personal account, ephemeral (one job, then they restart fresh). The jobs it takes no longer consume the account's Actions quota; those left on `ubuntu-latest` still do.
 
 <!-- BEGIN GENERATED: version -->
-This guide describes version **1.3.2** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.3.2` and `ghcr.io/bowler-hats/runner-ci-egress:1.3.2`. The compose attached to the [release v1.3.2](https://github.com/bowler-hats/runner-ci/releases/tag/v1.3.2) pins them by digest.
+This guide describes version **1.3.3** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.3.3` and `ghcr.io/bowler-hats/runner-ci-egress:1.3.3`. The compose attached to the [release v1.3.3](https://github.com/bowler-hats/runner-ci/releases/tag/v1.3.3) pins them by digest.
 <!-- END GENERATED: version -->
 
 ![Architecture: private repositories on GitHub, runner-ci stack on a Docker host, egress proxy, local network closed](docs/architecture.svg)
@@ -72,8 +72,8 @@ Variables of the Dockhand stack. `PAT_1` and one of `ORG_1` or `REPO_1` are requ
 | `REPO_2` | empty | Private repository served by the second service (profile `second`, section 6). |
 | `ORG_2` | empty | Organization served by the second service; exactly one of `ORG_2` or `REPO_2` with the profile `second`. |
 | `COMPOSE_PROFILES` | empty | `second` turns the second service on. |
-| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.3.2` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
-| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.3.2` | Proxy image, pinned likewise; set only to roll back. |
+| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.3.3` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
+| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.3.3` | Proxy image, pinned likewise; set only to roll back. |
 | `RUNNER_PREFIX` | `docker` | Start of the runner names, `<prefix>-<organization or repo>-<container>-<random>`; the label stays `docker`. |
 | `RUNNER_GROUP` | `Default` | Organization mode: runner group the runners join; it must not allow public repositories (checked at every start). |
 | `JOB_TIMEOUT_MINUTES` | `360` | Longest job, in minutes: beyond it, the runner and the job are stopped (GitHub allows 5 days on a self-hosted runner). |

@@ -2,7 +2,7 @@
 
 # Contexte — runner-ci
 
-À jour de l'étiquette **v1.3.2** (05/12/2026).
+À jour de l'étiquette **v1.3.3** (05/12/2026).
 
 ## Objet
 Pile Docker Compose d'un runner GitHub Actions auto-hébergé, éphémère et durci, pour des dépôts **privés** : un service runner (`repo-1`, `repo-2`) par organisation servie (`ORG_x`, tous ses dépôts privés, depuis v1.3.0) ou par dépôt servi (`REPO_x`, compte personnel), chacun sur son réseau interne, sortie Internet par un proxy squid (`egress`) qui refuse le réseau local. Images publiées par la CI sur GHCR ; la version GitHub joint un `docker-compose.yml` où les images sont désignées par version **et** empreinte ; la CI écrit ensuite ce compose sur la branche `deploy`, que Dockhand suit en pile Git (variables `ORG_1` ou `REPO_1`, et `PAT_1`, saisies dans Dockhand, jeton en secret).
@@ -26,6 +26,7 @@ Pile Docker Compose d'un runner GitHub Actions auto-hébergé, éphémère et du
 - Dockhand 1.0.60 (code lu le 05/12) : seul `.env` à côté du compose est lu sans réglage, au clic sur Populate ; n'enregistre que les variables qui diffèrent du fichier ou secrètes ; son éditeur cron refuse un pas sur une plage (7-59/15), d'où `*/5 * * * *` (accepté par Dockhand le 05/12). vérifié 05/12/2026
 - Un redéploiement Dockhand à version inchangée ne reconstruit ni ne retire rien : seul un compose à nouvelle empreinte change l'image. Webhook de Dockhand inutilisable avec GitHub (réponse coupée à 10 s ; Finsys/dockhand #1356, #1900) : sondage seulement. vérifié 04/12/2026
 - Polices : Playwright n'installe aucune police latine à chasse fixe ; sans DejaVu, `monospace` tombe sur WenQuanYi Zen Hei Mono (0,5 em) et fausse les mesures de texte des jobs (RC-26) ; la CI compare les largeurs de Chrome à ubuntu-latest (`tools/font-widths.sh`). vérifié 05/12/2026
+- Runners laissés « Offline » par un redéploiement (constaté 05/12/2026 : 2 après la v1.3.2) : un juste-à-temps hors ligne ne revient jamais et n'est pas retiré. Cause probable, non prouvée : runner arrêté encore vu en ligne au tri unique du démarrage (ou DELETE de `on_stop` refusé) ; le tri toutes les 2 min sur deux passages couvre les deux (RC-36)
 - Cache de construction : cache GitHub Actions (portées `runner`, `egress`), écrit par la publication sur main, lu par les demandes, isolé par branche ; `REFRESH` (jour qui commence à 5 h UTC) reconstruit toute l'image chaque jour : paquets jamais plus vieux que le jour de construction (RC-31). vérifié 05/12/2026
 - L'image officielle du runner embarque un node20 et son npm (failles critiques) : le Dockerfile retire tout Node embarqué de version < 24. Trivy tourne sous l'utilisateur appelant, sinon son cache root bloque le nettoyage. vérifié 04/12/2026
 - Les paquets GHCR publiés par la CI de ce dépôt public sont nés publics (page « currently public », pull anonyme accepté), contrairement à la doc générale ; un paquet public ne redevient pas privé. vérifié 04/12/2026
