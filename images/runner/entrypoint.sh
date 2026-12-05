@@ -51,11 +51,21 @@ as_runner() { setpriv --reuid=runner --regid=runner --init-groups --reset-env --
   ImageOS="${ImageOS:-}" ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/bin/job-started.sh ALLOWED_ACTORS="${ALLOWED_ACTORS:-}" \
   RUNNER_CI_HOOK=1 "$@"; }
 
+# Unregister a runner: unregister ID REASON ; prints GitHub's answer (204 deleted, 404 already gone).
+unregister() {
+  local d code; d=$(mktemp -d)
+  printf 'Authorization: Bearer %s\n' "$PAT" > "$d/h"
+  code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -H @"$d/h" -H "Accept: application/vnd.github+json" \
+    -H "X-GitHub-Api-Version: 2022-11-28" "https://api.github.com$base/actions/runners/$1" 2>/dev/null || true)
+  rm -rf "$d"
+  echo "runner $1 unregistered ($2): HTTP ${code:-no answer}"
+}
 # Stop requested (docker stop): stop the runner (CAP_KILL: it runs under another uid), then unregister it (a just-in-time
-# runner that took its job is removed by GitHub; one stopped before its job is deleted here).
+# runner that took its job is removed by GitHub; one stopped before its job is deleted here). A runner left registered
+# anyway (container killed, host restarted) is deleted at the next start of the stack (leftovers, below).
 on_stop() {
   [ -n "$pid" ] && { kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true; }
-  [ -n "$runner_id" ] && { api DELETE "$base/actions/runners/$runner_id" . >/dev/null 2>&1 || true; }
+  [ -n "$runner_id" ] && unregister "$runner_id" "container stopped"
   exit 0
 }
 trap on_stop TERM INT
@@ -84,7 +94,7 @@ watch_job() {
       fi
       if [[ "$(eol_state)" == passed\ * ]]; then
         echo "runner $version past its end-of-life date (GitHub) while waiting for a job: stopping and removing it" >&2
-        kill_runner_user; api DELETE "$base/actions/runners/$runner_id" . >/dev/null 2>&1 || true; return 0
+        kill_runner_user; unregister "$runner_id" "past end-of-life"; return 0
       fi
     fi
     sleep "$3"
@@ -173,9 +183,23 @@ case "$state" in
   unknown\ *) echo "end-of-life date of runner ${version:-?} not checked: ${state#unknown }" >&2 ;;
 esac
 
+# Leftovers: a runner of this stack whose container ended without unregistering it stays listed offline on GitHub. Its
+# just-in-time configuration served a single connection, so it never comes back. offline_leftovers prints "id name" of
+# the offline, idle runners whose name carries this stack's prefix; they are deleted once this runner is up, only if they
+# were already offline 90 s earlier, so that a sibling container registering at the same moment (offline until it
+# connects, a few seconds) is never deleted.
+prefix="${RUNNER_PREFIX:-docker}-${short}-"
+offline_leftovers() {
+  api GET "$base/actions/runners?per_page=100" '.runners[] | "\(.id) \(.status) \(.busy) \(.name)"' 2>/dev/null \
+    | while read -r id status busy rname; do
+        [[ "$id" =~ ^[0-9]+$ && "$status" = offline && "$busy" = false && "$rname" == "$prefix"* ]] && echo "$id $rname"
+      done || true
+}
+leftovers=$(offline_leftovers | cut -d' ' -f1 | tr '\n' ' ')
+
 # Just-in-time configuration: valid for this runner and one job; an unused one is removed by GitHub. Unique name (the
 # container keeps its hostname from one job to the next).
-name="${RUNNER_PREFIX:-docker}-${short}-$(hostname)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
+name="${prefix}$(hostname)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
 body=$(mktemp)
 jq -n --arg name "$name" --argjson group "$group_id" \
   '{name: $name, runner_group_id: $group, labels: ["self-hosted", "Linux", "X64", "docker"], work_folder: "_work"}' > "$body"
@@ -190,6 +214,12 @@ cd /home/runner
 echo "Runner $name ($scope, group id $group_id, label docker): just-in-time configuration received"
 as_runner ./run.sh --jitconfig "$jit" & pid=$!
 unset jit
+[ -n "${leftovers// /}" ] && (
+  sleep 90
+  offline_leftovers | while read -r id rname; do
+    [[ " $leftovers " == *" $id "* && "$id" != "$runner_id" ]] && unregister "$id" "left offline: $rname"
+  done
+) &
 watch_job "$pid" $(( timeout_minutes * 60 )) 15 300 &
 set +e; wait "$pid"; rc=$?; set -e
 kill "$!" 2>/dev/null || true
