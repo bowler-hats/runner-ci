@@ -226,7 +226,7 @@ cd /home/runner
 echo "Runner $name ($scope, group id $group_id, label docker): just-in-time configuration received"
 as_runner ./run.sh --jitconfig "$jit" & pid=$!
 unset jit
-( while sleep "$sweep_seconds"; do sweep_pass; done ) & sweep=$!
+( while sleep "$sweep_seconds"; do sweep_pass || true; done ) & sweep=$!
 watch_job "$pid" $(( timeout_minutes * 60 )) 15 300 &
 set +e; wait "$pid"; rc=$?; set -e
 kill "$!" "$sweep" 2>/dev/null || true

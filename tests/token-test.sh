@@ -124,11 +124,11 @@ verdict "leftovers: offline, idle runners of this stack only" "11 docker-o-a;" "
 # Periodic sweep: deletes only the leftovers already listed at the previous pass, never its own runner.
 swept=$(docker exec test-token-job bash -c '
   eval "$(sed -n "/^offline_leftovers()/,/^}/p;/^sweep_pass()/,/^}/p" /usr/local/bin/entrypoint.sh)"
-  api() { printf "%s\n" "11 offline false docker-o-a" "16 offline false docker-o-e" "17 offline false docker-o-f"; }
+  api() { printf "%s\n" "11 offline false docker-o-a" "1 offline false docker-o-y" "16 offline false docker-o-e" "17 offline false docker-o-f"; }
   unregister() { echo "unregister $1"; }
-  prefix=docker-o- base=/orgs/o runner_id=16 seen=$(printf "%s\n" "11 docker-o-a" "16 docker-o-e" "1 docker-o-y")
+  prefix=docker-o- base=/orgs/o runner_id=16 seen=$(printf "%s\n" "111 docker-o-z" "16 docker-o-e" "1 docker-o-y")
   sweep_pass; echo "$seen" | tr "\n" ","' 2>&1 | tr "\n" ";")
-verdict "sweep: leftovers seen at two passes, never its own runner" "unregister 11;11 docker-o-a,16 docker-o-e,17 docker-o-f," "$swept"
+verdict "sweep: leftovers seen at two passes, never its own runner" "unregister 1;11 docker-o-a,1 docker-o-y,16 docker-o-e,17 docker-o-f," "$swept"
 docker rm -f test-token-job >/dev/null 2>&1; "${C[@]}" down -v >/dev/null 2>&1
 
 echo "== C. Counter-tests: the startup check stops a badly isolated runner"
