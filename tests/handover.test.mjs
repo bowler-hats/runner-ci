@@ -1,7 +1,8 @@
 // Handover notes follow the published version: every pull request that bumps VERSION must also bring the maintainers'
 // notes (dev/CONTEXTE.md, dev/AVANCEMENT.md, kept in French) to that version, no backlog item may still be "in progress"
-// for a version already set (nor "done" in a version not set yet), and every tracked file has a role in the backlog's
-// file map. tools/check-version.sh adds that a VERSION bump changes at least one backlog line. These are the mechanical
+// for a version already set (nor "done" in a version not set yet), closed lines live only in the archive
+// (dev/AVANCEMENT-clos.md: moved there by the pull request that closes them), and every tracked file has a role in the
+// backlog's file map. tools/check-version.sh adds that a VERSION bump changes at least one backlog line. These are the mechanical
 // floor of the handover; the line-by-line review of the backlog stays a maintainer's step (see CLAUDE.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,13 +22,17 @@ const cmp = (a, b) => {
 const versionsIn = (text) => [...text.matchAll(/\bv(\d+\.\d+(?:\.\d+)?)\b/g)].map(([, v]) => v);
 
 // Backlog rows: the status is the last cell; its head (before " : ") holds the state, the rest is free detail.
-const rows = read('dev/AVANCEMENT.md').split('\n')
+const parse = (path) => read(path).split('\n')
   .filter((line) => /^\|\s*[A-Z]+-\d+\s*\|/.test(line))
   .map((line) => {
     const cells = line.replace(/\\\|/g, '\u0000').replace(/^\||\|\s*$/g, '').split('|').map((c) => c.trim());
     const status = cells.at(-1).replace(/\u0000/g, '|');
     return { id: cells[0], status, head: status.split(' : ')[0] };
   });
+const open = parse('dev/AVANCEMENT.md');
+const closed = parse('dev/AVANCEMENT-clos.md');
+const rows = [...open, ...closed];
+const isClosed = ({ head }) => /^(fait|abandonné|fusionné)(\s|$)/i.test(head);
 
 for (const path of ['dev/CONTEXTE.md', 'dev/AVANCEMENT.md']) {
   test(`${path} is up to date with VERSION ${version}`, () => {
@@ -39,7 +44,19 @@ for (const path of ['dev/CONTEXTE.md', 'dev/AVANCEMENT.md']) {
 }
 
 test('backlog rows are parsed', () => {
-  assert.ok(rows.length >= 10, `only ${rows.length} backlog rows found in dev/AVANCEMENT.md`);
+  assert.ok(closed.length >= 10, `only ${closed.length} rows found in dev/AVANCEMENT-clos.md`);
+});
+
+test('the backlog holds open lines only, the archive closed lines only', () => {
+  assert.deepEqual(open.filter(isClosed).map(({ id }) => id), [],
+    'closed lines left in dev/AVANCEMENT.md: move them to the top of dev/AVANCEMENT-clos.md');
+  assert.deepEqual(closed.filter((row) => !isClosed(row)).map(({ id }) => id), [],
+    'lines of dev/AVANCEMENT-clos.md not closed (fait, abandonné or fusionné): back to dev/AVANCEMENT.md');
+});
+
+test('each backlog id exists once across the backlog and its archive', () => {
+  const ids = rows.map(({ id }) => id);
+  assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), [], 'duplicate backlog ids');
 });
 
 test('no backlog item is still in progress for a version already set', () => {

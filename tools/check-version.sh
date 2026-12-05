@@ -6,8 +6,9 @@
 set -euo pipefail
 base=${1:?base commit}
 if ! git diff --quiet "$base"...HEAD -- VERSION; then
-  # A new version closes or updates its backlog lines (handover, CLAUDE.md): at least one row of dev/AVANCEMENT.md changes.
-  if ! git diff "$base"...HEAD -- dev/AVANCEMENT.md | grep -qE '^\+\| *[A-Z]+-[0-9]+ *\|'; then
+  # A new version closes or updates its backlog lines (handover, CLAUDE.md): at least one row of dev/AVANCEMENT.md changes,
+  # or moves to the archive of closed lines.
+  if ! git diff "$base"...HEAD -- dev/AVANCEMENT.md dev/AVANCEMENT-clos.md | grep -qE '^\+\| *[A-Z]+-[0-9]+ *\|'; then
     echo "MISMATCH: VERSION changed but no backlog line of dev/AVANCEMENT.md did: review every open line for this version"
     exit 1
   fi
