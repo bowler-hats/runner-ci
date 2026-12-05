@@ -1,6 +1,6 @@
 # runner-ci
 
-Self-hosted, ephemeral, hardened GitHub Actions runner for **private** repositories: a Docker Compose stack (runner + egress proxy) to paste into Dockhand, with nothing to build or install on the host.
+Self-hosted, ephemeral, hardened GitHub Actions runner for **private** repositories: a Docker Compose stack (runner + egress proxy) that Dockhand follows from the `deploy` branch, with nothing to build, paste or install on the host.
 
 - **Images**: `ghcr.io/bowler-hats/runner-ci` (official runner + Chrome, Playwright dependencies, Rust) and `ghcr.io/bowler-hats/runner-ci-egress` (squid: public Internet only), published by this repository's CI with SBOM, provenance and GitHub attestation.
 - **Compose**: attached to each [release](https://github.com/bowler-hats/runner-ci/releases), images pinned by version and digest.
