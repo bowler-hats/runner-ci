@@ -1,27 +1,29 @@
 #!/usr/bin/env bash
-# Writes the release compose and env.example of a published version as one commit on the `deploy` branch, which the
-# Dockhand stack follows (GUIDE.md, step 3). The CI calls it only once the images are pushed and attested and the release
-# exists, so the branch never names a missing image. Through the Git data API (GH_TOKEN, contents: write): no credential
+# Writes the release compose of a published version, and a `.env` made from its env.example (tools/dotenv.mjs: every
+# recommended value active, no secret), as one commit on the `deploy` branch, which the Dockhand stack follows (GUIDE.md,
+# step 3); Dockhand reads that `.env` without any setting. The CI calls it only once the images are pushed and attested
+# and the release exists, so the branch never names a missing image. Through the Git data API (GH_TOKEN, contents: write): no credential
 # in the checkout. The branch keeps its history (fast-forward only); nothing is written when the files are unchanged.
 # Usage: tools/deploy-branch.sh <folder holding docker-compose.yml and env.example> <version>
 set -euo pipefail
 dir=${1:?folder}; v=${2:?version}; repo=${GITHUB_REPOSITORY:?owner/repo}; branch=${DEPLOY_BRANCH:-deploy}
 
 blob() { jq -Rs '{content: ., encoding: "utf-8"}' < "$1" | gh api "repos/$repo/git/blobs" --input - --jq .sha; }
-readme=$(mktemp); trap 'rm -f "$readme"' EXIT
+readme=$(mktemp); env=$(mktemp); trap 'rm -f "$readme" "$env"' EXIT
+node "$(dirname "$0")/dotenv.mjs" "$dir/env.example" > "$env"
 cat > "$readme" <<EOF
 # runner-ci $v, as deployed
 
 Written by the CI of this repository after each release: \`docker-compose.yml\` pins both images by version and digest,
-\`env.example\` lists the variables. The Dockhand stack follows this branch (GUIDE.md, step 3). Never edited by hand.
+\`.env\` holds every variable at its recommended value (no secret: PAT_1 empty). The Dockhand stack follows this branch (GUIDE.md, step 3). Never edited by hand.
 EOF
 
 # Each blob in its own assignment: set -e stops the script when one fails (inside jq's arguments it would not).
-c=$(blob "$dir/docker-compose.yml"); e=$(blob "$dir/env.example"); r=$(blob "$readme")
+c=$(blob "$dir/docker-compose.yml"); e=$(blob "$env"); r=$(blob "$readme")
 for sha in "$c" "$e" "$r"; do [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "blob not written: '$sha'" >&2; exit 1; }; done
 tree=$(jq -n --arg c "$c" --arg e "$e" --arg r "$r" \
   '{tree: [{path: "docker-compose.yml", mode: "100644", type: "blob", sha: $c},
-           {path: "env.example", mode: "100644", type: "blob", sha: $e},
+           {path: ".env", mode: "100644", type: "blob", sha: $e},
            {path: "README.md", mode: "100644", type: "blob", sha: $r}]}' |
   gh api "repos/$repo/git/trees" --input - --jq .sha)
 

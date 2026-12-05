@@ -26,7 +26,7 @@ function run(branch, blob = 'ok') {
   fs.mkdirSync(path.join(dir, 'bin'));
   fs.writeFileSync(path.join(dir, 'bin', 'gh'), STUB, { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services: {}\n');
-  fs.writeFileSync(path.join(dir, 'env.example'), 'REPO_1=\n');
+  fs.writeFileSync(path.join(dir, 'env.example'), '# runner-ci stack: test\nPAT_1=\n# ORG_1=\n');
   const log = path.join(dir, 'log');
   fs.writeFileSync(log, '');
   let out, status = 0;
@@ -46,7 +46,7 @@ function run(branch, blob = 'ok') {
 test('deploy branch: created on the first release, with the three files', () => {
   const { out, calls } = run('missing');
   const tree = JSON.parse(calls.find(([a]) => a.includes('git/trees'))[1]);
-  assert.deepEqual(tree.tree.map((t) => t.path), ['docker-compose.yml', 'env.example', 'README.md']);
+  assert.deepEqual(tree.tree.map((t) => t.path), ['docker-compose.yml', '.env', 'README.md']);
   const commit = JSON.parse(calls.find(([a]) => /git\/commits --input/.test(a))[1]);
   assert.deepEqual(commit, { message: 'runner-ci v1.2.3', tree: 'tree-new', parents: [] });
   assert.ok(calls.some(([a]) => a.includes('repos/o/r/git/refs -f ref=refs/heads/deploy -f sha=c1')));
