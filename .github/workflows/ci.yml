@@ -23,6 +23,7 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
+  DOCKER_BUILD_RECORD_UPLOAD: false # no build record artifact (public) for each image build
   TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 jobs:
   checks:
@@ -100,7 +101,8 @@ jobs:
       - id: week
         run: echo "refresh=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # Build cache: read only here (public, written by publish on main alone, so a pull request cannot poison it).
+      # Build cache (GitHub Actions cache, scoped by branch): a pull request reads what main wrote and can only write in its
+      # own scope, so neither a fork nor an unmerged branch can poison the cache the publish job reads.
       - name: Build the runner
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -108,14 +110,14 @@ jobs:
           load: true
           tags: runner-ci-runner:test
           build-args: REFRESH=${{ steps.week.outputs.refresh }}
-          cache-from: type=registry,ref=ghcr.io/bowler-hats/runner-ci:buildcache
+          cache-from: type=gha,scope=runner
       - name: Build the proxy
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: images/egress
           load: true
           tags: runner-ci-egress:test
-          cache-from: type=registry,ref=ghcr.io/bowler-hats/runner-ci-egress:buildcache
+          cache-from: type=gha,scope=egress
       - name: Network test
         env:
           IMAGE_EGRESS: runner-ci-egress:test
@@ -176,7 +178,7 @@ jobs:
           load: true
           tags: runner-ci-runner:test
           build-args: REFRESH=${{ steps.week.outputs.refresh }}
-          cache-from: type=registry,ref=ghcr.io/bowler-hats/runner-ci:buildcache
+          cache-from: type=gha,scope=runner
       - name: Build the proxy
         if: steps.v.outputs.publish == 'yes'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -184,7 +186,7 @@ jobs:
           context: images/egress
           load: true
           tags: runner-ci-egress:test
-          cache-from: type=registry,ref=ghcr.io/bowler-hats/runner-ci-egress:buildcache
+          cache-from: type=gha,scope=egress
       - name: Tests and Trivy before publishing
         if: steps.v.outputs.publish == 'yes'
         env:
@@ -211,7 +213,7 @@ jobs:
           push: true
           tags: ghcr.io/bowler-hats/runner-ci:${{ steps.v.outputs.version }}
           build-args: REFRESH=${{ steps.week.outputs.refresh }}
-          cache-to: type=registry,ref=ghcr.io/bowler-hats/runner-ci:buildcache,mode=max
+          cache-to: type=gha,scope=runner,mode=max,ignore-error=true
           provenance: mode=max
           sbom: true
       - name: Publish the proxy
@@ -222,7 +224,7 @@ jobs:
           context: images/egress
           push: true
           tags: ghcr.io/bowler-hats/runner-ci-egress:${{ steps.v.outputs.version }}
-          cache-to: type=registry,ref=ghcr.io/bowler-hats/runner-ci-egress:buildcache,mode=max
+          cache-to: type=gha,scope=egress,mode=max,ignore-error=true
           provenance: mode=max
           sbom: true
       - if: steps.v.outputs.publish == 'yes'
@@ -366,3 +368,21 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check --quiet --only-binary :all: --require-hashes -r .github/zizmor-requirements.txt
           zizmor --format plain .github/workflows/
+      # Weekly build on main (scheduled run): writes this ISO week's build cache, so the first pull request and the first
+      # publish of the week reuse it instead of rebuilding from scratch.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - id: week
+        run: echo "refresh=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - name: Build cache of the week (runner)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/runner
+          build-args: REFRESH=${{ steps.week.outputs.refresh }}
+          cache-from: type=gha,scope=runner
+          cache-to: type=gha,scope=runner,mode=max,ignore-error=true
+      - name: Build cache of the week (proxy)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/egress
+          cache-from: type=gha,scope=egress
+          cache-to: type=gha,scope=egress,mode=max,ignore-error=true

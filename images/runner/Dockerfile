@@ -32,7 +32,7 @@ ENV RUNNER_MANUALLY_TRAP_SIG=1 \
 # as on ubuntu-latest; the system libraries of WebKit and Chromium, whose browsers the job still downloads (`playwright
 # install webkit`, without --with-deps: no sudo at runtime). Playwright requires Node >= 20, which the Ubuntu archive does
 # not have: the newest Node bundled with the official image runs it, mounted, not copied, like Google's signing key. One
-# apt layer, one index download (Playwright refreshes it once more for its own list).
+# heavy apt layer, one index download (Playwright refreshes it once more for its own list); additions come last.
 # REFRESH (the ISO week, set by the CI) rebuilds this layer and every later one at least once a week: the CI reuses
 # unchanged layers from its build cache, and without it the packages (apt-get upgrade, Chrome) would stay as first built.
 ARG REFRESH=none
