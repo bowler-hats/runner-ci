@@ -1,7 +1,7 @@
-# Self-hosted GitHub Actions runners for private repositories, to deploy as a Dockhand stack with its .env (.env.example).
+# Self-hosted GitHub Actions runners for private repositories, to deploy as a Dockhand stack (variables: .env.example).
 # Nothing to install on the host or to build: both images are published by this repository (the compose attached to each
-# GitHub release pins them by version and digest), the token comes from the .env, the local network is closed by Docker
-# (runners on an internal network per service, egress through the "egress" proxy). One service per served repository
+# GitHub release pins them by version and digest), the token comes from the stack's variables, the local network is
+# closed by Docker (runners on an internal network per service, egress through the "egress" proxy). One service per served repository
 # (personal account: a runner registers on a single repository) or per organization (one runner set for all its private
 # repositories). Each runner is ephemeral: one job, then Docker restarts it fresh. Step by step: GUIDE.md.
 
@@ -24,7 +24,7 @@ x-settings: &settings                 # settings shared by every runner (GUIDE, 
   ALLOWED_ACTORS: ${ALLOWED_ACTORS:-}         # empty: any actor of the served repositories; otherwise comma-separated logins
 
 x-runner: &runner
-  image: ${IMAGE_RUNNER:-ghcr.io/bowler-hats/runner-ci:1.3.0@sha256:816b12025e157e1fadbb1d3461d53bfe90a2fc4c2854583fbb8cebd7094c4a36}
+  image: ${IMAGE_RUNNER:-ghcr.io/bowler-hats/runner-ci:1.3.1@sha256:793d87158f9d2d458006897ea63017053ba9ab733b2b5a9a5a983ca2d4191194}
   restart: unless-stopped             # restarts after each job (ephemeral runner), unless deliberately stopped
   read_only: true
   tmpfs:                              # exec: the runner, Node, Chrome and cargo's build.rs run from here
@@ -50,7 +50,7 @@ x-runner: &runner
 
 services:
   egress:                             # egress proxy of the runners: public Internet only (images/egress/squid.conf)
-    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.3.0@sha256:a4ed697c56068e40f22a4229522806737f65c5805bb5c04b8301b6102a711385}
+    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.3.1@sha256:a73291f6882b19d4a6e6fd4721876ef57dd026d3eeee5c7f69af40878da3deab}
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp, /run, /var/spool/squid, /var/log/squid]
@@ -76,7 +76,7 @@ services:
 
   repo-2:
     <<: *runner
-    profiles: [second]                # COMPOSE_PROFILES=second in .env, after adapting the workflows of that repository
+    profiles: [second]                # COMPOSE_PROFILES=second in the stack's variables, after adapting the workflows of that repository
     environment:
       <<: [*proxy, *settings]
       GH_REPO: ${REPO_2:-}            # second profile: REPO_2 or ORG_2, and PAT_2 (the entrypoint refuses to start without them)
