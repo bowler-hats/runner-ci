@@ -1,7 +1,7 @@
 # Checks, tests and publishing of the runner-ci stack. Public repository: everything runs on GitHub-hosted runners (free),
 # never on a runner the owner hosts (the code of a pull request from a fork would run there).
 # - checks: stack tests (node --test), version bump required when the images or the compose change, zizmor;
-# - fonts-reference: text widths in Chrome on ubuntu-latest, which the runner image must match (images, publish);
+# - fonts-reference: text widths in Chrome on ubuntu-latest, which the runner image must match (images, publish, weekly-scan);
 # - images (pull requests): build of both images, isolation, token and runner contents tests, Trivy (fails on a critical vulnerability
 #   with a fix);
 # - publish: only on main, when VERSION has no tag yet: rebuilds, reruns tests and scan, pushes the images to GHCR
@@ -63,7 +63,7 @@ jobs:
   fonts-reference:
     # Text widths measured by Chrome on ubuntu-latest, the GitHub-hosted runner the served repositories fall back to: the
     # runner image must measure the same (tests/image-test.sh), or their rendering checks would differ between the two.
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -82,7 +82,9 @@ jobs:
 
   images:
     # On pull requests (required check) and by hand; on main, publish builds, tests and scans the image it pushes.
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    # Runs even when fonts-reference failed (a skipped required check would count as passed); the image test then fails
+    # on the missing reference.
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
     needs: [fonts-reference]
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -294,7 +296,9 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   weekly-scan:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # Runs even when fonts-reference failed, so that Trivy still scans; the font step then fails on the missing reference.
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    needs: [fonts-reference]
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -317,6 +321,17 @@ jobs:
         with:
           sarif_file: trivy-sarif
           category: trivy
+      - name: Text widths of the published image as on GitHub's runner
+        # Catches a change of ubuntu-latest (fonts, Chrome) between pull requests.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FONT_REFERENCE: ${{ needs.fonts-reference.outputs.widths }}
+        run: |
+          set -euo pipefail
+          v=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          got=$(tools/font-widths.sh "ghcr.io/bowler-hats/runner-ci:${v#v}" || echo none)
+          echo "reference: $FONT_REFERENCE"; echo "image $v: $got"
+          [ -n "$FONT_REFERENCE" ] && [ "${got% chrome=*}" = "${FONT_REFERENCE% chrome=*}" ]
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.15'

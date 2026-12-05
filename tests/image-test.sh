@@ -47,7 +47,7 @@ widths=$(tools/font-widths.sh "$image" 2>/dev/null || echo none)
 echo "widths in Chrome, this image: $widths"
 if [ -n "${FONT_REFERENCE:-}" ]; then
   echo "widths in Chrome, GitHub-hosted reference: $FONT_REFERENCE"
-  for f in monospace sans-serif serif system-ui; do
+  for f in monospace bold-monospace sans-serif serif system-ui; do
     want=$(tr ' ' '\n' <<<"$FONT_REFERENCE" | sed -n "s/^$f=//p"); got=$(tr ' ' '\n' <<<"$widths" | sed -n "s/^$f=//p")
     verdict "text width in $f as on GitHub's runner (px)" "${want:-none}" "${got:-none}"
   done
