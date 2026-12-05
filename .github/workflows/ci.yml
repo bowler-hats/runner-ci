@@ -97,10 +97,25 @@ jobs:
           fetch-depth: 0 # tags: the latest release, for the size comparison
       - name: Docker >= 28 (isolated mode of the runner networks)
         run: tools/docker-28.sh
-      - name: Build
-        run: |
-          docker build -t runner-ci-runner:test images/runner
-          docker build -t runner-ci-egress:test images/egress
+      - id: week
+        run: echo "refresh=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Build cache: read only here (public, written by publish on main alone, so a pull request cannot poison it).
+      - name: Build the runner
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/runner
+          load: true
+          tags: runner-ci-runner:test
+          build-args: REFRESH=${{ steps.week.outputs.refresh }}
+          cache-from: type=registry,ref=ghcr.io/bowler-hats/runner-ci:buildcache
+      - name: Build the proxy
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/egress
+          load: true
+          tags: runner-ci-egress:test
+          cache-from: type=registry,ref=ghcr.io/bowler-hats/runner-ci-egress:buildcache
       - name: Network test
         env:
           IMAGE_EGRESS: runner-ci-egress:test
@@ -148,7 +163,11 @@ jobs:
         run: tools/docker-28.sh
       - if: steps.v.outputs.publish == 'yes'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # Built once in this job's builder: tested and scanned, then pushed from its cache.
+      - id: week
+        if: steps.v.outputs.publish == 'yes'
+        run: echo "refresh=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      # Built once in this job's builder, reusing the unchanged layers of the previous release (build cache, rebuilt from
+      # scratch at least weekly through REFRESH): tested and scanned, then pushed from that builder, which writes the cache.
       - name: Build the runner
         if: steps.v.outputs.publish == 'yes'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -156,6 +175,8 @@ jobs:
           context: images/runner
           load: true
           tags: runner-ci-runner:test
+          build-args: REFRESH=${{ steps.week.outputs.refresh }}
+          cache-from: type=registry,ref=ghcr.io/bowler-hats/runner-ci:buildcache
       - name: Build the proxy
         if: steps.v.outputs.publish == 'yes'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -163,6 +184,7 @@ jobs:
           context: images/egress
           load: true
           tags: runner-ci-egress:test
+          cache-from: type=registry,ref=ghcr.io/bowler-hats/runner-ci-egress:buildcache
       - name: Tests and Trivy before publishing
         if: steps.v.outputs.publish == 'yes'
         env:
@@ -188,6 +210,8 @@ jobs:
           context: images/runner
           push: true
           tags: ghcr.io/bowler-hats/runner-ci:${{ steps.v.outputs.version }}
+          build-args: REFRESH=${{ steps.week.outputs.refresh }}
+          cache-to: type=registry,ref=ghcr.io/bowler-hats/runner-ci:buildcache,mode=max
           provenance: mode=max
           sbom: true
       - name: Publish the proxy
@@ -198,6 +222,7 @@ jobs:
           context: images/egress
           push: true
           tags: ghcr.io/bowler-hats/runner-ci-egress:${{ steps.v.outputs.version }}
+          cache-to: type=registry,ref=ghcr.io/bowler-hats/runner-ci-egress:buildcache,mode=max
           provenance: mode=max
           sbom: true
       - if: steps.v.outputs.publish == 'yes'

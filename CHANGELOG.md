@@ -2,6 +2,10 @@
 
 # v1.x — Self-hosted GitHub Actions runner stack, published as ready-made images pinned by version and digest.
 
+## v1.3.2 (2026-12-05)
+
+The CI reuses unchanged image layers from a build cache that only publishing on main writes, and rebuilds the whole image at least once a week so packages stay current; additions for served repositories go in a small late layer, so a host downloads only what changed. The guide sets Dockhand's sync every 5 minutes instead of 15.
+
 ## v1.3.1 (2026-12-05)
 
 The runner image now has DejaVu fonts, so CSS `monospace` in Chrome resolves to a Latin fixed-width font (it fell back to a half-width CJK font) and text measured by a job's rendering checks matches GitHub's runners; the image test checks it. The guide gives fixed parts of log lines to search for, and messages and comments refer to the stack's variables instead of a `.env` file.

@@ -2,7 +2,7 @@
 
 # Contexte — runner-ci
 
-À jour de l'étiquette **v1.3.1** (05/12/2026).
+À jour de l'étiquette **v1.3.2** (05/12/2026).
 
 ## Objet
 Pile Docker Compose d'un runner GitHub Actions auto-hébergé, éphémère et durci, pour des dépôts **privés** : un service runner (`repo-1`, `repo-2`) par organisation servie (`ORG_x`, tous ses dépôts privés, depuis v1.3.0) ou par dépôt servi (`REPO_x`, compte personnel), chacun sur son réseau interne, sortie Internet par un proxy squid (`egress`) qui refuse le réseau local. Images publiées par la CI sur GHCR ; la version GitHub joint un `docker-compose.yml` où les images sont désignées par version **et** empreinte ; la CI écrit ensuite ce compose sur la branche `deploy`, que Dockhand suit en pile Git (variables `ORG_1` ou `REPO_1`, et `PAT_1`, saisies dans Dockhand, jeton en secret).
@@ -10,7 +10,7 @@ Pile Docker Compose d'un runner GitHub Actions auto-hébergé, éphémère et du
 ## Décisions
 - Dépôt public : anglais, aucune donnée personnelle (ni nom, ni dépôt privé servi, ni projet sans rapport), messages de commit et corps de demande compris. Ces notes restent en français (lues par `passation.sh`).
 - Jamais de runner auto-hébergé sur ce dépôt (test `workflows` de `tests/compose.test.mjs`). L'entrée du runner refuse un dépôt public.
-- Aucune commande sur l'hôte : tout se fait depuis l'interface de Dockhand (pile Git sur `deploy`, variables de la pile). La fusion d'une demande est la seule validation : Dockhand redéploie seul dans les 15 min qui suivent la publication.
+- Aucune commande sur l'hôte : tout se fait depuis l'interface de Dockhand (pile Git sur `deploy`, variables de la pile). La fusion d'une demande est la seule validation : Dockhand redéploie seul dans les 5 min qui suivent la publication.
 - Branche `deploy` : compose épinglé et `.env` à valeurs recommandées actives, sans secret (`tools/dotenv.mjs`, 05/12), que Dockhand lit seul et propose par son bouton Populate ; une valeur non modifiée suit les versions. Les sources ne gardent que le modèle `.env.example` (usage courant : `.env` ignoré) ; les secrets restent dans Dockhand, passés par l'environnement du shell, qui l'emporte sur le `.env`.
 - Fusion jamais automatique ; workflows, droits et réglages = propriétaire.
 - Passation obligatoire et contrôlée (04/12, après une dérive : notes restées à v1.0.0 depuis v1.1.0, demande de notes #7 comprise, et RC-13 « en cours » après la publication de v1.2.0, que `passation.sh --strict` ne voyait pas faute de `LIVRABLES`, absents par choix sur un dépôt fusionné par squash) : `tests/handover.test.mjs` refuse en CI des notes qui n'annoncent pas `VERSION` et une ligne « en cours » d'une version déjà posée ; une montée de `VERSION` exige aussi une ligne du registre modifiée (`tools/check-version.sh`) et la carte des fichiers couvre tout fichier suivi (même test) ; la passe ligne à ligne reste un geste du mainteneur avant chaque fusion.
@@ -26,6 +26,7 @@ Pile Docker Compose d'un runner GitHub Actions auto-hébergé, éphémère et du
 - Dockhand 1.0.60 (code lu le 05/12) : seul `.env` à côté du compose est lu sans réglage, au clic sur Populate ; n'enregistre que les variables qui diffèrent du fichier ou secrètes ; son éditeur cron refuse un pas sur une plage (7-59/15), d'où `7,22,37,52 * * * *`. vérifié 05/12/2026
 - Un redéploiement Dockhand à version inchangée ne reconstruit ni ne retire rien : seul un compose à nouvelle empreinte change l'image. Webhook de Dockhand inutilisable avec GitHub (réponse coupée à 10 s ; Finsys/dockhand #1356, #1900) : sondage seulement. vérifié 04/12/2026
 - Polices : Playwright n'installe aucune police latine à chasse fixe ; sans DejaVu, `monospace` tombe sur WenQuanYi Zen Hei Mono (0,5 em) et fausse les mesures de texte des jobs (RC-26) ; la CI compare les largeurs de Chrome à ubuntu-latest (`tools/font-widths.sh`). vérifié 05/12/2026
+- Cache de construction : `runner-ci:buildcache` et `runner-ci-egress:buildcache` sur GHCR, écrits par la publication sur main seule, lus par les demandes ; `REFRESH` (semaine ISO) reconstruit toute l'image au moins chaque semaine (RC-31). vérifié 05/12/2026
 - L'image officielle du runner embarque un node20 et son npm (failles critiques) : le Dockerfile retire tout Node embarqué de version < 24. Trivy tourne sous l'utilisateur appelant, sinon son cache root bloque le nettoyage. vérifié 04/12/2026
 - Les paquets GHCR publiés par la CI de ce dépôt public sont nés publics (page « currently public », pull anonyme accepté), contrairement à la doc générale ; un paquet public ne redevient pas privé. vérifié 04/12/2026
 - `GUIDE.md` est la seule source du guide : ses blocs générés (version, contenu des images, variables, règles du proxy) sont écrits par `node tools/guide.mjs` et contrôlés par les tests ; la prose se met à jour dans la demande qui change la pile. vérifié 05/12/2026
