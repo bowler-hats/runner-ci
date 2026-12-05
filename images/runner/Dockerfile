@@ -35,6 +35,7 @@ ENV RUNNER_MANUALLY_TRAP_SIG=1 \
 # heavy apt layer, one index download (Playwright refreshes it once more for its own list); additions come last.
 # REFRESH (the UTC date, set by the CI) rebuilds this layer and every later one each day: the CI reuses unchanged layers
 # from its build cache within a day only, so the packages (apt-get upgrade, Chrome) are never older than the build day.
+# To rebuild from scratch the same day (urgent package fix), change the text of the `echo` below in that release.
 ARG REFRESH=none
 # renovate: datasource=npm depName=playwright
 ARG PLAYWRIGHT_VERSION=1.65.1
