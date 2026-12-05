@@ -45,6 +45,7 @@ for (const path of ['dev/CONTEXTE.md', 'dev/AVANCEMENT.md']) {
 
 test('backlog rows are parsed', () => {
   assert.ok(closed.length >= 10, `only ${closed.length} rows found in dev/AVANCEMENT-clos.md`);
+  assert.ok(open.length >= 1, 'no row found in dev/AVANCEMENT.md (table not parsed?)');
 });
 
 test('the backlog holds open lines only, the archive closed lines only', () => {
