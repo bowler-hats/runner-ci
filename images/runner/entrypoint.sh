@@ -62,7 +62,7 @@ unregister() {
 }
 # Stop requested (docker stop): stop the runner (CAP_KILL: it runs under another uid), then unregister it (a just-in-time
 # runner that took its job is removed by GitHub; one stopped before its job is deleted here). A runner left registered
-# anyway (container killed, host restarted) is deleted at the next start of the stack (leftovers, below).
+# anyway (container killed, host restarted, redeployment) is deleted by a running container of the stack (leftovers, below).
 on_stop() {
   [ -n "$pid" ] && { kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true; }
   [ -n "$runner_id" ] && unregister "$runner_id" "container stopped"
@@ -185,9 +185,10 @@ esac
 
 # Leftovers: a runner of this stack whose container ended without unregistering it stays listed offline on GitHub. Its
 # just-in-time configuration served a single connection, so it never comes back. offline_leftovers prints "id name" of
-# the offline, idle runners whose name carries this stack's prefix; they are deleted once this runner is up, only if they
-# were already offline 90 s earlier, so that a sibling container registering at the same moment (offline until it
-# connects, a few seconds) is never deleted.
+# the offline, idle runners whose name carries this stack's prefix. Every running container lists them every 2 minutes
+# (sweep_seconds) and deletes those already listed at its previous pass (sweep_pass), never its own runner: a sibling
+# registering at that moment is offline for a few seconds only, never at two passes in a row, while a runner stopped
+# during a redeployment, still shown online for a while, is caught at a later pass instead of escaping a single check.
 prefix="${RUNNER_PREFIX:-docker}-${short}-"
 offline_leftovers() {
   api GET "$base/actions/runners?per_page=100" '.runners[] | "\(.id) \(.status) \(.busy) \(.name)"' 2>/dev/null \
@@ -195,7 +196,18 @@ offline_leftovers() {
         [[ "$id" =~ ^[0-9]+$ && "$status" = offline && "$busy" = false && "$rname" == "$prefix"* ]] && echo "$id $rname"
       done || true
 }
-leftovers=$(offline_leftovers | cut -d' ' -f1 | tr '\n' ' ')
+sweep_pass() {
+  local now id rname
+  now=$(offline_leftovers)
+  while read -r id rname; do
+    if [[ -n "$id" && $'\n'"$seen"$'\n' == *$'\n'"$id "* && "$id" != "${runner_id:-}" ]]; then
+      unregister "$id" "left offline: $rname"
+    fi
+  done <<< "$now"
+  seen=$now
+}
+sweep_seconds=120
+seen=$(offline_leftovers)
 
 # Just-in-time configuration: valid for this runner and one job; an unused one is removed by GitHub. Unique name (the
 # container keeps its hostname from one job to the next).
@@ -214,13 +226,8 @@ cd /home/runner
 echo "Runner $name ($scope, group id $group_id, label docker): just-in-time configuration received"
 as_runner ./run.sh --jitconfig "$jit" & pid=$!
 unset jit
-[ -n "${leftovers// /}" ] && (
-  sleep 90
-  offline_leftovers | while read -r id rname; do
-    [[ " $leftovers " == *" $id "* && "$id" != "$runner_id" ]] && unregister "$id" "left offline: $rname"
-  done
-) &
+( while sleep "$sweep_seconds"; do sweep_pass; done ) & sweep=$!
 watch_job "$pid" $(( timeout_minutes * 60 )) 15 300 &
 set +e; wait "$pid"; rc=$?; set -e
-kill "$!" 2>/dev/null || true
+kill "$!" "$sweep" 2>/dev/null || true
 exit "$rc"

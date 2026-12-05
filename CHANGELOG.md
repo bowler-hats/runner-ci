@@ -2,6 +2,10 @@
 
 # v1.x — Self-hosted GitHub Actions runner stack, published as ready-made images pinned by version and digest.
 
+## v1.3.3 (2026-12-05)
+
+Runners left offline on GitHub after a redeployment are now deleted by the running containers, which check every 2 minutes and delete the stack's offline, idle runners already seen at their previous check: the single check at start missed runners stopped at the same moment, still shown online for a while. A runner registering at that moment is offline for a few seconds only and is never deleted, nor is a container's own runner.
+
 ## v1.3.2 (2026-12-05)
 
 The CI reuses unchanged image layers built earlier the same day from a build cache that pull requests cannot write, and rebuilds the whole image every day so packages stay current; additions for served repositories go in a small late layer, so a release built the same day as the previous one makes a host download only what changed. Runners left offline on GitHub by a stopped container are deleted at the next start, stopping leaves 30 s to unregister and logs the result, and the guide sets Dockhand's sync every 5 minutes instead of 15.
