@@ -39,7 +39,7 @@ ENV RUNNER_MANUALLY_TRAP_SIG=1 \
 # To rebuild from scratch the same day (urgent package fix), change the text of the `echo` below in that release.
 ARG REFRESH=none
 # renovate: datasource=npm depName=playwright
-ARG PLAYWRIGHT_VERSION=1.65.1
+ARG PLAYWRIGHT_VERSION=1.65.2
 RUN --mount=type=bind,from=upstream,source=/home/runner/externals,target=/tmp/externals \
     --mount=type=bind,from=runner-files,source=/google-chrome.asc,target=/tmp/google-chrome.asc \
     echo "build of ${REFRESH}" \
