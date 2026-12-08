@@ -1,0 +1,8 @@
+# Linux Mint 22.3 (built on Ubuntu 24.04): only its "upstream" component, for the Chromium package (see linuxmint.pref).
+# Plain HTTP is what the archive serves; apt checks every index against the signing key below.
+Types: deb
+URIs: http://packages.linuxmint.com
+Suites: zena
+Components: upstream
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/linuxmint.asc

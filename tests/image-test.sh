@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Contents of the runner image: what the audit removed stays out (Docker engine, sudo, Alpine Node, Node headers, bundled
-# npm), what the jobs need stays in (runner that starts, bundled Node binary, job tools, Chrome, Rust and its target).
+# npm), what the jobs need stays in (runner that starts, bundled Node binary, job tools, Chromium, Rust and its target).
 # Then its size (information, not a verdict). Run from the repository root (reads images/runner/Dockerfile).
 # Usage: tests/image-test.sh <runner image>
 set -uo pipefail
@@ -36,9 +36,18 @@ got=$(docker run --rm --network none --user 1001 --entrypoint /opt/runner-image/
 verdict "Runner.Listener --version runs (${want:-?})" "${want:-?}" "${got:-none}"
 verdict "runner folder owned by uid 1001" yes "$(in_image 'test "$(stat -c %u /opt/runner-image/bin/Runner.Listener)" = 1001')"
 verdict "runner user uid 1001" yes "$(in_image 'test "$(id -u runner)" = 1001')"
-for t in git jq curl python3 pipx gcc make pkg-config gh setpriv zstd unzip xz google-chrome-stable; do
+for t in git jq curl python3 pipx gcc make pkg-config gh setpriv zstd unzip xz chromium; do
   verdict "$t present" yes "$(in_image "command -v $t")"
 done
+# Browser: Chromium, never Google Chrome (public image: Google's terms allow no redistribution of Chrome), from Linux
+# Mint's archive and nothing else of it, launched through CHROME as the jobs do (passed by the entrypoint).
+verdict "no Google Chrome (no google-chrome, /opt/google, Google apt source)" yes "$(in_image '! command -v google-chrome && ! dpkg -s google-chrome-stable >/dev/null 2>&1 && none /opt/google /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/google-chrome.sources /etc/apt/keyrings/google-chrome.asc')"
+verdict "CHROME is the Chromium binary and runs" yes "$(in_image 'test "$CHROME" = /usr/lib/chromium/chromium && "$CHROME" --version | grep -q "^Chromium "')"
+verdict "CHROME passed to the jobs by the entrypoint" yes "$(in_image 'grep -q "CHROME=\"\${CHROME:-}\"" /usr/local/bin/entrypoint.sh')"
+verdict "Mint's archive signed by 302F0738F465C1535761F965A6616109451BBBF2" yes "$(in_image 'gpg --show-keys --with-colons /etc/apt/keyrings/linuxmint.asc | grep -qx "fpr:::::::::302F0738F465C1535761F965A6616109451BBBF2:"')"
+verdict "only chromium installed from Linux Mint" "chromium" "$(docker run --rm --network none --entrypoint dpkg-query "$image" -W -f '${Package} ${Version}\n' 2>/dev/null | awk '/linuxmint|mint[0-9]/{print $1}' | sort | tr '\n' ' ' | sed 's/ $//')"
+verdict "Chromium third-party notices present" yes "$(in_image 'grep -q "The Chromium Project" /usr/share/doc/chromium/THIRD_PARTY_NOTICES.html')"
+verdict "Chromium sandbox helper not setuid" yes "$(in_image 'test ! -u /usr/lib/chromium/chrome-sandbox')"
 # Fonts: the jobs' rendering checks measure text in Chrome, so Chrome must measure it as on the GitHub-hosted runner the
 # served repositories fall back to. FONT_REFERENCE: widths measured there (CI job fonts-reference, tools/font-widths.sh);
 # required in CI, printed only elsewhere. Without a Latin fixed-width font, monospace fell back to a half-width CJK font.

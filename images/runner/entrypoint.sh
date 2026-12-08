@@ -39,16 +39,17 @@ api_status() {
     "https://api.github.com$1" 2>/dev/null || true
   rm -rf "$d"
 }
-# Environment of the runner and the jobs: only what follows (egress through the stack's proxy included, and the three ENV
-# of the official image, images/Dockerfile of the runner), never the PAT. The job-started hook (job-started.sh, in the image)
-# runs before every job and refuses a public repository, a pull request from a fork and, when ALLOWED_ACTORS is set, any
-# other actor: the workflow cannot change it, since it lives in the image and in the runner's own environment.
+# Environment of the runner and the jobs: only what follows (egress through the stack's proxy included, the three ENV
+# of the official image, images/Dockerfile of the runner, and CHROME, the browser of this image), never the PAT. The
+# job-started hook (job-started.sh, in the image) runs before every job and refuses a public repository, a pull request
+# from a fork and, when ALLOWED_ACTORS is set, any other actor: the workflow cannot change it, since it lives in the image
+# and in the runner's own environment.
 as_runner() { setpriv --reuid=runner --regid=runner --init-groups --reset-env -- \
   env HOME=/home/runner PATH="$PATH" RUSTUP_HOME="$RUSTUP_HOME" CARGO_HOME=/home/runner/cargo \
   http_proxy="${http_proxy:-}" https_proxy="${https_proxy:-}" HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" \
   no_proxy="${no_proxy:-}" NO_PROXY="${NO_PROXY:-}" NODE_USE_ENV_PROXY="${NODE_USE_ENV_PROXY:-}" \
   RUNNER_MANUALLY_TRAP_SIG="${RUNNER_MANUALLY_TRAP_SIG:-}" ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT="${ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT:-}" \
-  ImageOS="${ImageOS:-}" ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/bin/job-started.sh ALLOWED_ACTORS="${ALLOWED_ACTORS:-}" \
+  ImageOS="${ImageOS:-}" CHROME="${CHROME:-}" ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/bin/job-started.sh ALLOWED_ACTORS="${ALLOWED_ACTORS:-}" \
   RUNNER_CI_HOOK=1 "$@"; }
 
 # Unregister a runner: unregister ID REASON ; prints GitHub's answer (204 deleted, 404 already gone).

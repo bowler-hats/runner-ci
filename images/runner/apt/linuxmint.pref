@@ -1,0 +1,9 @@
+Explanation: Only the chromium package may come from Linux Mint's archive (linuxmint.sources); nothing else of it is
+Explanation: ever installed or upgraded.
+Package: chromium
+Pin: release o=linuxmint
+Pin-Priority: 500
+
+Package: *
+Pin: release o=linuxmint
+Pin-Priority: -1

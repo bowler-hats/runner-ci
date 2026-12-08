@@ -69,6 +69,11 @@ const QUIET = new Set(['rm', 'echo', 'test', '[', 'groupadd', 'useradd', 'usermo
 const READ_ONLY = new Set(['ls', 'grep', 'sort', 'head', 'tail', 'basename', 'dirname']);
 const APT_KEY = /^curl\s[^|]*https:\/\/\S+(?:\s*\|\s*gpg --dearmor)?\s+-o\s+\/(?:usr\/share|etc\/apt)\/keyrings\/\S+$/;
 const QUIET_APT = new Set(['update', 'upgrade', 'clean', 'autoremove', 'autoclean']);
+// A program writing its own third-party notices into /usr/share/doc (installs nothing).
+const NOTICES = /^\/usr\/lib\/chromium\/chromium\s+--credits\s*>\s*\/usr\/share\/doc\/chromium\/\S+$/;
+
+// The check that Linux Mint's archive brought chromium and nothing else (lists installed packages, installs nothing).
+const MINT_ONLY = "apt list --installed 2>/dev/null | awk -F/ '$2 ~ /(^|,)zena[, ]/ {print $1}' | tr '\\n' ' ' | grep -qx 'chromium '";
 
 // One shell command of a RUN, without its leading variable assignments, sudo, "do" or "then".
 function command(segment) {
@@ -126,6 +131,7 @@ export function imageRows(dockerfile) {
       const cmd = command(segment);
       if (!cmd) continue;
       const words = cmd.split(/\s+/);
+      if (cmd === MINT_ONLY) continue; // read-only check of where the packages came from
       if (/^apt(-get)?$/.test(words[0])) {
         const sub = words.slice(1).find((w) => !w.startsWith('-'));
         if (sub === 'install') parts.push(words.slice(words.indexOf('install') + 1).filter((w) => !w.startsWith('-')).map(code).join(', '));
@@ -148,6 +154,8 @@ export function imageRows(dockerfile) {
         } else if (!(words[1] === 'default' && listed.includes(name(words[2])?.replace('${RUST_TOOLCHAINS%% *}', listed[0])))) {
           refuse(cmd);
         }
+      } else if (NOTICES.test(cmd)) {
+        continue; // notices of an installed package
       } else if (APT_KEY.test(cmd) && keyrings.includes(cmd.split(/\s+/).at(-1))) {
         continue; // a signing key, used by the apt source of the same RUN
       } else if (!QUIET.has(words[0]) || /\|/.test(cmd)) {
