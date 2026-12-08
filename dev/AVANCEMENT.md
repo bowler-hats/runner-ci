@@ -2,7 +2,7 @@
 
 # Registre d'avancement — runner-ci
 
-À jour de l'étiquette **v1.3.3** (05/12/2026).
+À jour de l'étiquette **v1.3.4** (08/12/2026).
 
 Seule liste de ce qui reste à faire, à vérifier, à décider ou à surveiller (skill `passation`). Une ligne ne disparaît jamais : `fait vX.Y.Z`, `abandonné : raison` ou `fusionné → ID`, et la demande qui la ferme la déplace en tête de `dev/AVANCEMENT-clos.md` (contrôlé par `tests/handover.test.mjs`). Priorités : P0 sécurité, P1 casse, P2 fiabilité, P3 confort.
 
@@ -23,7 +23,7 @@ Seule liste de ce qui reste à faire, à vérifier, à décider ou à surveiller
 
 | ID | P | Quoi | Statut |
 |---|---|---|---|
-| RC-7 | P2 | Jobs `publish` et `weekly-scan` jamais joués : vérifier la première publication (images, attestation, version GitHub avec compose épinglé) et le premier passage hebdomadaire (rapports SARIF écrits par Trivy sous l'utilisateur appelant, envoi à l'onglet Security) | ouverte : publication vérifiée le 04/12 (v1.0.0 immuable, compose épinglé, attestation) ; reste le premier passage hebdomadaire (lundi 07/12) |
+| RC-7 | P2 | Jobs `publish` et `weekly-scan` jamais joués : vérifier la première publication (images, attestation, version GitHub avec compose épinglé) et le premier passage hebdomadaire (rapports SARIF écrits par Trivy sous l'utilisateur appelant, envoi à l'onglet Security) | ouverte : publication vérifiée le 04/12 (v1.0.0 immuable, compose épinglé, attestation) ; premier passage hebdomadaire du 07/12 (lancé à 17 h 08 UTC, pas 5 h 23) en échec à l'envoi SARIF : `upload-sarif` refuse deux exécutions Trivy (une par image) sous la même catégorie `trivy` (changelog GitHub du 21/07/2025) ; Trivy a écrit ses deux rapports, rien n'est arrivé dans l'onglet Security, et les étapes suivantes (largeurs de texte, zizmor) n'ont pas tourné ; à corriger : une catégorie par image (workflow, fusion par le mainteneur) |
 | RC-10 | P3 | Améliorations de l'audit du 04/12 : couches réutilisables d'une version à l'autre, `gh` et rustup épinglés avec empreinte, scanner SBOM épinglé, étiquettes OCI de version, hadolint, `gnupg` sans usage connu dans l'image (clé Chrome en `.asc`), squid avec `email_err_data off` et `USER` explicite ; repris de RC-13 : `/opt/runner-image` en root (copie de démarrage), `externals` lié plutôt que copié | ouverte : couches réutilisables entre versions construites le même jour (5 h-5 h UTC) faites en v1.3.2 (RC-31), d'un jour à l'autre l'image est reconstruite exprès ; le reste à faire |
 | RC-12 | P3 | Contrôle du guide : forme encore admise sans alerte : un fichier téléchargé comme clé apt (cité par `signed-by`) puis copié ailleurs ; le contrôle vise la dérive, pas la malveillance (le dépôt est de confiance) | ouverte |
 | RC-14 | P3 | Job `images` de la CI : 9 min 31 s sur ubuntu-26.04 (04/12), dont un miroir apt lent et ~55 s d'export de Docker 29 ; pistes : cache buildx (`type=gha`), zstd | ouverte |
