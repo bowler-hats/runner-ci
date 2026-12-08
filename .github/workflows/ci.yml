@@ -343,12 +343,23 @@ jobs:
           v=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           docker pull -q "ghcr.io/bowler-hats/runner-ci:${v#v}"
           docker pull -q "ghcr.io/bowler-hats/runner-ci-egress:${v#v}"
-          TRIVY_SARIF=trivy-sarif tools/trivy.sh "ghcr.io/bowler-hats/runner-ci:${v#v}" "ghcr.io/bowler-hats/runner-ci-egress:${v#v}" || true
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+          TRIVY_SARIF=trivy-sarif tools/trivy.sh "ghcr.io/bowler-hats/runner-ci:${v#v}" "ghcr.io/bowler-hats/runner-ci-egress:${v#v}"
+      # One upload per image: upload-sarif refuses several runs under one category (first weekly scan, 2026-12-07).
+      # The steps below run even when an earlier one failed, so that one failure does not hide the other checks.
+      - name: Upload the Trivy findings of runner-ci
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: ${{ !cancelled() }}
         with:
-          sarif_file: trivy-sarif
-          category: trivy
+          sarif_file: trivy-sarif/runner-ci.sarif
+          category: trivy-runner-ci
+      - name: Upload the Trivy findings of runner-ci-egress
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: ${{ !cancelled() }}
+        with:
+          sarif_file: trivy-sarif/runner-ci-egress.sarif
+          category: trivy-runner-ci-egress
       - name: Text widths of the published image as on GitHub's runner
+        if: ${{ !cancelled() }}
         # Catches a change of ubuntu-latest (fonts, Chrome) between pull requests.
         env:
           GH_TOKEN: ${{ github.token }}
@@ -360,9 +371,11 @@ jobs:
           echo "reference: $FONT_REFERENCE"; echo "image $v: $got"
           [ -n "$FONT_REFERENCE" ] && [ "${got% chrome=*}" = "${FONT_REFERENCE% chrome=*}" ]
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: ${{ !cancelled() }}
         with:
           python-version: '3.15'
       - name: zizmor
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
