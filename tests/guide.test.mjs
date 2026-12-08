@@ -31,7 +31,8 @@ test('guide: a new variable needs its description', () => {
 test('guide: image contents follow the Dockerfiles (packages, Playwright, Rust)', () => {
   const rows = imageRows(files['images/runner/Dockerfile']).map((r) => r.join(' '));
   assert.ok(rows.every((r) => !/renovate/.test(r)), 'no Renovate marker as a label');
-  assert.ok(rows.some((r) => r.includes('`google-chrome-stable`')), 'Chrome listed');
+  assert.ok(rows.some((r) => r.includes('`chromium`')), 'Chromium listed');
+  assert.ok(rows.every((r) => !r.includes('google-chrome')), 'no Google Chrome');
   assert.ok(rows.some((r) => /playwright@\d/.test(r)), 'Playwright version listed');
   assert.ok(rows.some((r) => /toolchains `\d+\.\d+\.\d+`/.test(r)), 'Rust toolchain listed');
   const egress = imageRows(files['images/egress/Dockerfile']).map((r) => r.join(' '));

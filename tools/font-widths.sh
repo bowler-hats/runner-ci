@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Widths of one sample text in Chrome for the CSS generic families, as the rendering checks of served repositories
+# Widths of one sample text in Chrome (Chromium in the runner image) for the CSS generic families, as the rendering checks of served repositories
 # measure them: on this host, or in a runner image when one is given. Chrome itself measures (canvas), so metric aliases
 # (Arial -> Liberation Sans) and system-ui count as in a job, which fc-match alone does not show.
 # Usage: tools/font-widths.sh [runner image]
@@ -15,7 +15,11 @@ document.body.textContent = fonts.map(([k, f]) => { c.font = f; return k + "=" +
 </script>'
 url="data:text/html;base64,$(printf '%s' "$page" | base64 -w0)"
 args=(--headless --no-sandbox --disable-gpu --no-first-run --dump-dom "$url")
-chrome() { if [ -n "$image" ]; then docker run --rm --network none --entrypoint google-chrome "$image" "$@"; else google-chrome "$@"; fi; }
+# In a runner image, the browser the jobs launch (CHROME, Chromium); on a host, its Google Chrome (or CHROME when set).
+chrome() {
+  if [ -n "$image" ]; then docker run --rm --network none --entrypoint sh "$image" -c 'exec "${CHROME:-google-chrome}" "$@"' sh "$@"
+  else "${CHROME:-google-chrome}" "$@"; fi
+}
 image=${1:-}
 out=$(chrome "${args[@]}" 2>/dev/null)
 version=$(chrome --version 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -n 1 || true)

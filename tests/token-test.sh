@@ -66,6 +66,9 @@ verdict "control: PID 1 carries the token" yes "$(yes_no docker exec test-token-
 verdict "control: as_runner extracted from the image and launched" yes "$(yes_no job true)"
 verdict "uid of a job" 1001 "$(job id -u)"
 verdict "control: a job's environment is readable (HOME)" yes "$(yes_no sh -c "$(declare -f job); job env | grep -qx HOME=/home/runner")"
+verdict "a job's environment carries CHROME (the image's Chromium)" yes "$(yes_no sh -c "$(declare -f job); job env | grep -qx CHROME=/usr/lib/chromium/chromium")"
+# The browser itself, under the job's real limits (runner user, read-only root, NoNewPrivs, no capability, tmpfs).
+verdict "a job launches Chromium headless through CHROME" 1 "$(job sh -c 'exec timeout 60 "$CHROME" --headless --no-sandbox --disable-gpu --user-data-dir="$(mktemp -d)" --dump-dom "data:text/html,<p>chromium-ok</p>" 2>/dev/null' | grep -c '<p>chromium-ok</p>')"
 verdict "token in a job's environment" no "$(yes_no sh -c "$(declare -f job); job env | grep -q -- '$PAT_1'")"
 verdict "a job reads /proc/1/environ" no "$(yes_no job cat /proc/1/environ)"
 verdict "token readable in a /proc/*/environ by a job" no \

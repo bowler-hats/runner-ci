@@ -8,16 +8,14 @@ FROM ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e5092
 # actions run on Node 24: by default since June 2026, always since Node 20 was removed from GitHub's runners on
 # 2026-09-23; the runner's own Node use is on Node 24 since 2.338.0). Dropped: bundled Node older than 24, Alpine builds of Node,
 # Node headers, bundled npm and corepack (the runner never calls them, the jobs install their own Node with setup-node),
-# the Kubernetes container hooks. The signing key of Google's apt
-# repository is fetched here, where curl exists.
+# the Kubernetes container hooks.
 FROM upstream AS runner-files
 USER root
 RUN cd /home/runner \
  && rm -rf k8s k8s-novolume externals/node*_alpine externals/node*/include \
  && for d in externals/node[0-9]*; do [ "${d##*/node}" -ge 24 ] || rm -rf "$d"; done \
  && for d in externals/node*; do \
-      rm -rf "$d/lib/node_modules/npm" "$d/lib/node_modules/corepack" "$d/bin/npm" "$d/bin/npx" "$d/bin/corepack"; done \
- && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub -o /google-chrome.asc
+      rm -rf "$d/lib/node_modules/npm" "$d/lib/node_modules/corepack" "$d/bin/npm" "$d/bin/npx" "$d/bin/corepack"; done
 
 # Same base as the official image (its images/Dockerfile, read at 2.338.2), without sudo and without the Docker engine.
 FROM mcr.microsoft.com/dotnet/runtime-deps:8.0-noble@sha256:7745316518f2abec3e133889558c2e8d4b616d3ca138db4c5b8c0914a0af3919
@@ -26,34 +24,44 @@ ARG DEBIAN_FRONTEND=noninteractive
 ENV RUNNER_MANUALLY_TRAP_SIG=1 \
     ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=1 \
     ImageOS=ubuntu24
+# The browser of the checks that launch Chrome (the served repositories read CHROME before channel "chrome").
+ENV CHROME=/usr/lib/chromium/chromium
 
-# Job tools, Google Chrome stable and Playwright system dependencies: git, jq, curl, python3 (checks), compilation (cargo),
-# gh (release workflows), util-linux (setpriv); Chrome for the verifiers that launch "channel: chrome" (playwright-core),
-# as on ubuntu-latest; the system libraries of WebKit and Chromium, whose browsers the job still downloads (`playwright
-# install webkit`, without --with-deps: no sudo at runtime). Playwright requires Node >= 20, which the Ubuntu archive does
-# not have: the newest Node bundled with the official image runs it, mounted, not copied, like Google's signing key. One
-# heavy apt layer, one index download (Playwright refreshes it once more for its own list); additions come last.
+# Job tools, Chromium and Playwright system dependencies: git, jq, curl, python3 (checks), compilation (cargo), gh (release
+# workflows), util-linux (setpriv); Chromium for the checks that launch Chrome through CHROME (playwright-core, set above
+# and passed to the jobs), measuring text as Chrome does on ubuntu-latest (tests/image-test.sh); the system libraries of
+# WebKit and Chromium, whose browsers the job still downloads (`playwright install webkit`, without --with-deps: no sudo at
+# runtime). Chromium, not Google Chrome: Google's terms allow no redistribution of Chrome, and this image is public. Ubuntu
+# 24.04 ships Chromium as a snap only, so it comes from Linux Mint 22.3 (built on Ubuntu 24.04), whose archive is pinned to
+# that one package (apt/linuxmint.pref, asserted after the install) and checked against Mint's signing key (apt/); its
+# third-party notices are written to /usr/share/doc/chromium/THIRD_PARTY_NOTICES.html, and its sandbox helper loses its
+# setuid bit (no-new-privileges ignores it anyway). Playwright requires Node >= 20, which the Ubuntu archive does not have:
+# the newest Node bundled with the official image runs it, mounted, not copied. One heavy apt layer, one index download
+# (Playwright refreshes it once more for its own list); additions come last.
 # REFRESH (the day, starting at 05:00 UTC; set by the CI) rebuilds this layer and every later one
 # each day: the CI reuses unchanged layers from its build cache within a day only, so the packages (apt-get upgrade,
-# Chrome) are never older than the build day.
+# Chromium) are never older than the build day.
 # To rebuild from scratch the same day (urgent package fix), change the text of the `echo` below in that release.
 ARG REFRESH=none
 # renovate: datasource=npm depName=playwright
 ARG PLAYWRIGHT_VERSION=1.65.2
 RUN --mount=type=bind,from=upstream,source=/home/runner/externals,target=/tmp/externals \
-    --mount=type=bind,from=runner-files,source=/google-chrome.asc,target=/tmp/google-chrome.asc \
+    --mount=type=bind,source=apt,target=/tmp/apt \
     echo "build of ${REFRESH}" \
- && install -m 0644 -D /tmp/google-chrome.asc /etc/apt/keyrings/google-chrome.asc \
- && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.asc] https://dl.google.com/linux/chrome/deb/ stable main" \
-      > /etc/apt/sources.list.d/google-chrome.list \
+ && install -m 0644 -D /tmp/apt/linuxmint.asc /etc/apt/keyrings/linuxmint.asc \
+ && install -m 0644 /tmp/apt/linuxmint.sources /etc/apt/sources.list.d/linuxmint.sources \
+ && install -m 0644 /tmp/apt/linuxmint.pref /etc/apt/preferences.d/linuxmint.pref \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       git jq curl ca-certificates gnupg lsb-release unzip xz-utils zstd python3 python3-venv pipx build-essential pkg-config \
-      gh util-linux google-chrome-stable fonts-liberation \
+      gh util-linux chromium fonts-liberation \
  && NODE_DIR=$(ls -d /tmp/externals/node* | grep -E '/node[0-9]+$' | sort -V | tail -n 1) \
  && test -x "$NODE_DIR/bin/npx" \
  && PATH="$NODE_DIR/bin:$PATH" npx -y "playwright@${PLAYWRIGHT_VERSION}" install-deps webkit chromium \
  && apt-get upgrade -y \
+ && apt list --installed 2>/dev/null | awk -F/ '$2 ~ /(^|,)zena[, ]/ {print $1}' | tr '\n' ' ' | grep -qx 'chromium ' \
+ && chmod u-s /usr/lib/chromium/chrome-sandbox \
+ && /usr/lib/chromium/chromium --credits > /usr/share/doc/chromium/THIRD_PARTY_NOTICES.html \
  && rm -rf /var/lib/apt/lists/* /root/.npm \
  && test ! -e /usr/bin/sudo
 

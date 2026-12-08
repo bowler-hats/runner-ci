@@ -3,7 +3,7 @@
 `runner-ci` stack: runners for the private repositories of one organization, or of one repository at a time on a personal account, ephemeral (one job, then they restart fresh). The jobs it takes no longer consume the account's Actions quota; those left on `ubuntu-latest` still do.
 
 <!-- BEGIN GENERATED: version -->
-This guide describes version **1.3.4** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.3.4` and `ghcr.io/bowler-hats/runner-ci-egress:1.3.4`. The compose attached to the [release v1.3.4](https://github.com/bowler-hats/runner-ci/releases/tag/v1.3.4) pins them by digest.
+This guide describes version **1.3.5** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.3.5` and `ghcr.io/bowler-hats/runner-ci-egress:1.3.5`. The compose attached to the [release v1.3.5](https://github.com/bowler-hats/runner-ci/releases/tag/v1.3.5) pins them by digest.
 <!-- END GENERATED: version -->
 
 ![Architecture: private repositories on GitHub, runner-ci stack on a Docker host, egress proxy, local network closed](docs/architecture.svg)
@@ -18,7 +18,7 @@ Both images are built by this repository's CI from `images/`; the runner has no 
 | Image | Part | Content |
 |---|---|---|
 | `runner-ci` | Base image | `mcr.microsoft.com/dotnet/runtime-deps:8.0-noble` |
-| `runner-ci` | Job tools, Google Chrome stable and Playwright system dependencies | `git`, `jq`, `curl`, `ca-certificates`, `gnupg`, `lsb-release`, `unzip`, `xz-utils`, `zstd`, `python3`, `python3-venv`, `pipx`, `build-essential`, `pkg-config`, `gh`, `util-linux`, `google-chrome-stable`, `fonts-liberation`; `playwright@1.65.2` system dependencies of webkit, chromium |
+| `runner-ci` | Job tools, Chromium and Playwright system dependencies | `git`, `jq`, `curl`, `ca-certificates`, `gnupg`, `lsb-release`, `unzip`, `xz-utils`, `zstd`, `python3`, `python3-venv`, `pipx`, `build-essential`, `pkg-config`, `gh`, `util-linux`, `chromium`, `fonts-liberation`; `playwright@1.65.2` system dependencies of webkit, chromium |
 | `runner-ci` | Read-only Rust | toolchains `1.97.0`, targets `wasm32v1-none` |
 | `runner-ci` | Additions for the served repositories, grown on demand (one image for all of them) | `fonts-dejavu-core`, `fontconfig` |
 | `runner-ci` | Copied from `ghcr.io/actions/actions-runner:2.338.2` | `/home/runner` to `/opt/runner-image` |
@@ -26,6 +26,8 @@ Both images are built by this repository's CI from `images/`; the runner has no 
 | `runner-ci-egress` | Base image | `ubuntu/squid:7.2-26.04_stable` |
 | `runner-ci-egress` | Copied file | `squid.conf` to `/etc/squid/egress.conf` |
 <!-- END GENERATED: images -->
+
+The browser is **Chromium, not Google Chrome**: Google's terms allow no redistribution of Chrome, and these images are public. Ubuntu 24.04 ships Chromium as a snap only, so it comes from the archive of Linux Mint 22.3 (built on Ubuntu 24.04), checked against Mint's signing key and pinned to that one package (the build fails if anything else comes from it); its third-party notices are in `/usr/share/doc/chromium/THIRD_PARTY_NOTICES.html`. The image sets `CHROME` to its binary and passes it to the jobs: checks that launch Chrome through `CHROME` use it, and the CI checks that it measures text as Chrome does on `ubuntu-latest`. A job that launches Playwright's `channel: "chrome"` without reading `CHROME` finds no browser.
 
 The runner also keeps the Node versions bundled with the official runner image that are 24 or newer (today Node 24 alone), as bare binaries (no npm, npx or corepack): every JavaScript action runs on them, including those that declare `node20` or older, as on GitHub's runners since Node 20 was removed (2026-09-23). A job that needs npm installs its own Node. The runners have no swap (`memswap_limit` equal to `MEMORY_MAX`) and their logs, like the proxy's, rotate (Docker's `local` driver, about 100 MB per container; it replaces the host's default log driver for this stack only).
 
@@ -72,8 +74,8 @@ Variables of the Dockhand stack. `PAT_1` and one of `ORG_1` or `REPO_1` are requ
 | `REPO_2` | empty | Private repository served by the second service (profile `second`, section 6). |
 | `ORG_2` | empty | Organization served by the second service; exactly one of `ORG_2` or `REPO_2` with the profile `second`. |
 | `COMPOSE_PROFILES` | empty | `second` turns the second service on. |
-| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.3.4` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
-| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.3.4` | Proxy image, pinned likewise; set only to roll back. |
+| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.3.5` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
+| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.3.5` | Proxy image, pinned likewise; set only to roll back. |
 | `RUNNER_PREFIX` | `docker` | Start of the runner names, `<prefix>-<organization or repo>-<container>-<random>`; the label stays `docker`. |
 | `RUNNER_GROUP` | `Default` | Organization mode: runner group the runners join; it must not allow public repositories (checked at every start). |
 | `JOB_TIMEOUT_MINUTES` | `360` | Longest job, in minutes: beyond it, the runner and the job are stopped (GitHub allows 5 days on a self-hosted runner). |

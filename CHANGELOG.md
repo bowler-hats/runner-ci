@@ -2,6 +2,10 @@
 
 # v1.x — Self-hosted GitHub Actions runner stack, published as ready-made images pinned by version and digest.
 
+## v1.3.5 (2026-12-08)
+
+The runner image ships Chromium instead of Google Chrome, whose terms allow no redistribution in a public image: Chromium comes from Linux Mint 22.3's archive (built on Ubuntu 24.04, which has it as a snap only), checked against Mint's key, pinned to that one package, with its third-party notices. The image sets `CHROME` to it and passes it to the jobs, and the CI checks it measures text as Chrome does on GitHub's runners.
+
 ## v1.3.4 (2026-12-08)
 
 The runner image installs the system libraries of WebKit and Chromium with Playwright 1.65.2 instead of 1.65.1, a release that updates bundled dependencies that had security advisories; the list of system libraries is unchanged. Playwright itself is not kept in the image, and nothing else in the stack changes.
