@@ -49,6 +49,27 @@
       ]
     },
     {
+      "description": "Docker registries other than Docker Hub (ghcr.io, mcr.microsoft.com...) give Renovate no release date, so the default timestamp-required would hold their updates forever, the runner's included (GitHub stops sending jobs to an outdated runner): they are raised without an age check, and the reviewer merges them no earlier than 3 days after the upstream release (the runner: its GitHub release date). Docker Hub, npm and GitHub Actions keep minimumReleaseAge.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "/^[^/]*[.:][^/]*\\//",
+        "!/^(docker\\.io|index\\.docker\\.io|registry-1\\.docker\\.io)\\//"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "The runner image keeps the .NET base of the official runner image (its images/Dockerfile): a major of runtime-deps is created from the dashboard only, when the official image moves to it.",
+      "matchDepNames": [
+        "mcr.microsoft.com/dotnet/runtime-deps"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
       "description": "GitHub Actions and CI tools, grouped.",
       "matchManagers": [
         "github-actions"
@@ -66,10 +87,27 @@
       "enabled": false
     }
   ],
+  "logLevelRemap": [
+    {
+      "matchMessage": "/Some .+ did not have a releaseTimestamp, but as we're running with minimumReleaseAgeBehaviour=timestamp-optional, proceeding/",
+      "newLogLevel": "info"
+    }
+  ],
   "docker-compose": {
     "managerFilePatterns": [
       "/(^|/)(?:docker-)?compose[^/]*\\.ya?ml$/",
       "/^tests/[^/]+\\.ya?ml$/"
+    ],
+    "ignorePaths": [
+      "**/node_modules/**",
+      "**/bower_components/**",
+      "**/vendor/**",
+      "**/examples/**",
+      "**/__tests__/**",
+      "**/test/**",
+      "**/__fixtures__/**",
+      "**/.mise/locks/**",
+      "**/.config/mise/locks/**"
     ]
   },
   "pip-compile": {
