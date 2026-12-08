@@ -2,6 +2,10 @@
 
 # v1.x — Self-hosted GitHub Actions runner stack, published as ready-made images pinned by version and digest.
 
+## v1.3.4 (2026-12-08)
+
+The runner image installs the system libraries of WebKit and Chromium with Playwright 1.65.2 instead of 1.65.1, a release that updates bundled dependencies that had security advisories; the list of system libraries is unchanged. Playwright itself is not kept in the image, and nothing else in the stack changes.
+
 ## v1.3.3 (2026-12-05)
 
 Runners left offline on GitHub after a redeployment are now deleted by the running containers, which check every 2 minutes and delete the stack's offline, idle runners already seen at their previous check: the single check at start missed runners stopped at the same moment, still shown online for a while. A runner registering at that moment is offline for a few seconds only and is never deleted, nor is a container's own runner.

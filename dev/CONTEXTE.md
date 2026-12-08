@@ -2,7 +2,7 @@
 
 # Contexte — runner-ci
 
-À jour de l'étiquette **v1.3.3** (05/12/2026).
+À jour de l'étiquette **v1.3.4** (08/12/2026).
 
 ## Objet
 Pile Docker Compose d'un runner GitHub Actions auto-hébergé, éphémère et durci, pour des dépôts **privés** : un service runner (`repo-1`, `repo-2`) par organisation servie (`ORG_x`, tous ses dépôts privés, depuis v1.3.0) ou par dépôt servi (`REPO_x`, compte personnel), chacun sur son réseau interne, sortie Internet par un proxy squid (`egress`) qui refuse le réseau local. Images publiées par la CI sur GHCR ; la version GitHub joint un `docker-compose.yml` où les images sont désignées par version **et** empreinte ; la CI écrit ensuite ce compose sur la branche `deploy`, que Dockhand suit en pile Git (variables `ORG_1` ou `REPO_1`, et `PAT_1`, saisies dans Dockhand, jeton en secret).
@@ -30,7 +30,8 @@ Pile Docker Compose d'un runner GitHub Actions auto-hébergé, éphémère et du
 - Cache de construction : cache GitHub Actions (portées `runner`, `egress`), écrit par la publication sur main, lu par les demandes, isolé par branche ; `REFRESH` (jour qui commence à 5 h UTC) reconstruit toute l'image chaque jour : paquets jamais plus vieux que le jour de construction (RC-31). vérifié 05/12/2026
 - L'image officielle du runner embarque un node20 et son npm (failles critiques) : le Dockerfile retire tout Node embarqué de version < 24. Trivy tourne sous l'utilisateur appelant, sinon son cache root bloque le nettoyage. vérifié 04/12/2026
 - Les paquets GHCR publiés par la CI de ce dépôt public sont nés publics (page « currently public », pull anonyme accepté), contrairement à la doc générale ; un paquet public ne redevient pas privé. vérifié 04/12/2026
-- `GUIDE.md` est la seule source du guide : ses blocs générés (version, contenu des images, variables, règles du proxy) sont écrits par `node tools/guide.mjs` et contrôlés par les tests ; la prose se met à jour dans la demande qui change la pile. vérifié 05/12/2026
+- Demande Renovate sur `images/` : job `checks` en échec (bloc `images` du GUIDE périmé), GitHub la dit « bloquée » ; pas un conflit. Il lui faut le commit de version (VERSION, images, `node tools/guide.mjs`, CHANGELOG, notes, registre). vérifié 08/12/2026
+- `GUIDE.md` est la seule source du guide : ses blocs générés (version, contenu des images, variables, règles du proxy) sont écrits par `node tools/guide.mjs` et contrôlés par les tests ; la prose se met à jour dans la demande qui change la pile. vérifié 08/12/2026
 - `tools/guide.mjs` refuse ce qu'il ne sait pas décrire (installation hors apt autre que Playwright et rustup, règle `http_access` retirée) et lit l'étage final d'un Dockerfile multi-étage ; une variable nouvelle reçoit « TODO », refusé par le test. vérifié 04/12/2026
 - Page web : `tools/site.mjs`, blocs de `site/` (adaptation anglaise des blocs de la skill `document-versionne`, à reprendre à la main quand elle change), schémas de `docs/` ; publiée sur Pages par le job `site` à chaque poussée sur `main`. vérifié 04/12/2026
 - Script avant job : lit `GITHUB_EVENT_PATH`, `GITHUB_ACTOR` et `GITHUB_TRIGGERING_ACTOR` ; jq traite `false` comme absent avec `//`, la visibilité se compare donc explicitement. Tests : `tests/job-hook.test.mjs`, `tests/token-test.sh` (organisation, plafond). vérifié 04/12/2026
