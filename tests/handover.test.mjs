@@ -3,7 +3,7 @@
 // for a version already set (nor "done" in a version not set yet), closed lines live only in the archive
 // (dev/AVANCEMENT-clos.md: moved there by the pull request that closes them), and every tracked file has a role in the
 // backlog's file map. tools/check-version.sh adds that a VERSION bump changes at least one backlog line. These are the mechanical
-// floor of the handover; the line-by-line review of the backlog stays a maintainer's step (see CLAUDE.md).
+// floor of the handover; the line-by-line review of the backlog is done by the session before each merge (see CLAUDE.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
