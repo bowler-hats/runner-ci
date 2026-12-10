@@ -2,6 +2,10 @@
 
 # v1.x — Self-hosted GitHub Actions runner stack, published as ready-made images pinned by version and digest.
 
+## v1.3.6 (2026-12-10)
+
+The CI now publishes from jobs that hold no right: they build, test, scan and export both images with SBOM and provenance, and render the release files; the jobs that push to GHCR, create the release and write the `deploy` branch only push those files, never running a script of the repository. Both images are rebuilt with the day's packages; their contents are unchanged.
+
 ## v1.3.5 (2026-12-08)
 
 The runner image ships Chromium instead of Google Chrome, whose terms allow no redistribution in a public image: Chromium comes from Linux Mint 22.3's archive (built on Ubuntu 24.04, which has it as a snap only), checked against Mint's key, pinned to that one package, with its third-party notices. The image sets `CHROME` to it and passes it to the jobs, and the CI checks it measures text as Chrome does on GitHub's runners.

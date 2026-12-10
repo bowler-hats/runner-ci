@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Compose and .env.example of a published version: each image of the repository (runner-ci, runner-ci-egress) is pinned
 // there by its version and digest (ghcr.io/bowler-hats/runner-ci:1.2.0@sha256:...), so that a republished tag is never
-// pulled silently. Run by the publishing workflow, after the images are pushed; the rendered files are attached to the
-// GitHub release (immutable).
+// pulled silently. Run by the CI once the images are exported (digests known), before they are pushed; the rendered
+// files are attached to the GitHub release (immutable).
 // Usage: node tools/render-version.mjs <output folder> <runner digest> <egress digest>
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
