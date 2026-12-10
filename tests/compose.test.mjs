@@ -178,12 +178,28 @@ test('workflows: jobs with rights run no file of the repository', () => {
   }
 });
 
-test('workflows: the required checks exist (repository ruleset: checks, images; organization: check)', () => {
+test('workflows: the required checks exist (organization ruleset: check)', () => {
   const ci = Object.fromEntries(jobsOf(read('.github/workflows/ci.yml')));
-  for (const name of ['checks', 'images', 'check']) assert.ok(ci[name], `job ${name} in ci.yml`);
+  for (const name of ['checks', 'images', 'common', 'check']) assert.ok(ci[name], `job ${name} in ci.yml`);
   assert.match(ci.check, /^ {4}if: \$\{\{ always\(\) && /m, 'check runs whatever happened upstream');
-  assert.match(ci.check, /^ {4}needs: \[checks, fonts-reference, images\]$/m, 'check needs every job of the pull request CI');
+  assert.match(ci.check, /^ {4}needs: \[checks, fonts-reference, images, common\]$/m, 'check needs every job of the pull request CI');
+  assert.match(ci.check, /length == 4 and all/, 'check counts every job it needs');
+  assert.match(ci.common, /^ {4}uses: bowler-hats\/\.github\/\.github\/workflows\/common-check\.yml@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m,
+    'common calls the organization\'s common check at a pinned commit with its version tag');
+  assert.match(ci.common, /^ {4}permissions:\n {6}contents: read\n/m, 'common is read-only');
   assert.doesNotMatch(read('.github/workflows/ci.yml').split('\njobs:\n')[0], /paths(-ignore)?:/, 'no path filter on the workflow');
+});
+
+test('renovate: never merges an update by itself, over the shared preset', () => {
+  const r = JSON.parse(read('renovate.json'));
+  assert.ok(r.extends.includes('github>bowler-hats/.github:renovate-config'), 'extends the shared preset');
+  assert.equal(r.vulnerabilityAlerts?.automerge, false, 'security updates never merge by themselves');
+  const last = r.packageRules.at(-1);
+  assert.equal(last.automerge, false, 'the last rule (applied after the preset) turns automerge off');
+  assert.deepEqual(Object.keys(last).filter((k) => k.startsWith('match')), ['matchUpdateTypes'], 'that rule matches on update types only');
+  for (const t of ['major', 'minor', 'patch', 'pin', 'pinDigest', 'digest', 'lockFileMaintenance', 'rollback', 'bump', 'replacement'])
+    assert.ok(last.matchUpdateTypes.includes(t), `update type ${t} covered`);
+  assert.ok(!r.packageRules.some((x) => x.automerge === true) && r.automerge !== true, 'nothing here turns automerge on');
 });
 
 test('workflows: the capability detector and the repository-code patterns catch known forms', () => {
