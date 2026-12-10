@@ -65,7 +65,7 @@ elif [ "${GITHUB_ACTIONS:-}" = true ]; then
 fi
 verdict "Rust 1.97.0 default, wasm32v1-none target" yes "$(in_image 'rustc --version | grep -q "^rustc 1.97.0" && rustup target list --installed | grep -qx wasm32v1-none')"
 
-echo "== Size (information; the compressed size against the previous release is read from GHCR by the publish job)"
+echo "== Size (information; the compressed size against the previous release is read from GHCR after the publication (CI job deploy-files))"
 docker image inspect --format '{{.Size}}' "$image" | awk '{printf "this image: %.2f GB uncompressed\n", $1 / 1e9}'
 docker run --rm --network none --entrypoint du "$image" -sm /opt/runner-image | awk '{print "runner copied to the work folder at each start: " $1 " MB"}'
 [ "$failures" -eq 0 ]

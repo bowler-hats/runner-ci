@@ -141,6 +141,64 @@ test('workflows: never on a self-hosted runner, actions pinned by digest, permis
   }
 });
 
+// Privileged jobs run no code of the repository: a job that holds a capability (a write permission, id-token, a secret or
+// an environment) neither checks out nor clones the repository, nor runs one of its files, a local action, a build of a
+// local context or a package manager or interpreter. Its code is the YAML itself (pinned actions, inline commands).
+// Exempt: jobs whose only write is security-events, without any secret (the worst is a false alert in the Security tab).
+const jobsOf = (t) => {
+  const body = t.slice(t.indexOf('\njobs:\n'));
+  return body.split(/\n(?=  [a-z][\w-]*:\n)/).slice(1).map((job) => [job.match(/^  ([\w-]+):/)[1], job]);
+};
+export function capabilities(job) {
+  const caps = [...job.matchAll(/^ {6}([a-z-]+): write\b/gm)].map(([, p]) => p);
+  const inline = job.match(/^ {4}permissions:\s*(\{[^}\n]*\}|\S+)\s*$/m)?.[1] ?? '';
+  if (/write/.test(inline)) caps.push(`permissions ${inline}`);
+  if (/secrets\./.test(job)) caps.push('secret');
+  if (/^ {4}environment:/m.test(job)) caps.push('environment');
+  return caps;
+}
+export const REPOSITORY_CODE = [
+  [/actions\/checkout@|\bgit clone\b|\bgh repo clone\b|\bgit (fetch|archive)\b/, 'checkout of the repository'],
+  [/uses:\s*['"]?\.\//, 'local action'],
+  [/docker\/build-push-action@|docker\/bake-action@|docker (buildx )?(build|bake)\b/, 'build of a local context'],
+  [/(^|[\s;&|(='"])(\.\.?\/|\$\{?GITHUB_WORKSPACE\}?\/|tools\/|tests\/|images\/|scripts\/)[\w./-]+/m, 'file of the repository'],
+  [/\b(bash|sh|zsh|source)\s+(-\w+\s+)*['"]?[\w.$/{}-]*\/[\w.-]+/, 'shell on a file'],
+  [/\b(npm|npx|pnpm|yarn|node|deno|bun|make|pip3?|pipx|python3?|uv|ruby|perl|go|cargo)\s/, 'package manager or interpreter'],
+];
+test('workflows: jobs with rights run no file of the repository', () => {
+  for (const [f, t] of workflows) {
+    const jobs = jobsOf(t);
+    assert.ok(jobs.length > 0, `${f}: no job found`);
+    for (const [name, job] of jobs) {
+      const caps = capabilities(job);
+      if (!caps.length || caps.every((c) => c === 'security-events')) continue;
+      for (const [re, what] of REPOSITORY_CODE)
+        assert.doesNotMatch(job, re, `${f}: job ${name} holds ${caps.join(', ')} and runs a ${what}`);
+    }
+  }
+});
+
+test('workflows: the required checks exist (repository ruleset: checks, images; organization: check)', () => {
+  const ci = Object.fromEntries(jobsOf(read('.github/workflows/ci.yml')));
+  for (const name of ['checks', 'images', 'check']) assert.ok(ci[name], `job ${name} in ci.yml`);
+  assert.match(ci.check, /^ {4}if: \$\{\{ always\(\) && /m, 'check runs whatever happened upstream');
+  assert.match(ci.check, /^ {4}needs: \[checks, fonts-reference, images\]$/m, 'check needs every job of the pull request CI');
+  assert.doesNotMatch(read('.github/workflows/ci.yml').split('\njobs:\n')[0], /paths(-ignore)?:/, 'no path filter on the workflow');
+});
+
+test('workflows: the capability detector and the repository-code patterns catch known forms', () => {
+  assert.deepEqual(capabilities('  j:\n    permissions: write-all\n'), ['permissions write-all']);
+  assert.deepEqual(capabilities('  j:\n    permissions: { contents: write }\n'), ['permissions { contents: write }']);
+  assert.deepEqual(capabilities('  j:\n    env:\n      X: ${{ secrets.X }}\n'), ['secret']);
+  assert.deepEqual(capabilities('  j:\n    environment: prod\n'), ['environment']);
+  const caught = (cmd) => REPOSITORY_CODE.some(([re]) => re.test(cmd));
+  for (const cmd of ['bash "tools/x.sh"', 'sh r/x.sh', '"$GITHUB_WORKSPACE/x.sh"', 'git clone https://x/r', 'gh repo clone o/r',
+    './x.sh', 'source ./env.sh', 'npm ci', 'python3 x.py', 'docker build .', 'uses: ./.github/actions/x'])
+    assert.ok(caught(` ${cmd}`), `${cmd} not caught`);
+  for (const cmd of ['skopeo copy --all oci-archive:release/runner-ci.tar docker://x', 'gh release create v1 release/notes.md', 'jq -n .'])
+    assert.ok(!caught(` ${cmd}`), `${cmd} caught wrongly`);
+});
+
 test('version: VERSION has its section in CHANGELOG.md', () => {
   const v = version();
   assert.match(read('CHANGELOG.md'), new RegExp(`^## v${v.replaceAll('.', '\\.')} `, 'm'), `section "## v${v} (date)" expected`);

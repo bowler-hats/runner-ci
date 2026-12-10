@@ -1,14 +1,19 @@
 # Checks, tests and publishing of the runner-ci stack. Public repository: everything runs on GitHub-hosted runners (free),
 # never on a runner the owner hosts (the code of a pull request from a fork would run there).
+# A job that holds a write permission or id-token never checks out the repository nor runs its code: jobs without any
+# right build, test and render, and hand their output over as artifacts; privileged jobs only push those artifacts, with
+# pinned actions and inline commands (a script changed by a pull request never runs with the publishing rights).
 # - checks: stack tests (node --test), version bump required when the images or the compose change, zizmor;
-# - fonts-reference: text widths in Chrome on ubuntu-latest, which the runner image must match (images, publish, weekly-scan);
-# - images (pull requests): build of both images, isolation, token and runner contents tests, Trivy (fails on a critical vulnerability
-#   with a fix);
-# - publish: only on main, when VERSION has no tag yet: rebuilds, reruns tests and scan, pushes the images to GHCR
-#   (SBOM, provenance, GitHub attestation), then creates the tag and the GitHub release with the compose and the
-#   .env.example where each image is pinned by its version and digest; then writes that compose and a `.env` made from
-#   that env.example (tools/dotenv.mjs) on the `deploy` branch, which the Dockhand stack follows (tools/deploy-branch.sh);
-# - site: on main, the web page of the guide (GUIDE.md, tools/site.mjs) deployed to GitHub Pages;
+# - fonts-reference: text widths in Chrome on ubuntu-latest, which the runner image must match (images, weekly-scan);
+# - images (no right): build of both images, isolation, token and runner contents tests, Trivy (fails on a critical
+#   vulnerability with a fix); on main, when VERSION has no tag yet, also exports both images with SBOM and provenance and
+#   renders the release files (compose and .env.example pinned by version and digest, notes): artifact `release`;
+# - publish (main, new VERSION): pushes the exported images to GHCR as built (digests checked), GitHub attestation, then the
+#   tag and the GitHub release with the rendered files;
+# - deploy-files (no right) then deploy: on every push to main, the release compose of VERSION and a `.env` made from its
+#   env.example (tools/deploy-files.sh) written on the `deploy` branch, which the Dockhand stack follows;
+# - site-build (no right) then site: the web page of the guide (GUIDE.md, tools/site.mjs) deployed to GitHub Pages;
+# - check: the single check required on pull requests, green only when every job of the pull request CI passed;
 # - weekly: zizmor and Trivy on the published images (findings in the Security tab).
 name: CI
 on:
@@ -82,28 +87,53 @@ jobs:
           echo "widths=$w" >> "$GITHUB_OUTPUT"
 
   images:
-    # On pull requests (required check) and by hand; on main, publish builds, tests and scans the image it pushes.
+    # No right: on pull requests (required check), by hand, and on main, where it builds, tests and exports what publish
+    # pushes when VERSION has no tag yet (otherwise it stops after the version check).
     # Runs even when fonts-reference failed (a skipped required check would count as passed); the image test then fails
     # on the missing reference.
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
     needs: [fonts-reference]
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
       contents: read
+    outputs:
+      publish: ${{ steps.v.outputs.publish }}
+      version: ${{ steps.v.outputs.version }}
+      digest-runner: ${{ steps.runner.outputs.digest }}
+      digest-egress: ${{ steps.egress.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # tags: the latest release, for the size comparison
+      - name: Version to publish? (main only)
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          v=$(cat VERSION); echo "version=$v" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/release"
+          if [ "$EVENT" != push ]; then
+            echo "build=yes" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
+          elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$v" >/dev/null 2>&1; then
+            echo "v$v already published: nothing to build"; echo "build=no" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "v$v to publish"; echo "build=yes" >> "$GITHUB_OUTPUT"; echo "publish=yes" >> "$GITHUB_OUTPUT"
+          fi
       - name: Docker >= 28 (isolated mode of the runner networks)
+        if: steps.v.outputs.build == 'yes'
         run: tools/docker-28.sh
       - id: day
+        if: steps.v.outputs.build == 'yes'
         run: echo "refresh=$(date -u -d '-5 hours' +%F)" >> "$GITHUB_OUTPUT" # day starting at 05:00 UTC
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - if: steps.v.outputs.build == 'yes'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Build cache (GitHub Actions cache, scoped by branch): a pull request reads what main wrote and can only write in its
-      # own scope, so neither a fork nor an unmerged branch can poison the cache the publish job reads.
+      # own scope, so neither a fork nor an unmerged branch can poison the cache that main reads; main writes it on export.
       - name: Build the runner
+        if: steps.v.outputs.build == 'yes'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: images/runner
@@ -112,6 +142,7 @@ jobs:
           build-args: REFRESH=${{ steps.day.outputs.refresh }}
           cache-from: type=gha,scope=runner
       - name: Build the proxy
+        if: steps.v.outputs.build == 'yes'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: images/egress
@@ -119,26 +150,108 @@ jobs:
           tags: runner-ci-egress:test
           cache-from: type=gha,scope=egress
       - name: Network test
+        if: steps.v.outputs.build == 'yes'
         env:
           IMAGE_EGRESS: runner-ci-egress:test
         run: tests/network-test.sh
       - name: Token test
+        if: steps.v.outputs.build == 'yes'
         env:
           IMAGE_RUNNER: runner-ci-runner:test
           IMAGE_EGRESS: runner-ci-egress:test
         run: tests/token-test.sh
       - name: Runner image contents and size
+        if: steps.v.outputs.build == 'yes'
         env:
           FONT_REFERENCE: ${{ needs.fonts-reference.outputs.widths }}
         run: tests/image-test.sh runner-ci-runner:test
       - name: Trivy
+        if: steps.v.outputs.build == 'yes'
         run: tools/trivy.sh runner-ci-runner:test runner-ci-egress:test
+      # Exported from this job's builder, which reuses the layers just tested (build cache; REFRESH, the day starting at
+      # 05:00 UTC, rebuilds from scratch every day), with SBOM and provenance: the archives hold the exact manifests and
+      # digests that publish pushes as is. Also on pull requests, so that the export, the rendering and the check below run
+      # before a merge; only main writes the cache and hands the archives over.
+      - name: Export the runner (OCI archive, SBOM, provenance)
+        id: runner
+        if: steps.v.outputs.build == 'yes'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/runner
+          outputs: type=oci,dest=${{ runner.temp }}/release/runner-ci.tar
+          build-args: REFRESH=${{ steps.day.outputs.refresh }}
+          cache-from: type=gha,scope=runner
+          cache-to: ${{ steps.v.outputs.publish == 'yes' && 'type=gha,scope=runner,mode=max,ignore-error=true' || '' }}
+          provenance: mode=max
+          sbom: true
+      - name: Export the proxy (OCI archive, SBOM, provenance)
+        id: egress
+        if: steps.v.outputs.build == 'yes'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/egress
+          outputs: type=oci,dest=${{ runner.temp }}/release/runner-ci-egress.tar
+          cache-from: type=gha,scope=egress
+          cache-to: ${{ steps.v.outputs.publish == 'yes' && 'type=gha,scope=egress,mode=max,ignore-error=true' || '' }}
+          provenance: mode=max
+          sbom: true
+      # The exported images are the ones just tested: same image (manifest or configuration digest of the linux/amd64 image
+      # in the archive) as the one loaded for the tests, and the archive's index is the digest buildx announced.
+      - name: Exported images are the tested ones
+        if: steps.v.outputs.build == 'yes'
+        env:
+          DIR: ${{ runner.temp }}/release
+          DIGEST_RUNNER: ${{ steps.runner.outputs.digest }}
+          DIGEST_EGRESS: ${{ steps.egress.outputs.digest }}
+        run: |
+          set -euo pipefail
+          same() { # <archive> <tested image> <announced digest>
+            blob() { tar -xOf "$1" "blobs/sha256/${2#sha256:}"; }
+            index=$(tar -xOf "$1" index.json | jq -r '.manifests[0].digest')
+            [ "$index" = "$3" ] || { echo "$1: index $index, buildx announced $3"; exit 1; }
+            manifest=$(blob "$1" "$index" | jq -r '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")][0].digest')
+            config=$(blob "$1" "$manifest" | jq -r .config.digest)
+            id=$(docker image inspect --format '{{.Id}}' "$2")
+            [ "$id" = "$manifest" ] || [ "$id" = "$config" ] || { echo "$2: $id tested, $manifest (config $config) exported"; exit 1; }
+            echo "$2 = $1 ($3)"
+          }
+          same "$DIR/runner-ci.tar" runner-ci-runner:test "$DIGEST_RUNNER"
+          same "$DIR/runner-ci-egress.tar" runner-ci-egress:test "$DIGEST_EGRESS"
+      - name: Release files (compose and env.example pinned by digest, notes)
+        if: steps.v.outputs.build == 'yes'
+        env:
+          V: ${{ steps.v.outputs.version }}
+          DIGEST_RUNNER: ${{ steps.runner.outputs.digest }}
+          DIGEST_EGRESS: ${{ steps.egress.outputs.digest }}
+          OUT: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          node tools/render-version.mjs "$OUT" "$DIGEST_RUNNER" "$DIGEST_EGRESS"
+          awk -v x="$V" '$0 ~ "^## v"x" " {f=1; next} /^##? /{if (f) exit} f' CHANGELOG.md > "$OUT/notes.md"
+          test -s "$OUT/notes.md" || { echo "No ## v$V section in CHANGELOG.md"; exit 1; }
+          {
+            echo
+            echo "Images:"
+            echo "- \`ghcr.io/bowler-hats/runner-ci:$V@$DIGEST_RUNNER\`"
+            echo "- \`ghcr.io/bowler-hats/runner-ci-egress:$V@$DIGEST_EGRESS\`"
+          } >> "$OUT/notes.md"
+          ls -l "$OUT"
+      - if: steps.v.outputs.publish == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release/
+          compression-level: 0 # image layers are already compressed
+          retention-days: 3
+          if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [checks, fonts-reference]
+    # Pushes what images built and tested, as is: no checkout, no build, no script of the repository; pinned actions and
+    # inline commands only.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.images.outputs.publish == 'yes'
+    needs: [checks, images]
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     concurrency: publish
     permissions:
       contents: write # tag and GitHub release
@@ -146,158 +259,158 @@ jobs:
       id-token: write # provenance attestation (Sigstore)
       attestations: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
-      - name: Version to publish?
-        id: v
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          v=$(cat VERSION)
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$v" >/dev/null 2>&1; then
-            echo "v$v already published: nothing to do"; echo "publish=no" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=yes" >> "$GITHUB_OUTPUT"
-          fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-      - if: steps.v.outputs.publish == 'yes'
-        run: tools/docker-28.sh
-      - if: steps.v.outputs.publish == 'yes'
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - id: day
-        if: steps.v.outputs.publish == 'yes'
-        run: echo "refresh=$(date -u -d '-5 hours' +%F)" >> "$GITHUB_OUTPUT" # day starting at 05:00 UTC
-      # Built once in this job's builder, reusing the unchanged layers built earlier the same day (build cache; REFRESH, the
-      # day starting at 05:00 UTC, rebuilds from scratch every day): tested and scanned, then pushed from that builder, which writes the cache.
-      - name: Build the runner
-        if: steps.v.outputs.publish == 'yes'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: images/runner
-          load: true
-          tags: runner-ci-runner:test
-          build-args: REFRESH=${{ steps.day.outputs.refresh }}
-          cache-from: type=gha,scope=runner
-      - name: Build the proxy
-        if: steps.v.outputs.publish == 'yes'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: images/egress
-          load: true
-          tags: runner-ci-egress:test
-          cache-from: type=gha,scope=egress
-      - name: Tests and Trivy before publishing
-        if: steps.v.outputs.publish == 'yes'
-        env:
-          IMAGE_RUNNER: runner-ci-runner:test
-          IMAGE_EGRESS: runner-ci-egress:test
-          FONT_REFERENCE: ${{ needs.fonts-reference.outputs.widths }}
-        run: |
-          tests/network-test.sh
-          tests/token-test.sh
-          tests/image-test.sh "$IMAGE_RUNNER"
-          tools/trivy.sh "$IMAGE_RUNNER" "$IMAGE_EGRESS"
-      - if: steps.v.outputs.publish == 'yes'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+          name: release
+          path: release
+      # Credentials in Docker's configuration, read by skopeo and by the attestation pushes; logged out at the end of the job.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Publish the runner
-        id: runner
-        if: steps.v.outputs.publish == 'yes'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: images/runner
-          push: true
-          tags: ghcr.io/bowler-hats/runner-ci:${{ steps.v.outputs.version }}
-          build-args: REFRESH=${{ steps.day.outputs.refresh }}
-          cache-to: type=gha,scope=runner,mode=max,ignore-error=true
-          provenance: mode=max
-          sbom: true
-      - name: Publish the proxy
-        id: egress
-        if: steps.v.outputs.publish == 'yes'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: images/egress
-          push: true
-          tags: ghcr.io/bowler-hats/runner-ci-egress:${{ steps.v.outputs.version }}
-          cache-to: type=gha,scope=egress,mode=max,ignore-error=true
-          provenance: mode=max
-          sbom: true
-      - if: steps.v.outputs.publish == 'yes'
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - name: Push both images to GHCR as exported (digests checked)
+        env:
+          V: ${{ needs.images.outputs.version }}
+          DIGEST_RUNNER: ${{ needs.images.outputs.digest-runner }}
+          DIGEST_EGRESS: ${{ needs.images.outputs.digest-egress }}
+        run: |
+          set -euo pipefail
+          # The archive's index is checked against the announced digest before anything is pushed; skopeo keeps the
+          # exported index, image and attestation manifests byte for byte (--preserve-digests), checked again after the push.
+          push() {
+            index=$(tar -xOf "$1" index.json | jq -r '.manifests[0].digest')
+            [ "$index" = "$3" ] || { echo "$1: index $index, $3 announced"; exit 1; }
+            skopeo copy --all --preserve-digests --retry-times 3 "oci-archive:$1" "docker://$2:$V"
+            got="sha256:$(skopeo inspect --raw "docker://$2:$V" | sha256sum | cut -d' ' -f1)"
+            [ "$got" = "$3" ] || { echo "$2:$V: digest $got on the registry, $3 exported"; exit 1; }
+            echo "$2:$V@$got"
+          }
+          push release/runner-ci.tar ghcr.io/bowler-hats/runner-ci "$DIGEST_RUNNER"
+          push release/runner-ci-egress.tar ghcr.io/bowler-hats/runner-ci-egress "$DIGEST_EGRESS"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/bowler-hats/runner-ci
-          subject-digest: ${{ steps.runner.outputs.digest }}
+          subject-digest: ${{ needs.images.outputs.digest-runner }}
           push-to-registry: true
-      - if: steps.v.outputs.publish == 'yes'
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/bowler-hats/runner-ci-egress
-          subject-digest: ${{ steps.egress.outputs.digest }}
+          subject-digest: ${{ needs.images.outputs.digest-egress }}
           push-to-registry: true
       - name: Tag and GitHub release (compose pinned by digest)
-        if: steps.v.outputs.publish == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
-          V: ${{ steps.v.outputs.version }}
-          DIGEST_RUNNER: ${{ steps.runner.outputs.digest }}
-          DIGEST_EGRESS: ${{ steps.egress.outputs.digest }}
+          V: ${{ needs.images.outputs.version }}
         run: |
-          set -euo pipefail
-          node tools/render-version.mjs dist "$DIGEST_RUNNER" "$DIGEST_EGRESS"
-          awk -v x="$V" '$0 ~ "^## v"x" " {f=1; next} /^##? /{if (f) exit} f' CHANGELOG.md > dist/notes.md
-          test -s dist/notes.md || { echo "No ## v$V section in CHANGELOG.md"; exit 1; }
-          {
-            echo
-            echo "Images:"
-            echo "- \`ghcr.io/bowler-hats/runner-ci:$V@$DIGEST_RUNNER\`"
-            echo "- \`ghcr.io/bowler-hats/runner-ci-egress:$V@$DIGEST_EGRESS\`"
-          } >> dist/notes.md
-          gh release create "v$V" --target "$GITHUB_SHA" --title "v$V" --notes-file dist/notes.md \
-            dist/docker-compose.yml dist/env.example
-      # Runs on every push to main, so that a failed write is repaired by the next one: the branch gets the compose attached
-      # to the release of VERSION and a `.env` made from its env.example, and nothing when it already holds them.
-      - name: Deploy branch followed by Dockhand (release files)
+          gh release create "v$V" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$V" \
+            --notes-file release/notes.md release/docker-compose.yml release/env.example
+
+  deploy-files:
+    # No right. On every push to main, so that a failed write is repaired by the next one: the compose attached to the release
+    # of VERSION, a `.env` made from its env.example and the branch's README (tools/deploy-files.sh); for deploy to write.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.checks.result == 'success' && needs.images.result == 'success'
+      && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
+    needs: [checks, images, publish]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Files of the deploy branch
         env:
           GH_TOKEN: ${{ github.token }}
-          V: ${{ steps.v.outputs.version }}
+          V: ${{ needs.images.outputs.version }}
         run: |
           set -euo pipefail
-          gh release download "v$V" --repo "$GITHUB_REPOSITORY" --dir deploy-files --pattern docker-compose.yml --pattern env.example
-          tools/deploy-branch.sh deploy-files "$V"
+          gh release download "v$V" --repo "$GITHUB_REPOSITORY" --dir release --pattern docker-compose.yml --pattern env.example
+          tools/deploy-files.sh release "$V" deploy-files
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deploy-files
+          path: deploy-files/
+          retention-days: 3
+          if-no-files-found: error
       - name: Compressed size of the images against the previous release (information, read from GHCR)
-        if: steps.v.outputs.publish == 'yes'
-        continue-on-error: true # information only: never fails the publication nor skips the page
+        if: needs.publish.result == 'success'
+        continue-on-error: true # information only: never fails the deployment nor skips the page
         env:
           GH_TOKEN: ${{ github.token }}
-          V: ${{ steps.v.outputs.version }}
+          V: ${{ needs.images.outputs.version }}
         run: |
           prev=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=10" --jq "[.[] | select(.tag_name != \"v$V\")][0].tag_name // empty")
           for image in "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY-egress"; do
             for tag in "$V" ${prev:+"${prev#v}"}; do echo "$image:$tag $(tools/image-size.sh "$image" "$tag" || echo unreadable)"; done
           done
 
-  site:
-    # Web page of the guide, rebuilt from GUIDE.md on every push to main, once the publication is done (digests of the
-    # latest release).
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [publish]
+  deploy:
+    # Writes deploy-files' three files as one commit on the `deploy` branch, which the Dockhand stack follows, through the
+    # Git data API: no checkout, inline commands only. Fast-forward only; nothing is written when the files are unchanged.
+    # Only once the images are pushed and attested and the release exists, so the branch never names a missing image.
+    # Explicit condition: the default one would skip this job whenever publish was skipped (no new version).
+    if: ${{ !cancelled() && needs.deploy-files.result == 'success' }}
+    needs: [images, deploy-files]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    concurrency: deploy
+    permissions:
+      contents: write # deploy branch
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: deploy-files
+          path: deploy-files
+      - name: Deploy branch followed by Dockhand
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.images.outputs.version }}
+          DIR: deploy-files
+          BRANCH: deploy
+        run: |
+          set -euo pipefail
+          blob() { jq -Rs '{content: ., encoding: "utf-8"}' < "$1" | gh api "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq .sha; }
+          # Each blob in its own assignment: set -e stops the step when one fails (inside jq's arguments it would not).
+          c=$(blob "$DIR/docker-compose.yml"); e=$(blob "$DIR/env"); r=$(blob "$DIR/README.md")
+          for sha in "$c" "$e" "$r"; do [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "blob not written: '$sha'" >&2; exit 1; }; done
+          tree=$(jq -n --arg c "$c" --arg e "$e" --arg r "$r" \
+            '{tree: [{path: "docker-compose.yml", mode: "100644", type: "blob", sha: $c},
+                     {path: ".env", mode: "100644", type: "blob", sha: $e},
+                     {path: "README.md", mode: "100644", type: "blob", sha: $r}]}' |
+            gh api "repos/$GITHUB_REPOSITORY/git/trees" --input - --jq .sha)
+          if parent=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha 2>/dev/null); then
+            if [ "$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$parent" --jq .tree.sha)" = "$tree" ]; then
+              echo "$BRANCH already holds v$V: nothing to write"; exit 0
+            fi
+            parents=$(jq -n --arg p "$parent" '[$p]')
+          else
+            parent=; parents='[]'
+          fi
+          commit=$(jq -n --arg m "runner-ci v$V" --arg t "$tree" --argjson p "$parents" '{message: $m, tree: $t, parents: $p}' |
+            gh api "repos/$GITHUB_REPOSITORY/git/commits" --input - --jq .sha)
+          if [ -n "$parent" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" -f sha="$commit" -F force=false >/dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$commit" >/dev/null
+          fi
+          echo "$BRANCH -> $commit (v$V)"
+
+  site-build:
+    # No right: the web page of the guide, rebuilt from GUIDE.md on every push to main once the publication is done (digests
+    # of the latest release); site deploys it.
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.checks.result == 'success' && needs.images.result == 'success'
+      && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
+    needs: [checks, images, publish]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     permissions:
       contents: read
-      pages: write # deployment to GitHub Pages
-      id-token: write # identity of the deployment
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -312,15 +425,49 @@ jobs:
           set -euo pipefail
           npm ci --ignore-scripts --no-audit --no-fund
           v=$(cat VERSION)
-          # The release of VERSION exists (the publish job made it or found it): any failure here stops the deployment.
+          # The release of VERSION exists (publish made it, or an earlier push did): any failure here stops the deployment.
           gh release download "v$v" --repo "$GITHUB_REPOSITORY" --pattern docker-compose.yml --dir release
           node tools/site.mjs _site release/docker-compose.yml
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
+
+  site:
+    # Deploys the page that site-build made: no checkout, pinned actions only.
+    if: ${{ !cancelled() && needs.site-build.result == 'success' }}
+    needs: [site-build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write # deployment to GitHub Pages
+      id-token: write # identity of the deployment
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  check:
+    # The single check that the organization's rules require on pull requests: it runs whatever happened upstream (a required
+    # check that is skipped counts as passed) and fails unless every job of the pull request CI passed. No path filter.
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    needs: [checks, fonts-reference, images]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job of the pull request CI passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e 'length == 3 and all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null
 
   weekly-scan:
     # Runs even when fonts-reference failed, so that Trivy still scans; the font step then fails on the missing reference.

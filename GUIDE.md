@@ -3,7 +3,7 @@
 `runner-ci` stack: runners for the private repositories of one organization, or of one repository at a time on a personal account, ephemeral (one job, then they restart fresh). The jobs it takes no longer consume the account's Actions quota; those left on `ubuntu-latest` still do.
 
 <!-- BEGIN GENERATED: version -->
-This guide describes version **1.3.5** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.3.5` and `ghcr.io/bowler-hats/runner-ci-egress:1.3.5`. The compose attached to the [release v1.3.5](https://github.com/bowler-hats/runner-ci/releases/tag/v1.3.5) pins them by digest.
+This guide describes version **1.3.6** of the stack: images `ghcr.io/bowler-hats/runner-ci:1.3.6` and `ghcr.io/bowler-hats/runner-ci-egress:1.3.6`. The compose attached to the [release v1.3.6](https://github.com/bowler-hats/runner-ci/releases/tag/v1.3.6) pins them by digest.
 <!-- END GENERATED: version -->
 
 ![Architecture: private repositories on GitHub, runner-ci stack on a Docker host, egress proxy, local network closed](docs/architecture.svg)
@@ -74,8 +74,8 @@ Variables of the Dockhand stack. `PAT_1` and one of `ORG_1` or `REPO_1` are requ
 | `REPO_2` | empty | Private repository served by the second service (profile `second`, section 6). |
 | `ORG_2` | empty | Organization served by the second service; exactly one of `ORG_2` or `REPO_2` with the profile `second`. |
 | `COMPOSE_PROFILES` | empty | `second` turns the second service on. |
-| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.3.5` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
-| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.3.5` | Proxy image, pinned likewise; set only to roll back. |
+| `IMAGE_RUNNER` | `ghcr.io/bowler-hats/runner-ci:1.3.6` | Runner image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
+| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:1.3.6` | Proxy image, pinned likewise; set only to roll back. |
 | `RUNNER_PREFIX` | `docker` | Start of the runner names, `<prefix>-<organization or repo>-<container>-<random>`; the label stays `docker`. |
 | `RUNNER_GROUP` | `Default` | Organization mode: runner group the runners join; it must not allow public repositories (checked at every start). |
 | `JOB_TIMEOUT_MINUTES` | `360` | Longest job, in minutes: beyond it, the runner and the job are stopped (GitHub allows 5 days on a self-hosted runner). |
@@ -132,4 +132,4 @@ Egress rules of the proxy (`images/egress/squid.conf`):
 | Nothing from a job survives into the next: work folder in memory, read-only filesystem, container restarted, just-in-time runner valid for one job | A job sent to the runner when it goes down right after the choice waits in the queue (up to 24 h): rerun it |
 | Before every job, the job-started hook of the image refuses a public repository, a pull request or a run coming from another repository (a fork), and any actor outside `ALLOWED_ACTORS` when it is set; the workflow cannot change it. A runner whose registration GitHub dropped before any job is stopped and restarted fresh | In organization mode, the runners of one service serve every private repository of the organization: above one runner (`RUNNERS_1`), jobs of different repositories can reach each other. A workflow started by a comment on a fork's pull request runs the default branch's code and passes the hook (unless `ALLOWED_ACTORS` filters the commenter): it must not check out the fork's code |
 | A job that runs longer than `JOB_TIMEOUT_MINUTES` (6 h by default) is stopped with its runner | Within that time, a job uses the runner's processor and memory as it likes, up to `CPU_MAX` and `MEMORY_MAX` |
-| The image pulled is the one the CI built, tested and scanned (digest of the release compose) | The code of the repository, its CI and the actions it calls is trusted: whoever takes control of it makes its code run on the host, within 5 minutes, through the `deploy` branch. Mitigations: review of every bump, actions pinned by digest, no automatic merge |
+| The image pulled is the one the CI built, tested and scanned (digest of the release compose) | The code of the repository, its CI and the actions it calls is trusted: whoever takes control of it makes its code run on the host, within 5 minutes, through the `deploy` branch. Mitigations: review of every bump, actions pinned by digest, no automatic merge, and the CI jobs that hold publishing rights run no file of the repository (they push what jobs without any right built and tested) |
