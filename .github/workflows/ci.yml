@@ -15,6 +15,8 @@
 # - site-build (no right) then site: the web page of the guide (GUIDE.md, tools/site.mjs) deployed to GitHub Pages;
 # - common: the organization's common check (gitleaks on the whole history, actionlint, zizmor), a reusable workflow of
 #   bowler-hats/.github called at a pinned commit that Renovate advances, read-only;
+# - version: the organization's version check (the number a pull request carries was computed by changie, tools/pret.sh
+#   writes it), same reusable source and pin, read-only;
 # - check: the single check required on pull requests, green only when every job of the pull request CI passed;
 # - weekly: zizmor and Trivy on the published images (findings in the Security tab).
 name: CI
@@ -462,11 +464,19 @@ jobs:
     permissions:
       contents: read
 
+  version:
+    # The organization's version check: a pull request that changes a delivered path (tools/pret.conf) carries the release
+    # commit written by tools/pret.sh (changie), above the base's version. Read-only token, no secret.
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+    uses: bowler-hats/.github/.github/workflows/version-check.yml@2ff8c34be34380fa53a81b50a1a45c88465cec3a # v0.2.1
+    permissions:
+      contents: read
+
   check:
     # The single check that the organization's rules require on pull requests: it runs whatever happened upstream (a required
     # check that is skipped counts as passed) and fails unless every job of the pull request CI passed. No path filter.
-    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
-    needs: [checks, fonts-reference, images, common]
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs: [checks, fonts-reference, images, common, version]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
@@ -477,7 +487,7 @@ jobs:
         run: |
           set -euo pipefail
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
-          jq -e 'length == 4 and all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null
+          jq -e 'length == 5 and all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null
 
   weekly-scan:
     # Runs even when fonts-reference failed, so that Trivy still scans; the font step then fails on the missing reference.

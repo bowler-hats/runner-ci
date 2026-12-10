@@ -1,43 +1,33 @@
 # Changelog
 
-# v1.x — Self-hosted GitHub Actions runner stack, published as ready-made images pinned by version and digest.
+Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
 ## v1.3.6 (2026-12-10)
-
 The CI now publishes from jobs that hold no right: they build, test, scan and export both images with SBOM and provenance, and render the release files; the jobs that push to GHCR, create the release and write the `deploy` branch only push those files, never running a script of the repository. Both images are rebuilt with the day's packages; their contents are unchanged.
 
 ## v1.3.5 (2026-12-08)
-
 The runner image ships Chromium instead of Google Chrome, whose terms allow no redistribution in a public image: Chromium comes from Linux Mint 22.3's archive (built on Ubuntu 24.04, which has it as a snap only), checked against Mint's key, pinned to that one package, with its third-party notices. The image sets `CHROME` to it and passes it to the jobs, and the CI checks it measures text as Chrome does on GitHub's runners.
 
 ## v1.3.4 (2026-12-08)
-
 The runner image installs the system libraries of WebKit and Chromium with Playwright 1.65.2 instead of 1.65.1, a release that updates bundled dependencies that had security advisories; the list of system libraries is unchanged. Playwright itself is not kept in the image, and nothing else in the stack changes.
 
 ## v1.3.3 (2026-12-05)
-
 Runners left offline on GitHub after a redeployment are now deleted by the running containers, which check every 2 minutes and delete the stack's offline, idle runners already seen at their previous check: the single check at start missed runners stopped at the same moment, still shown online for a while. A runner registering at that moment is offline for a few seconds only and is never deleted, nor is a container's own runner.
 
 ## v1.3.2 (2026-12-05)
-
 The CI reuses unchanged image layers built earlier the same day from a build cache that pull requests cannot write, and rebuilds the whole image every day so packages stay current; additions for served repositories go in a small late layer, so a release built the same day as the previous one makes a host download only what changed. Runners left offline on GitHub by a stopped container are deleted at the next start, stopping leaves 30 s to unregister and logs the result, and the guide sets Dockhand's sync every 5 minutes instead of 15.
 
 ## v1.3.1 (2026-12-05)
-
 The runner image now has DejaVu fonts, so CSS `monospace` in Chrome resolves to a Latin fixed-width font (it fell back to a half-width CJK font) and text measured by a job's rendering checks matches GitHub's runners; the image test checks it. The guide gives fixed parts of log lines to search for, and messages and comments refer to the stack's variables instead of a `.env` file.
 
 ## v1.3.0 (2026-12-04)
-
 Organization mode: one token and one runner set serve every private repository of an organization whose runner group refuses public repositories (checked at every start), and runners register just in time, for one job each, without self-update: past GitHub's end-of-life date for their version, they no longer register. A hook in the image refuses forks, public repositories and actors outside `ALLOWED_ACTORS` before every job, and a job running longer than `JOB_TIMEOUT_MINUTES` (6 h by default) is stopped.
 
 ## v1.2.0 (2026-12-04)
-
 Runners without swap and with rotated logs, so neither a job nor the runner's verbose log reaches the host's disk, and only bundled Node 24 or newer (Node 20 is gone from GitHub's runners), which lightens each job's start by a third; the proxy now stops in one second. The network test also proves that a public name pointing to a private address is refused and that jobs cannot resolve names without the proxy.
 
 ## v1.1.0 (2026-12-04)
-
 Lighter, tighter runner image: official runner files on the plain .NET base, without the unused Docker engine, the sudo rule, Node headers, Alpine builds or bundled npm, in one apt layer; the proxy only tunnels to port 443 and Trivy leaves out the kernel headers. The CI now writes the pinned compose of each release on the deploy branch, which a Dockhand Git stack follows: the stack updates itself, nothing to paste, with 4 GB of work folder and 7 GB of memory per runner by default.
 
 ## v1.0.0 (2026-12-04)
-
 Self-hosted GitHub Actions runner stack published as ready-made images (runner and egress proxy) on GHCR with SBOM and provenance, plus a Compose file that pins each image by version and digest. One ephemeral runner per served private repository, on an internal Docker network whose only way out is a proxy that refuses private addresses; the runner refuses to register on a public repository.
