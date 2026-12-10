@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.3.7 (2026-12-10)
+The tag and the immutable GitHub release are now made by the organization's shared version workflow, with the compose and env.example pinned by version and digest attached as before; the version number is written only by changie, and the sources tag both images `unreleased`. Both images are rebuilt with the day's packages; their contents are unchanged.
+
 ## v1.3.6 (2026-12-10)
 The CI now publishes from jobs that hold no right: they build, test, scan and export both images with SBOM and provenance, and render the release files; the jobs that push to GHCR, create the release and write the `deploy` branch only push those files, never running a script of the repository. Both images are rebuilt with the day's packages; their contents are unchanged.
 

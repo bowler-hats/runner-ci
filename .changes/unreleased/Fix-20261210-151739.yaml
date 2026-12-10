@@ -1,3 +1,0 @@
-kind: Fix
-body: The tag and the immutable GitHub release are now made by the organization's shared version workflow, with the compose and env.example pinned by version and digest attached as before; the version number is written only by changie, and the sources tag both images `unreleased`. Both images are rebuilt with the day's packages; their contents are unchanged.
-time: 2026-12-10T15:17:39.870447275Z
