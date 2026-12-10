@@ -1,24 +1,29 @@
-// Handover notes follow the published version: every pull request that bumps VERSION must also bring the maintainers'
-// notes (dev/CONTEXTE.md, dev/AVANCEMENT.md, kept in French) to that version, no backlog item may still be "in progress"
-// for a version already set (nor "done" in a version not set yet), closed lines live only in the archive
-// (dev/AVANCEMENT-clos.md: moved there by the pull request that closes them), and every tracked file has a role in the
-// backlog's file map. tools/check-version.sh adds that a VERSION bump changes at least one backlog line. These are the mechanical
+// Handover notes follow the published version, the one CHANGELOG.md opens on (written by changie): every pull request that
+// brings a new version must also bring the maintainers' notes (dev/CONTEXTE.md, dev/AVANCEMENT.md, kept in French) to it,
+// no backlog item may still be "in progress" for a version already set (nor "done" in a version not set yet), closed lines
+// live only in the archive (dev/AVANCEMENT-clos.md: moved there by the pull request that closes them), and every tracked
+// file has a role in the backlog's file map. While a changie fragment is pending (.changes/unreleased/, before the release
+// commit of tools/pret.sh), the notes may already name the next version. tools/check-version.sh adds that a new version
+// changes at least one backlog line. These are the mechanical
 // floor of the handover; the line-by-line review of the backlog is done by the session before each merge (see CLAUDE.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { version as releaseVersion } from '../tools/render-version.mjs';
 import { execFileSync } from 'node:child_process';
 
 const root = new URL('..', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
-const version = read('VERSION').trim();
-const tag = `**v${version}**`;
+const version = releaseVersion();
+const pending = readdirSync(new URL('.changes/unreleased/', root)).some((f) => f.endsWith('.yaml'));
 const parts = (v) => { const p = v.split('.').map(Number); while (p.length < 3) p.push(0); return p; };
 const cmp = (a, b) => {
   const [x, y] = [parts(a), parts(b)];
   for (let i = 0; i < 3; i += 1) if (x[i] !== y[i]) return x[i] - y[i];
   return 0;
 };
+// A version the notes may name as theirs: the current one, or a later one while a fragment is pending.
+const allowed = (v) => cmp(v, version) === 0 || (pending && cmp(v, version) > 0);
 const versionsIn = (text) => [...text.matchAll(/\bv(\d+\.\d+(?:\.\d+)?)\b/g)].map(([, v]) => v);
 
 // Backlog rows: the status is the last cell; its head (before " : ") holds the state, the rest is free detail.
@@ -35,10 +40,11 @@ const rows = [...open, ...closed];
 const isClosed = ({ head }) => /^(fait|abandonné|fusionné)(\s|$)/i.test(head);
 
 for (const path of ['dev/CONTEXTE.md', 'dev/AVANCEMENT.md']) {
-  test(`${path} is up to date with VERSION ${version}`, () => {
+  test(`${path} is up to date with version ${version}`, () => {
     const header = read(path).split('\n').find((line) => line.startsWith('À jour de l'));
     assert.ok(header, `${path}: no "À jour de l'étiquette **vX.Y.Z**" header line`);
-    assert.ok(header.includes(`étiquette ${tag}`), `${path}: header "${header}" must name étiquette ${tag}: `
+    const named = header.match(/étiquette \*\*v(\d+\.\d+\.\d+)\*\*/)?.[1];
+    assert.ok(named && allowed(named), `${path}: header "${header}" must name étiquette **v${version}**: `
       + 'review every backlog line and the context for this version, then update the header (handover, CLAUDE.md)');
   });
 }
@@ -63,13 +69,13 @@ test('each backlog id exists once across the backlog and its archive', () => {
 test('no backlog item is still in progress for a version already set', () => {
   const stale = rows.filter(({ head }) => /^en cours\b/i.test(head))
     .filter(({ head }) => versionsIn(head).some((v) => cmp(v, version) <= 0));
-  assert.deepEqual(stale, [], 'items still "en cours" for a version <= VERSION: close them (fait, abandonné or fusionné)');
+  assert.deepEqual(stale, [], `items still "en cours" for a version <= ${version}: close them (fait, abandonné or fusionné)`);
 });
 
 test('no backlog item is done in a version not set yet', () => {
   const ahead = rows.filter(({ head }) => /^fait\b/i.test(head))
-    .filter(({ head }) => versionsIn(head).some((v) => cmp(v, version) > 0));
-  assert.deepEqual(ahead, [], 'items "fait" in a version above VERSION');
+    .filter(({ head }) => versionsIn(head).some((v) => !allowed(v) && cmp(v, version) > 0));
+  assert.deepEqual(ahead, [], `items "fait" in a version above ${version}`);
 });
 
 test('every tracked file has a role in the backlog file map', () => {

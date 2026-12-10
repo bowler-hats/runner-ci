@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { IMAGES, render, version } from '../tools/render-version.mjs';
+import { IMAGES, SOURCE_TAG, render, version } from '../tools/render-version.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (f) => fs.readFileSync(new URL(f, root), 'utf8');
@@ -63,12 +63,13 @@ test('compose: the entrypoint defaults equal those of the compose', () => {
   assert.ok(compared >= 1, 'RUNNER_PREFIX expected in the entrypoint');
 });
 
-test('compose: no build on the host, repository images at the version of VERSION', () => {
+test('compose: no build on the host, repository images tagged unreleased (the release pins version and digest)', () => {
   assert.doesNotMatch(compose, /^\s+build:/m, 'images published by this repository: nothing to build on the host');
-  const v = version();
   for (const image of Object.values(IMAGES)) {
-    assert.match(compose, new RegExp(`\\$\\{IMAGE_[A-Z]+:-${image}:${v.replaceAll('.', '\\.')}\\}`), `${image}:${v} expected in the compose`);
+    assert.match(compose, new RegExp(`\\$\\{IMAGE_[A-Z]+:-${image.replaceAll('.', '\\.')}:${SOURCE_TAG}\\}`), `${image}:${SOURCE_TAG} expected in the compose`);
+    assert.ok(env.includes(`=${image}:${SOURCE_TAG}\n`), `${image}:${SOURCE_TAG} expected in .env.example`);
   }
+  assert.ok(!fs.existsSync(new URL('VERSION', root)), 'no VERSION file: the version is the one CHANGELOG.md opens on');
 });
 
 test('compose: one internal network per repository, the proxy on each', () => {
@@ -155,7 +156,7 @@ export function capabilities(job) {
   const caps = [...job.matchAll(/^ {6}([a-z-]+): write\b/gm)].map(([, p]) => p);
   const inline = job.match(/^ {4}permissions:\s*(\{[^}\n]*\}|\S+)\s*$/m)?.[1] ?? '';
   if (/write/.test(inline)) caps.push(`permissions ${inline}`);
-  if (/secrets\./.test(job)) caps.push('secret');
+  if (/secrets\.|^ {4}secrets:/m.test(job)) caps.push('secret');
   if (/^ {4}environment:/m.test(job)) caps.push('environment');
   return caps;
 }
@@ -192,6 +193,12 @@ test('workflows: the required checks exist (organization ruleset: check)', () =>
   assert.match(ci.version, /^ {4}uses: bowler-hats\/\.github\/\.github\/workflows\/version-check\.yml@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m,
     'version calls the organization\'s version check at a pinned commit with its version tag');
   assert.match(ci.version, /^ {4}permissions:\n {6}contents: read\n/m, 'version is read-only');
+  // The only job with a right that runs code from outside this repository: the shared version workflow, pinned, with
+  // exactly the right it asks for and no secret.
+  assert.match(ci.release, /^ {4}uses: bowler-hats\/\.github\/\.github\/workflows\/version\.yml@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m,
+    'release calls the organization\'s version workflow at a pinned commit with its version tag');
+  assert.match(ci.release, /^ {4}permissions:\n {6}contents: write # [^\n]*\n(?! {6})/m, 'release holds contents: write only');
+  assert.doesNotMatch(ci.release, /^ {4}secrets:/m, 'no secret passed to the shared workflow');
   assert.doesNotMatch(read('.github/workflows/ci.yml').split('\njobs:\n')[0], /paths(-ignore)?:/, 'no path filter on the workflow');
 });
 
@@ -211,6 +218,7 @@ test('workflows: the capability detector and the repository-code patterns catch 
   assert.deepEqual(capabilities('  j:\n    permissions: write-all\n'), ['permissions write-all']);
   assert.deepEqual(capabilities('  j:\n    permissions: { contents: write }\n'), ['permissions { contents: write }']);
   assert.deepEqual(capabilities('  j:\n    env:\n      X: ${{ secrets.X }}\n'), ['secret']);
+  assert.deepEqual(capabilities('  j:\n    uses: o/r/.github/workflows/x.yml@0\n    secrets: inherit\n'), ['secret']);
   assert.deepEqual(capabilities('  j:\n    environment: prod\n'), ['environment']);
   const caught = (cmd) => REPOSITORY_CODE.some(([re]) => re.test(cmd));
   for (const cmd of ['bash "tools/x.sh"', 'sh r/x.sh', '"$GITHUB_WORKSPACE/x.sh"', 'git clone https://x/r', 'gh repo clone o/r',
@@ -220,15 +228,9 @@ test('workflows: the capability detector and the repository-code patterns catch 
     assert.ok(!caught(` ${cmd}`), `${cmd} caught wrongly`);
 });
 
-test('version: CHANGELOG.md, written by changie, opens on VERSION', () => {
+test('version: CHANGELOG.md opens on a version whose notes are in .changes/', () => {
   const v = version();
-  const top = read('CHANGELOG.md').match(/^## v(\d+\.\d+\.\d+) \(\d{4}-\d{2}-\d{2}\)$/m)?.[1];
-  const pending = fs.readdirSync(new URL('.changes/unreleased/', root)).filter((f) => f.endsWith('.yaml'));
-  // Between the fragment and the release commit of tools/pret.sh, VERSION already holds changie's next number: expected,
-  // the shared version check then refuses any fragment left and any number changie would not compute.
-  if (pending.length && newer(v, top ?? '0.0.0')) return;
-  assert.equal(top, v, `CHANGELOG.md must open on "## v${v} (date)": changie's number (tools/changie.sh next auto) and VERSION agree`);
-  assert.match(read(`.changes/v${v}.md`), new RegExp(`^## v${v.replaceAll('.', '\\.')} `), `.changes/v${v}.md holds the notes of VERSION`);
+  assert.match(read(`.changes/v${v}.md`), new RegExp(`^## v${v.replaceAll('.', '\\.')} `), `.changes/v${v}.md holds the notes of v${v}`);
 });
 
 test('version: CHANGELOG.md is what changie merge writes from .changes/ (edit .changes/vX.Y.Z.md, never CHANGELOG.md)', () => {
@@ -241,14 +243,16 @@ test('version: CHANGELOG.md is what changie merge writes from .changes/ (edit .c
 test('render-version: each repository image gets its version and its digest', () => {
   const a = `sha256:${'a'.repeat(64)}`;
   const b = `sha256:${'b'.repeat(64)}`;
-  const v = version();
+  const v = '9.8.7';
   const { text, n } = render(compose, v, { runner: a, egress: b });
   assert.equal(n, 2);
   assert.ok(text.includes(`${IMAGES.runner}:${v}@${a}`) && text.includes(`${IMAGES.egress}:${v}@${b}`));
   assert.equal(render(text, v, { runner: a, egress: b }).text, text, 'idempotent rendering');
   assert.equal(render(env, v, { runner: a, egress: b }).n, 2);
   assert.throws(() => render(compose, v, { runner: 'sha256:short', egress: b }));
-  assert.equal(render(compose.replace(`runner-ci:${v}`, 'runner-ci:0.0.1'), v, { runner: a, egress: b }).n, 1);
+  assert.equal(render(compose.replace(`runner-ci:${SOURCE_TAG}`, 'runner-ci:0.0.1'), v, { runner: a, egress: b }).n, 1);
+  assert.equal(version('# Changelog\n\n## v2.0.1 (2026-12-11)\nA. B.\n\n## v2.0.0 (2026-12-10)\nA. B.\n'), '2.0.1');
+  assert.throws(() => version('# Changelog\n'));
 });
 
 test('CHANGELOG: each entry fits in 550 characters', () => {
