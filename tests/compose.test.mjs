@@ -9,6 +9,8 @@ import { IMAGES, render, version } from '../tools/render-version.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (f) => fs.readFileSync(new URL(f, root), 'utf8');
+// a > b for two X.Y.Z.
+const newer = (a, b) => { const [x, y] = [a, b].map((s) => s.split('.').map(Number)); const i = x.findIndex((n, k) => n !== y[k]); return i >= 0 && x[i] > y[i]; };
 const compose = read('docker-compose.yml');
 const env = read('.env.example');
 const entrypoint = read('images/runner/entrypoint.sh');
@@ -180,13 +182,16 @@ test('workflows: jobs with rights run no file of the repository', () => {
 
 test('workflows: the required checks exist (organization ruleset: check)', () => {
   const ci = Object.fromEntries(jobsOf(read('.github/workflows/ci.yml')));
-  for (const name of ['checks', 'images', 'common', 'check']) assert.ok(ci[name], `job ${name} in ci.yml`);
+  for (const name of ['checks', 'images', 'common', 'version', 'check']) assert.ok(ci[name], `job ${name} in ci.yml`);
   assert.match(ci.check, /^ {4}if: \$\{\{ always\(\) && /m, 'check runs whatever happened upstream');
-  assert.match(ci.check, /^ {4}needs: \[checks, fonts-reference, images, common\]$/m, 'check needs every job of the pull request CI');
-  assert.match(ci.check, /length == 4 and all/, 'check counts every job it needs');
+  assert.match(ci.check, /^ {4}needs: \[checks, fonts-reference, images, common, version\]$/m, 'check needs every job of the pull request CI');
+  assert.match(ci.check, /length == 5 and all/, 'check counts every job it needs');
   assert.match(ci.common, /^ {4}uses: bowler-hats\/\.github\/\.github\/workflows\/common-check\.yml@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m,
     'common calls the organization\'s common check at a pinned commit with its version tag');
   assert.match(ci.common, /^ {4}permissions:\n {6}contents: read\n/m, 'common is read-only');
+  assert.match(ci.version, /^ {4}uses: bowler-hats\/\.github\/\.github\/workflows\/version-check\.yml@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m,
+    'version calls the organization\'s version check at a pinned commit with its version tag');
+  assert.match(ci.version, /^ {4}permissions:\n {6}contents: read\n/m, 'version is read-only');
   assert.doesNotMatch(read('.github/workflows/ci.yml').split('\njobs:\n')[0], /paths(-ignore)?:/, 'no path filter on the workflow');
 });
 
@@ -215,9 +220,22 @@ test('workflows: the capability detector and the repository-code patterns catch 
     assert.ok(!caught(` ${cmd}`), `${cmd} caught wrongly`);
 });
 
-test('version: VERSION has its section in CHANGELOG.md', () => {
+test('version: CHANGELOG.md, written by changie, opens on VERSION', () => {
   const v = version();
-  assert.match(read('CHANGELOG.md'), new RegExp(`^## v${v.replaceAll('.', '\\.')} `, 'm'), `section "## v${v} (date)" expected`);
+  const top = read('CHANGELOG.md').match(/^## v(\d+\.\d+\.\d+) \(\d{4}-\d{2}-\d{2}\)$/m)?.[1];
+  const pending = fs.readdirSync(new URL('.changes/unreleased/', root)).filter((f) => f.endsWith('.yaml'));
+  // Between the fragment and the release commit of tools/pret.sh, VERSION already holds changie's next number: expected,
+  // the shared version check then refuses any fragment left and any number changie would not compute.
+  if (pending.length && newer(v, top ?? '0.0.0')) return;
+  assert.equal(top, v, `CHANGELOG.md must open on "## v${v} (date)": changie's number (tools/changie.sh next auto) and VERSION agree`);
+  assert.match(read(`.changes/v${v}.md`), new RegExp(`^## v${v.replaceAll('.', '\\.')} `), `.changes/v${v}.md holds the notes of VERSION`);
+});
+
+test('version: CHANGELOG.md is what changie merge writes from .changes/ (edit .changes/vX.Y.Z.md, never CHANGELOG.md)', () => {
+  const files = fs.readdirSync(new URL('.changes/', root)).filter((f) => /^v\d+\.\d+\.\d+\.md$/.test(f))
+    .sort((a, b) => (newer(a.slice(1, -3), b.slice(1, -3)) ? -1 : 1));
+  const expected = `${read('.changes/header.tpl.md').replace(/\n+$/, '')}\n\n${files.map((f) => read(`.changes/${f}`)).join('\n')}`;
+  assert.equal(read('CHANGELOG.md'), expected);
 });
 
 test('render-version: each repository image gets its version and its digest', () => {
