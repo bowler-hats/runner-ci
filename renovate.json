@@ -1,32 +1,15 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended",
-    "docker:pinDigests",
-    "helpers:pinGitHubActionDigests"
+    "github>bowler-hats/.github:renovate-config"
   ],
-  "timezone": "UTC",
-  "minimumReleaseAge": "3 days",
-  "internalChecksFilter": "strict",
   "ignoreDeps": [
     "runner-ci-test"
   ],
-  "automerge": false,
-  "platformAutomerge": false,
   "vulnerabilityAlerts": {
-    "minimumReleaseAge": null,
-    "labels": [
-      "security"
-    ]
+    "automerge": false
   },
   "packageRules": [
-    {
-      "description": "Image of a runner that executes the code of the served repositories: each bump is reviewed, then merged by hand together with a repository version (tools/check-version.sh). Never automatic merge.",
-      "matchPackageNames": [
-        "*"
-      ],
-      "automerge": false
-    },
     {
       "description": "Images published by this repository: their version follows VERSION, and their digest is only written in the compose attached to each GitHub release (tools/render-version.mjs).",
       "matchPackageNames": [
@@ -49,17 +32,6 @@
       ]
     },
     {
-      "description": "Docker registries other than Docker Hub (ghcr.io, mcr.microsoft.com...) give Renovate no release date, so the default timestamp-required would hold their updates forever, the runner's included (GitHub stops sending jobs to an outdated runner): they are raised without an age check, and the reviewer merges them no earlier than 3 days after the upstream release (the runner: its GitHub release date). Docker Hub, npm and GitHub Actions keep minimumReleaseAge.",
-      "matchDatasources": [
-        "docker"
-      ],
-      "matchPackageNames": [
-        "/^[^/]*[.:][^/]*\\//",
-        "!/^(docker\\.io|index\\.docker\\.io|registry-1\\.docker\\.io)\\//"
-      ],
-      "minimumReleaseAgeBehaviour": "timestamp-optional"
-    },
-    {
       "description": "The runner image keeps the .NET base of the official runner image (its images/Dockerfile): a major of runtime-deps is created from the dashboard only, when the official image moves to it.",
       "matchDepNames": [
         "mcr.microsoft.com/dotnet/runtime-deps"
@@ -70,13 +42,6 @@
       "dependencyDashboardApproval": true
     },
     {
-      "description": "GitHub Actions and CI tools, grouped.",
-      "matchManagers": [
-        "github-actions"
-      ],
-      "groupName": "GitHub Actions"
-    },
-    {
       "description": "zizmor: updated by pip-compile (hashes), not by pip_requirements.",
       "matchManagers": [
         "pip_requirements"
@@ -85,12 +50,22 @@
         ".github/zizmor-requirements.txt"
       ],
       "enabled": false
-    }
-  ],
-  "logLevelRemap": [
+    },
     {
-      "matchMessage": "/Some .+ did not have a releaseTimestamp, but as we're running with minimumReleaseAgeBehaviour=timestamp-optional, proceeding/",
-      "newLogLevel": "info"
+      "description": "Never an automatic merge here, whatever the shared preset merges by itself (non-major groups, npm lock file maintenance): every update of this repository is reviewed, then merged by hand together with a repository version (tools/check-version.sh).",
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest",
+        "lockFileMaintenance",
+        "rollback",
+        "bump",
+        "replacement"
+      ],
+      "automerge": false
     }
   ],
   "docker-compose": {
