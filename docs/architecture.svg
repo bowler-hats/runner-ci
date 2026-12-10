@@ -16,7 +16,7 @@ text{fill:#e9f2fb}text.f{fill:#93b4d2}text.r{fill:#ff8f8f}text.a{fill:#7fd4ff}.l
 <text x="48" y="108" font-size="13" class="f">job choose: ubuntu-slim, ~10 s</text>
 <text x="48" y="128" font-size="13" class="f">heavy jobs: runs-on computed</text>
 <text x="48" y="148" font-size="13" class="f">secret RUNNER_STATUS_TOKEN</text>
-<text x="48" y="168" font-size="13" class="f">variable RUNNER_DOCKER = yes</text>
+<text x="48" y="168" font-size="13" class="f">RUNNER_DOCKER = no: all on GitHub</text>
 <rect class="box d" x="34" y="192" width="294" height="78" rx="9"/>
 <text x="48" y="216" font-size="15" font-weight="700">Personal account: second repository</text>
 <text x="48" y="238" font-size="13" class="f">profile second (an organization</text>

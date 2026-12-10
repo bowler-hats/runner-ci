@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 250" role="img" aria-label="Routing: the choose job sends the heavy jobs to the runner when it is online, otherwise to GitHub">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 250" role="img" aria-label="Routing: the choose job sends the heavy jobs to the runner when it is online or when choose fails, otherwise to GitHub">
 <style>
 svg{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 .box{fill:#fff;stroke:#cfdbe8}.box.a{stroke:#0a5a92}.box.g{stroke:#17693f}
@@ -13,13 +13,13 @@ text{fill:#e9f2fb}text.f{fill:#93b4d2}text.g{fill:#7ee8a6}.ln{stroke:#7fd4ff}.ha
 <path class="ln" d="M208 121 L248 121" stroke-width="2" marker-end="url(#route-a)"/>
 <rect class="box a" x="252" y="66" width="250" height="110" rx="9"/>
 <text x="266" y="92" font-size="15" font-weight="700">Job choose (ubuntu-slim, ~10 s)</text>
-<text x="266" y="114" font-size="13" class="f">RUNNER_DOCKER is yes?</text>
+<text x="266" y="114" font-size="13" class="f">skipped if RUNNER_DOCKER is no</text>
 <text x="266" y="134" font-size="13" class="f">a docker runner online?</text>
 <text x="266" y="154" font-size="13" class="f">read with RUNNER_STATUS_TOKEN</text>
 <path class="ln" d="M504 100 L612 52" stroke-width="2" marker-end="url(#route-a)"/>
-<text x="470" y="50" font-size="13" class="g" font-weight="600">yes and online</text>
+<text x="396" y="50" font-size="13" class="g" font-weight="600">online, or choose failed</text>
 <path class="ln" d="M504 150 L612 196" stroke-width="2" marker-end="url(#route-a)"/>
-<text x="462" y="234" font-size="13" class="f" font-weight="600">otherwise</text>
+<text x="372" y="234" font-size="13" class="f" font-weight="600">none online, or choose skipped</text>
 <rect class="box g" x="616" y="18" width="368" height="72" rx="9"/>
 <text x="630" y="44" font-size="15" font-weight="700">Heavy jobs on the self-hosted runner</text>
 <text x="630" y="66" font-size="13" class="f">runs-on [self-hosted, docker]: no billed minute</text>
