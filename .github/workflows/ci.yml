@@ -2,15 +2,19 @@
 # never on a runner the owner hosts (the code of a pull request from a fork would run there).
 # A job that holds a write permission or id-token never checks out the repository nor runs its code: jobs without any
 # right build, test and render, and hand their output over as artifacts; privileged jobs only push those artifacts, with
-# pinned actions and inline commands (a script changed by a pull request never runs with the publishing rights).
-# - checks: stack tests (node --test), version bump required when the images or the compose change, zizmor;
+# pinned actions and inline commands (a script changed by a pull request never runs with the publishing rights). One
+# exception, outside this repository's code: `release` calls the organization's shared version workflow at a pinned
+# commit, which checks this repository out as data only (files read with git cat-file, its scripts its own).
+# - checks: stack tests (node --test), a backlog change required with a new version (tools/check-version.sh), zizmor;
 # - fonts-reference: text widths in Chrome on ubuntu-latest, which the runner image must match (images, weekly-scan);
 # - images (no right): build of both images, isolation, token and runner contents tests, Trivy (fails on a critical
-#   vulnerability with a fix); on main, when VERSION has no tag yet, also exports both images with SBOM and provenance and
-#   renders the release files (compose and .env.example pinned by version and digest, notes): artifact `release`;
-# - publish (main, new VERSION): pushes the exported images to GHCR as built (digests checked), GitHub attestation, then the
-#   tag and the GitHub release with the rendered files;
-# - deploy-files (no right) then deploy: on every push to main, the release compose of VERSION and a `.env` made from its
+#   vulnerability with a fix); on main, when the version CHANGELOG.md opens on (written by changie) has no tag yet, also
+#   exports both images with SBOM and provenance (artifact `release`) and renders the release files (compose and
+#   .env.example pinned by version and digest: artifact `assets`);
+# - publish (main, new version): pushes the exported images to GHCR as built (digests checked), GitHub attestation;
+# - release (main, new version): the organization's shared version workflow tags the version and publishes its immutable
+#   GitHub release, notes from .changes/, with the rendered files attached;
+# - deploy-files (no right) then deploy: on every push to main, the release compose of that version and a `.env` made from its
 #   env.example (tools/deploy-files.sh) written on the `deploy` branch, which the Dockhand stack follows;
 # - site-build (no right) then site: the web page of the guide (GUIDE.md, tools/site.mjs) deployed to GitHub Pages;
 # - common: the organization's common check (gitleaks on the whole history, actionlint, zizmor), a reusable workflow of
@@ -55,7 +59,7 @@ jobs:
         run: node --test 'tests/*.test.mjs'
       - name: Guide page builds
         run: node tools/site.mjs _site
-      - name: Version bumped when the images or the compose change
+      - name: A new version updates the backlog
         if: github.event_name == 'pull_request'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -92,7 +96,7 @@ jobs:
 
   images:
     # No right: on pull requests (required check), by hand, and on main, where it builds, tests and exports what publish
-    # pushes when VERSION has no tag yet (otherwise it stops after the version check).
+    # pushes when the version CHANGELOG.md opens on has no tag yet (otherwise it stops after the version check).
     # Runs even when fonts-reference failed (a skipped required check would count as passed); the image test then fails
     # on the missing reference.
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
@@ -117,8 +121,10 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          v=$(cat VERSION); echo "version=$v" >> "$GITHUB_OUTPUT"
-          mkdir -p "$RUNNER_TEMP/release"
+          v=$(sed -nE 's/^## v([0-9]+\.[0-9]+\.[0-9]+) \([0-9]{4}-[0-9]{2}-[0-9]{2}\)[[:space:]]*$/\1/p' CHANGELOG.md | head -n 1)
+          [ -n "$v" ] || { echo "CHANGELOG.md opens on no version"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/release" "$RUNNER_TEMP/assets"
           if [ "$EVENT" != push ]; then
             echo "build=yes" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
           elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$v" >/dev/null 2>&1; then
@@ -221,24 +227,15 @@ jobs:
           }
           same "$DIR/runner-ci.tar" runner-ci-runner:test "$DIGEST_RUNNER"
           same "$DIR/runner-ci-egress.tar" runner-ci-egress:test "$DIGEST_EGRESS"
-      - name: Release files (compose and env.example pinned by digest, notes)
+      - name: Release files (compose and env.example pinned by version and digest)
         if: steps.v.outputs.build == 'yes'
         env:
-          V: ${{ steps.v.outputs.version }}
           DIGEST_RUNNER: ${{ steps.runner.outputs.digest }}
           DIGEST_EGRESS: ${{ steps.egress.outputs.digest }}
-          OUT: ${{ runner.temp }}/release
+          OUT: ${{ runner.temp }}/assets
         run: |
           set -euo pipefail
           node tools/render-version.mjs "$OUT" "$DIGEST_RUNNER" "$DIGEST_EGRESS"
-          awk -v x="$V" '$0 ~ "^## v"x" " {f=1; next} /^##? /{if (f) exit} f' CHANGELOG.md > "$OUT/notes.md"
-          test -s "$OUT/notes.md" || { echo "No ## v$V section in CHANGELOG.md"; exit 1; }
-          {
-            echo
-            echo "Images:"
-            echo "- \`ghcr.io/bowler-hats/runner-ci:$V@$DIGEST_RUNNER\`"
-            echo "- \`ghcr.io/bowler-hats/runner-ci-egress:$V@$DIGEST_EGRESS\`"
-          } >> "$OUT/notes.md"
           ls -l "$OUT"
       - if: steps.v.outputs.publish == 'yes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -246,6 +243,13 @@ jobs:
           name: release
           path: ${{ runner.temp }}/release/
           compression-level: 0 # image layers are already compressed
+          retention-days: 3
+          if-no-files-found: error
+      - if: steps.v.outputs.publish == 'yes'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: assets
+          path: ${{ runner.temp }}/assets/
           retention-days: 3
           if-no-files-found: error
 
@@ -258,7 +262,6 @@ jobs:
     timeout-minutes: 30
     concurrency: publish
     permissions:
-      contents: write # tag and GitHub release
       packages: write # images on GHCR
       id-token: write # provenance attestation (Sigstore)
       attestations: write
@@ -302,22 +305,30 @@ jobs:
           subject-name: ghcr.io/bowler-hats/runner-ci-egress
           subject-digest: ${{ needs.images.outputs.digest-egress }}
           push-to-registry: true
-      - name: Tag and GitHub release (compose pinned by digest)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          V: ${{ needs.images.outputs.version }}
-        run: |
-          gh release create "v$V" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$V" \
-            --notes-file release/notes.md release/docker-compose.yml release/env.example
+
+  release:
+    # Once the images are pushed: the organization's shared version workflow (bowler-hats/.github, pinned commit that Renovate
+    # advances) tags the version CHANGELOG.md opens on and publishes its immutable GitHub release, notes read from
+    # .changes/vX.Y.Z.md, with the files of the artifact `assets` (compose and env.example pinned by digest) attached after
+    # gitleaks found nothing in them; nothing when the tag exists. Its scripts come from bowler-hats/.github, never from
+    # this repository.
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    needs: [publish]
+    uses: bowler-hats/.github/.github/workflows/version.yml@2ff8c34be34380fa53a81b50a1a45c88465cec3a # v0.2.1
+    with:
+      assets: assets
+    permissions:
+      contents: write # tag and GitHub release
 
   deploy-files:
     # No right. On every push to main, so that a failed write is repaired by the next one: the compose attached to the release
-    # of VERSION, a `.env` made from its env.example and the branch's README (tools/deploy-files.sh); for deploy to write.
+    # of the version, a `.env` made from its env.example and the branch's README (tools/deploy-files.sh); for deploy to write.
     if: >-
       ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
       && needs.checks.result == 'success' && needs.images.result == 'success'
-      && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
-    needs: [checks, images, publish]
+      && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+      && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    needs: [checks, images, publish, release]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -409,8 +420,9 @@ jobs:
     if: >-
       ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
       && needs.checks.result == 'success' && needs.images.result == 'success'
-      && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
-    needs: [checks, images, publish]
+      && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+      && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    needs: [checks, images, publish, release]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -428,8 +440,8 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --ignore-scripts --no-audit --no-fund
-          v=$(cat VERSION)
-          # The release of VERSION exists (publish made it, or an earlier push did): any failure here stops the deployment.
+          v=$(sed -nE 's/^## v([0-9]+\.[0-9]+\.[0-9]+) \([0-9]{4}-[0-9]{2}-[0-9]{2}\)[[:space:]]*$/\1/p' CHANGELOG.md | head -n 1)
+          # The release of that version exists (the job release made it, or an earlier push did): any failure here stops the deployment.
           gh release download "v$v" --repo "$GITHUB_REPOSITORY" --pattern docker-compose.yml --dir release
           node tools/site.mjs _site release/docker-compose.yml
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

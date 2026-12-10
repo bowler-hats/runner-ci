@@ -203,7 +203,9 @@ function variablesBlock(files, previous) {
   const kept = descriptions(previous);
   const lines = ['| Variable | Default | Description |', '|---|---|---|'];
   for (const [name, v] of variables(files['docker-compose.yml'], files['.env.example'])) {
-    const def = v.required ? '**required**' : v.value ? code(v.value) : 'empty';
+    // An image of this repository: its sources say `unreleased`, the release pins its version and digest.
+    const value = v.value?.replace(/:unreleased$/, ':<version>@<digest>');
+    const def = v.required ? '**required**' : value ? code(value) : 'empty';
     lines.push(`| ${code(name)} | ${def} | ${kept.get(name) ?? TODO} |`);
   }
   return lines.join('\n');
@@ -257,14 +259,13 @@ function egressBlock(files) {
 }
 
 function versionBlock(files) {
-  const v = files.VERSION.trim();
-  const images = [...files['docker-compose.yml'].matchAll(/:-(ghcr\.io\/[^}:]+):([0-9.]+)\}/g)].map((m) => code(`${m[1]}:${m[2]}`));
-  return `This guide describes version **${v}** of the stack: images ${images.join(' and ')}. ` +
-    `The compose attached to the [release v${v}](https://github.com/bowler-hats/runner-ci/releases/tag/v${v}) pins them by digest.`;
+  const images = [...files['docker-compose.yml'].matchAll(/:-(ghcr\.io\/[^}:]+):[\w.-]+\}/g)].map((m) => code(m[1]));
+  return `This guide describes the stack of the [latest release](https://github.com/bowler-hats/runner-ci/releases/latest): images ${images.join(' and ')}, ` +
+    'pinned by version and digest in the compose attached to each release and on the `deploy` branch (the sources tag them `unreleased`).';
 }
 
 const GENERATORS = { version: versionBlock, images: imagesBlock, variables: variablesBlock, egress: egressBlock };
-export const SOURCES = ['VERSION', 'docker-compose.yml', '.env.example', 'images/runner/Dockerfile', 'images/egress/Dockerfile', 'images/egress/squid.conf'];
+export const SOURCES = ['docker-compose.yml', '.env.example', 'images/runner/Dockerfile', 'images/egress/Dockerfile', 'images/egress/squid.conf'];
 
 export function renderGuide(guide, files) {
   const seen = new Set();

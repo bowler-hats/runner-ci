@@ -11,7 +11,7 @@
   },
   "packageRules": [
     {
-      "description": "Images published by this repository: their version follows VERSION, and their digest is only written in the compose attached to each GitHub release (tools/render-version.mjs).",
+      "description": "Images published by this repository: the sources tag them `unreleased`; their version and digest is only written in the compose attached to each GitHub release (tools/render-version.mjs).",
       "matchPackageNames": [
         "ghcr.io/bowler-hats/runner-ci",
         "ghcr.io/bowler-hats/runner-ci-egress"
@@ -52,7 +52,7 @@
       "enabled": false
     },
     {
-      "description": "Never an automatic merge here, whatever the shared preset merges by itself (non-major groups, npm lock file maintenance): every update of this repository is reviewed, then merged by hand together with a repository version (tools/check-version.sh).",
+      "description": "Never an automatic merge here, whatever the shared preset merges by itself (non-major groups, npm lock file maintenance): every update of this repository is reviewed, then merged by hand together with a repository version (changie fragment, tools/pret.sh).",
       "matchUpdateTypes": [
         "major",
         "minor",

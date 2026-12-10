@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { Marked } from 'marked';
+import { version as releaseVersion } from './render-version.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = 'https://github.com/bowler-hats/runner-ci';
@@ -118,9 +119,9 @@ ${js}
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [out, compose] = process.argv.slice(2);
   if (!out) throw new Error('usage: node tools/site.mjs <output folder> [<release compose>]');
-  const version = read('VERSION').trim();
+  const version = releaseVersion(read('CHANGELOG.md'));
   const images = compose ? releaseImages(readFileSync(compose, 'utf8')).filter((i) => i.version === version) : [];
-  // A release compose given, but not both images of VERSION pinned in it: the page would lose its digests silently.
+  // A release compose given, but not both images of that version pinned in it: the page would lose its digests silently.
   if (compose && new Set(images.map((i) => i.name)).size !== 2) throw new Error(`${compose}: ${new Set(images.map((i) => i.name)).size} distinct image(s) of ${version} pinned by digest instead of 2`);
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'index.html'), renderPage(read('GUIDE.md'), { version, images }));

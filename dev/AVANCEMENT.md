@@ -2,7 +2,7 @@
 
 # Registre d'avancement — runner-ci
 
-À jour de l'étiquette **v1.3.6** (10/12/2026).
+À jour de l'étiquette **v1.3.7** (10/12/2026).
 
 Seule liste de ce qui reste à faire, à vérifier, à décider ou à surveiller (skill `passation`). Une ligne ne disparaît jamais : `fait vX.Y.Z`, `abandonné : raison` ou `fusionné → ID`, et la demande qui la ferme la déplace en tête de `dev/AVANCEMENT-clos.md` (contrôlé par `tests/handover.test.mjs`). Priorités : P0 sécurité, P1 casse, P2 fiabilité, P3 confort.
 
@@ -13,7 +13,7 @@ Seule liste de ce qui reste à faire, à vérifier, à décider ou à surveiller
 | `dev/AVANCEMENT.md` | source : seule liste de ce qui reste à faire |
 | `dev/AVANCEMENT-clos.md` | archive : lignes closes du registre, plus récentes en tête |
 | `dev/CONTEXTE.md` | source : objet, décisions, savoir |
-| `CHANGELOG.md`, `VERSION`, `.changie.yaml`, `.changes/` | source : versions publiées (changie : un fichier par version, fragments en attente dans `.changes/unreleased/`) |
+| `CHANGELOG.md`, `.changie.yaml`, `.changes/` | source : versions publiées (changie : un fichier par version, fragments en attente dans `.changes/unreleased/`) |
 | `GUIDE.md` | source : guide (blocs générés par `tools/guide.mjs`) |
 | `README.md`, `SECURITY.md`, `CLAUDE.md`, `LICENSE` | source : présentation, signalement, consignes de session, licence MIT |
 | `docker-compose.yml`, `.env.example`, `images/` | source : la pile publiée |
@@ -23,7 +23,8 @@ Seule liste de ce qui reste à faire, à vérifier, à décider ou à surveiller
 
 | ID | P | Quoi | Statut |
 |---|---|---|---|
-| RC-49 | P3 | Règle 7 du socle commun (lot P) : versions par changie. Fait le 10/12 : changie, `tools/pret.sh`, contrôle `version` exigé par `check`, versions passées dans `.changes/`. Reste : le numéro est encore écrit dans `VERSION`, les images du compose et de `.env.example`, le guide et l'en-tête des notes, et lu par `tools/check-version.sh`, `tests/handover.test.mjs`, `tools/render-version.mjs`, `tools/site.mjs` et la CI (la session le met au numéro de changie avant `tools/pret.sh`) ; le retirer des sources (lu dans `CHANGELOG.md`, rendu à la publication) et publier par les workflows communs `version.yml` / `deliver.yml` (droit d'écriture dans un réutilisable : demande sensible). Quand la garde tournera ici : `PRET_REQUIRED='check garde juge verrou'` dans `tools/pret.conf` | ouverte : seconde demande, sensible |
+| RC-51 | P1 | Première publication par le workflow commun `version.yml` (RC-49, v1.3.7) : jamais jouée sur ce dépôt (une demande ne publie rien) | ouverte : constater sur la CI de main de v1.3.7 le job `release` vert, l'étiquette et la version GitHub immuable avec `docker-compose.yml` et `env.example` épinglés, puis `deploy-files`, la branche `deploy` et la page ; sinon corriger en avant |
+| RC-50 | P3 | Quand la garde de l'organisation (`garde`, `juge`, `verrou`) tournera sur ce dépôt : `PRET_REQUIRED='check garde juge verrou'` dans `tools/pret.conf` (aujourd'hui `check` seul, sinon `tools/pret.sh` attendrait des contrôles absents) | ouverte : avec la pose de la garde (lots 5 et 6 du plan) |
 | RC-48 | P4 | Jobs qui construisent des images Docker : restent chez GitHub (le runner n'a pas accès au Docker de l'hôte, par conception). Piste, si le gain le justifie : une variante dédiée du runner avec un BuildKit sans root en conteneur à part (pilote `remote` de buildx), pour ne pas toucher l'isolement des autres runners ; gain estimé au 10/12 très faible (≈ 0,1 $ par mois sur les dépôts privés servis), à remesurer si ces builds grossissent | ouverte |
 | RC-7 | P2 | Jobs `publish` et `weekly-scan` jamais joués : vérifier la première publication (images, attestation, version GitHub avec compose épinglé) et le premier passage hebdomadaire (rapports SARIF écrits par Trivy sous l'utilisateur appelant, envoi à l'onglet Security) | ouverte : publication vérifiée le 04/12 (v1.0.0 immuable, compose épinglé, attestation) ; premier passage hebdomadaire du 07/12 en échec à l'envoi SARIF (deux rapports Trivy sous une même catégorie, refusé par `upload-sarif`), étapes suivantes sautées ; correctif fusionné le 08/12 (#20 : un rapport et un envoi par image, étapes suivantes jouées même après un échec) ; reste : constater un passage réussi (lancement manuel ou lundi 14/12) |
 | RC-10 | P3 | Améliorations de l'audit du 04/12 : couches réutilisables d'une version à l'autre, `gh` et rustup épinglés avec empreinte, scanner SBOM épinglé, étiquettes OCI de version, hadolint, `gnupg` sans usage connu dans l'image (clé apt en `.asc`), squid avec `email_err_data off` et `USER` explicite ; repris de RC-13 : `/opt/runner-image` en root (copie de démarrage), `externals` lié plutôt que copié | ouverte : couches réutilisables entre versions construites le même jour (5 h-5 h UTC) faites en v1.3.2 (RC-31), d'un jour à l'autre l'image est reconstruite exprès ; le reste à faire |
