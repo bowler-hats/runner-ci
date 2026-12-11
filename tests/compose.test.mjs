@@ -216,7 +216,8 @@ test('backup compose: hardened, any user id, read-only, bounded, data volume and
   assert.equal([...backupCompose.matchAll(/^ {6}- "/gm)].length, 1, 'one published port');
   assert.match(backupCompose, /volumes:\n {6}- data:\/data\s[^\n]*\n {6}- \$\{BACKUP_DUMP_DIR:-dump\}:\/dump\s/, 'the key and state in a private named volume, the dump apart');
   assert.match(backupCompose, /^volumes:\n {2}data:\n {2}dump:\n/m);
-  assert.match(backupCompose, /BACKUP_ORG: \$\{BACKUP_ORG:\?/, 'the organization is required');
+  assert.match(backupCompose, /BACKUP_ORG: "\$\{BACKUP_ORG:\?/, 'the organization is required');
+  assert.doesNotMatch(backupCompose, /^ +\w+: \$\{[^}"]*: [^}]*\}/m, 'an unquoted value with ": " in its message is not YAML (docker compose config refuses it)');
   assert.match(backupCompose, /test: \[CMD, node, \/app\/backup\/probe\.mjs\]/);
   assert.match(backupCompose, /RESTIC_PASSWORD: \$\{RESTIC_PASSWORD:-\}/, 'secret: empty default, set in Dockhand');
   assert.match(backupCompose, /secrets: set them as Dockhand secrets|set them as Dockhand secrets/, 'the comments say where the secrets go');
