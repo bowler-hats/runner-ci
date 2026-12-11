@@ -1,0 +1,3 @@
+kind: Feature
+body: A third Dockhand stack, backup, copies every night in full every repository a read-only GitHub App sees in the organization (git mirror, wiki, issues, pull requests with reviews, releases with files, discussions), checks the copy against the API, and pushes it encrypted to a restic repository. It restores the latest snapshot once a month to prove it can be read back, and signals each step to Healthchecks.io.
+time: 2026-12-11T13:54:16.096886012Z
