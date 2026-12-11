@@ -44,6 +44,8 @@ function prepare() {
   fs.mkdirSync(path.join(dir, 'release'));
   fs.writeFileSync(path.join(dir, 'release', 'docker-compose.yml'), 'services: {}\n');
   fs.writeFileSync(path.join(dir, 'release', 'env.example'), '# runner-ci stack: test\nPAT_1=\n# ORG_1=\n');
+  fs.writeFileSync(path.join(dir, 'release', 'clock-docker-compose.yml'), 'services: {clock: {}}\n');
+  fs.writeFileSync(path.join(dir, 'release', 'clock-env.example'), '# runner-ci clock stack: test\nCLOCK_ORG=\n# CLOCK_GRACE=5m\n# IMAGE_CLOCK=ghcr.io/x/y:1\n# CLOCK_HC_PING_KEY=\n');
   execFileSync(files, [path.join(dir, 'release'), '1.2.3', path.join(dir, 'out')], { stdio: 'ignore' });
   return dir;
 }
@@ -78,16 +80,27 @@ function run(branch, blob = 'ok') {
   return { out, status, calls };
 }
 
-test('deploy files: release compose, .env made by tools/dotenv.mjs, README of the version', () => {
+test('deploy files: release composes (runners at the root, clock in clock/), .env made by tools/dotenv.mjs, README of the version', () => {
   const out = path.join(prepare(), 'out');
-  assert.deepEqual(fs.readdirSync(out).sort(), ['README.md', 'docker-compose.yml', 'env']);
+  assert.deepEqual(fs.readdirSync(out).sort(), ['README.md', 'clock', 'docker-compose.yml', 'env']);
+  assert.deepEqual(fs.readdirSync(path.join(out, 'clock')).sort(), ['docker-compose.yml', 'env']);
+  assert.equal(fs.readFileSync(path.join(out, 'clock', 'docker-compose.yml'), 'utf8'), 'services: {clock: {}}\n');
+  const clockEnv = fs.readFileSync(path.join(out, 'clock', 'env'), 'utf8');
+  assert.match(clockEnv, /^# runner-ci clock stack, read by Dockhand/);
+  assert.match(clockEnv, /^CLOCK_ORG=$/m);
+  assert.match(clockEnv, /^CLOCK_GRACE=5m$/m, 'recommended value made active');
+  assert.match(clockEnv, /^CLOCK_HC_PING_KEY=$/m, 'secret left empty');
+  assert.match(clockEnv, /^# IMAGE_CLOCK=/m, 'image override stays commented (rollback only)');
+  assert.doesNotMatch(clockEnv, /PAT_1/);
   assert.equal(fs.readFileSync(path.join(out, 'docker-compose.yml'), 'utf8'), 'services: {}\n');
   const env = fs.readFileSync(path.join(out, 'env'), 'utf8');
   assert.match(env, /read by Dockhand/);
   assert.match(env, /^PAT_1=$/m);
   assert.match(env, /^ORG_1=$/m);
   assert.doesNotMatch(env, /^# ORG_1=/m);
-  assert.match(fs.readFileSync(path.join(out, 'README.md'), 'utf8'), /^# runner-ci 1\.2\.3, as deployed$/m);
+  const readme = fs.readFileSync(path.join(out, 'README.md'), 'utf8');
+  assert.match(readme, /^# runner-ci 1\.2\.3, as deployed$/m);
+  assert.match(readme, /clock\//);
 });
 
 test('deploy job: runs no file of the repository (no checkout), names the step the tests run', () => {
@@ -97,12 +110,14 @@ test('deploy job: runs no file of the repository (no checkout), names the step t
   assert.match(job, /BRANCH: deploy\n/);
 });
 
-test('deploy branch: created on the first release, with the three files', () => {
+test('deploy branch: created on the first release, with the five files', () => {
   const { out, calls } = run('missing');
   const tree = JSON.parse(calls.find(([a]) => a.includes('git/trees'))[1]);
-  assert.deepEqual(tree.tree.map((t) => t.path), ['docker-compose.yml', '.env', 'README.md']);
+  assert.deepEqual(tree.tree.map((t) => t.path), ['docker-compose.yml', '.env', 'README.md', 'clock/docker-compose.yml', 'clock/.env'], 'the runners\' stack stays at the root, the clock\'s is in clock/');
   const blobs = calls.filter(([a]) => a.includes('git/blobs')).map(([, b]) => JSON.parse(b).content);
-  assert.ok(blobs.find((c) => c.includes('read by Dockhand')), '.env blob made by tools/dotenv.mjs');
+  assert.ok(blobs.find((c) => c.includes('read by Dockhand') && c.includes('PAT_1')), '.env blob made by tools/dotenv.mjs');
+  assert.ok(blobs.find((c) => c.includes('clock stack, read by Dockhand') && c.includes('CLOCK_ORG=')), 'clock/.env blob');
+  assert.equal(blobs.length, 5);
   const commit = JSON.parse(calls.find(([a]) => /git\/commits --input/.test(a))[1]);
   assert.deepEqual(commit, { message: 'runner-ci v1.2.3', tree: 'tree-new', parents: [] });
   assert.ok(calls.some(([a]) => a.includes('repos/o/r/git/refs -f ref=refs/heads/deploy -f sha=c1')));

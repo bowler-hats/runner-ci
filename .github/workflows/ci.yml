@@ -7,15 +7,17 @@
 # commit, which checks this repository out as data only (files read with git cat-file, its scripts its own).
 # - checks: stack tests (node --test), a backlog change required with a new version (tools/check-version.sh), zizmor;
 # - fonts-reference: text widths in Chrome on ubuntu-latest, which the runner image must match (images, weekly-scan);
-# - images (no right): build of both images, isolation, token and runner contents tests, Trivy (fails on a critical
+# - images (no right): build of the three images (runner, egress proxy, clock), isolation, token, runner contents and clock
+#   start tests, Trivy (fails on a critical
 #   vulnerability with a fix); on main, when the version CHANGELOG.md opens on (written by changie) has no tag yet, also
-#   exports both images with SBOM and provenance (artifact `release`) and renders the release files (compose and
-#   .env.example pinned by version and digest: artifact `assets`);
+#   exports the images with SBOM and provenance (artifact `release`) and renders the release files (the two composes and
+#   .env.example files pinned by version and digest: artifact `assets`);
 # - publish (main, new version): pushes the exported images to GHCR as built (digests checked), GitHub attestation;
 # - release (main, new version): the organization's shared version workflow tags the version and publishes its immutable
 #   GitHub release, notes from .changes/, with the rendered files attached;
-# - deploy-files (no right) then deploy: on every push to main, the release compose of that version and a `.env` made from its
-#   env.example (tools/deploy-files.sh) written on the `deploy` branch, which the Dockhand stack follows;
+# - deploy-files (no right) then deploy: on every push to main, the release composes of that version (runners at the root,
+#   clock in clock/) and a `.env` made from each env.example (tools/deploy-files.sh) written on the `deploy` branch, which
+#   the Dockhand stacks follow;
 # - site-build (no right) then site: the web page of the guide (GUIDE.md, tools/site.mjs) deployed to GitHub Pages;
 # - common: the organization's common check (gitleaks on the whole history, actionlint, zizmor), a reusable workflow of
 #   bowler-hats/.github called at a pinned commit that Renovate advances, read-only;
@@ -110,6 +112,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       digest-runner: ${{ steps.runner.outputs.digest }}
       digest-egress: ${{ steps.egress.outputs.digest }}
+      digest-clock: ${{ steps.clock.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -159,6 +162,14 @@ jobs:
           load: true
           tags: runner-ci-egress:test
           cache-from: type=gha,scope=egress
+      - name: Build the clock
+        if: steps.v.outputs.build == 'yes'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/clock
+          load: true
+          tags: runner-ci-clock:test
+          cache-from: type=gha,scope=clock
       - name: Network test
         if: steps.v.outputs.build == 'yes'
         env:
@@ -170,6 +181,9 @@ jobs:
           IMAGE_RUNNER: runner-ci-runner:test
           IMAGE_EGRESS: runner-ci-egress:test
         run: tests/token-test.sh
+      - name: Clock image starts (hardened, healthcheck, setup page, stop)
+        if: steps.v.outputs.build == 'yes'
+        run: tests/clock-image-test.sh runner-ci-clock:test
       - name: Runner image contents and size
         if: steps.v.outputs.build == 'yes'
         env:
@@ -177,7 +191,7 @@ jobs:
         run: tests/image-test.sh runner-ci-runner:test
       - name: Trivy
         if: steps.v.outputs.build == 'yes'
-        run: tools/trivy.sh runner-ci-runner:test runner-ci-egress:test
+        run: tools/trivy.sh runner-ci-runner:test runner-ci-egress:test runner-ci-clock:test
       # Exported from this job's builder, which reuses the layers just tested (build cache; REFRESH, the day starting at
       # 05:00 UTC, rebuilds from scratch every day), with SBOM and provenance: the archives hold the exact manifests and
       # digests that publish pushes as is. Also on pull requests, so that the export, the rendering and the check below run
@@ -205,6 +219,17 @@ jobs:
           cache-to: ${{ steps.v.outputs.publish == 'yes' && 'type=gha,scope=egress,mode=max,ignore-error=true' || '' }}
           provenance: mode=max
           sbom: true
+      - name: Export the clock (OCI archive, SBOM, provenance)
+        id: clock
+        if: steps.v.outputs.build == 'yes'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: images/clock
+          outputs: type=oci,dest=${{ runner.temp }}/release/runner-ci-clock.tar
+          cache-from: type=gha,scope=clock
+          cache-to: ${{ steps.v.outputs.publish == 'yes' && 'type=gha,scope=clock,mode=max,ignore-error=true' || '' }}
+          provenance: mode=max
+          sbom: true
       # The exported images are the ones just tested: same image (manifest or configuration digest of the linux/amd64 image
       # in the archive) as the one loaded for the tests, and the archive's index is the digest buildx announced.
       - name: Exported images are the tested ones
@@ -213,6 +238,7 @@ jobs:
           DIR: ${{ runner.temp }}/release
           DIGEST_RUNNER: ${{ steps.runner.outputs.digest }}
           DIGEST_EGRESS: ${{ steps.egress.outputs.digest }}
+          DIGEST_CLOCK: ${{ steps.clock.outputs.digest }}
         run: |
           set -euo pipefail
           same() { # <archive> <tested image> <announced digest>
@@ -227,15 +253,17 @@ jobs:
           }
           same "$DIR/runner-ci.tar" runner-ci-runner:test "$DIGEST_RUNNER"
           same "$DIR/runner-ci-egress.tar" runner-ci-egress:test "$DIGEST_EGRESS"
-      - name: Release files (compose and env.example pinned by version and digest)
+          same "$DIR/runner-ci-clock.tar" runner-ci-clock:test "$DIGEST_CLOCK"
+      - name: Release files (composes and env.example files pinned by version and digest)
         if: steps.v.outputs.build == 'yes'
         env:
           DIGEST_RUNNER: ${{ steps.runner.outputs.digest }}
           DIGEST_EGRESS: ${{ steps.egress.outputs.digest }}
+          DIGEST_CLOCK: ${{ steps.clock.outputs.digest }}
           OUT: ${{ runner.temp }}/assets
         run: |
           set -euo pipefail
-          node tools/render-version.mjs "$OUT" "$DIGEST_RUNNER" "$DIGEST_EGRESS"
+          node tools/render-version.mjs "$OUT" "$DIGEST_RUNNER" "$DIGEST_EGRESS" "$DIGEST_CLOCK"
           ls -l "$OUT"
       - if: steps.v.outputs.publish == 'yes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -276,11 +304,12 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Push both images to GHCR as exported (digests checked)
+      - name: Push the three images to GHCR as exported (digests checked)
         env:
           V: ${{ needs.images.outputs.version }}
           DIGEST_RUNNER: ${{ needs.images.outputs.digest-runner }}
           DIGEST_EGRESS: ${{ needs.images.outputs.digest-egress }}
+          DIGEST_CLOCK: ${{ needs.images.outputs.digest-clock }}
         run: |
           set -euo pipefail
           # The archive's index is checked against the announced digest before anything is pushed; skopeo keeps the
@@ -295,6 +324,7 @@ jobs:
           }
           push release/runner-ci.tar ghcr.io/bowler-hats/runner-ci "$DIGEST_RUNNER"
           push release/runner-ci-egress.tar ghcr.io/bowler-hats/runner-ci-egress "$DIGEST_EGRESS"
+          push release/runner-ci-clock.tar ghcr.io/bowler-hats/runner-ci-clock "$DIGEST_CLOCK"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/bowler-hats/runner-ci
@@ -305,11 +335,16 @@ jobs:
           subject-name: ghcr.io/bowler-hats/runner-ci-egress
           subject-digest: ${{ needs.images.outputs.digest-egress }}
           push-to-registry: true
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/bowler-hats/runner-ci-clock
+          subject-digest: ${{ needs.images.outputs.digest-clock }}
+          push-to-registry: true
 
   release:
     # Once the images are pushed: the organization's shared version workflow (bowler-hats/.github, pinned commit that Renovate
     # advances) tags the version CHANGELOG.md opens on and publishes its immutable GitHub release, notes read from
-    # .changes/vX.Y.Z.md, with the files of the artifact `assets` (compose and env.example pinned by digest) attached after
+    # .changes/vX.Y.Z.md, with the files of the artifact `assets` (both composes and env.example files pinned by digest) attached after
     # gitleaks found nothing in them; nothing when the tag exists. Its scripts come from bowler-hats/.github, never from
     # this repository.
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
@@ -321,8 +356,8 @@ jobs:
       contents: write # tag and GitHub release
 
   deploy-files:
-    # No right. On every push to main, so that a failed write is repaired by the next one: the compose attached to the release
-    # of the version, a `.env` made from its env.example and the branch's README (tools/deploy-files.sh); for deploy to write.
+    # No right. On every push to main, so that a failed write is repaired by the next one: the composes attached to the release
+    # of the version, a `.env` made from each env.example and the branch's README (tools/deploy-files.sh); for deploy to write.
     if: >-
       ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
       && needs.checks.result == 'success' && needs.images.result == 'success'
@@ -343,7 +378,7 @@ jobs:
           V: ${{ needs.images.outputs.version }}
         run: |
           set -euo pipefail
-          gh release download "v$V" --repo "$GITHUB_REPOSITORY" --dir release --pattern docker-compose.yml --pattern env.example
+          gh release download "v$V" --repo "$GITHUB_REPOSITORY" --dir release --pattern docker-compose.yml --pattern env.example --pattern clock-docker-compose.yml --pattern clock-env.example
           tools/deploy-files.sh release "$V" deploy-files
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -359,12 +394,12 @@ jobs:
           V: ${{ needs.images.outputs.version }}
         run: |
           prev=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=10" --jq "[.[] | select(.tag_name != \"v$V\")][0].tag_name // empty")
-          for image in "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY-egress"; do
+          for image in "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY-egress" "$GITHUB_REPOSITORY-clock"; do
             for tag in "$V" ${prev:+"${prev#v}"}; do echo "$image:$tag $(tools/image-size.sh "$image" "$tag" || echo unreadable)"; done
           done
 
   deploy:
-    # Writes deploy-files' three files as one commit on the `deploy` branch, which the Dockhand stack follows, through the
+    # Writes deploy-files' five files as one commit on the `deploy` branch, which the Dockhand stack follows, through the
     # Git data API: no checkout, inline commands only. Fast-forward only; nothing is written when the files are unchanged.
     # Only once the images are pushed and attested and the release exists, so the branch never names a missing image.
     # Explicit condition: the default one would skip this job whenever publish was skipped (no new version).
@@ -391,11 +426,14 @@ jobs:
           blob() { jq -Rs '{content: ., encoding: "utf-8"}' < "$1" | gh api "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq .sha; }
           # Each blob in its own assignment: set -e stops the step when one fails (inside jq's arguments it would not).
           c=$(blob "$DIR/docker-compose.yml"); e=$(blob "$DIR/env"); r=$(blob "$DIR/README.md")
-          for sha in "$c" "$e" "$r"; do [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "blob not written: '$sha'" >&2; exit 1; }; done
-          tree=$(jq -n --arg c "$c" --arg e "$e" --arg r "$r" \
+          cc=$(blob "$DIR/clock/docker-compose.yml"); ce=$(blob "$DIR/clock/env")
+          for sha in "$c" "$e" "$r" "$cc" "$ce"; do [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "blob not written: '$sha'" >&2; exit 1; }; done
+          tree=$(jq -n --arg c "$c" --arg e "$e" --arg r "$r" --arg cc "$cc" --arg ce "$ce" \
             '{tree: [{path: "docker-compose.yml", mode: "100644", type: "blob", sha: $c},
                      {path: ".env", mode: "100644", type: "blob", sha: $e},
-                     {path: "README.md", mode: "100644", type: "blob", sha: $r}]}' |
+                     {path: "README.md", mode: "100644", type: "blob", sha: $r},
+                     {path: "clock/docker-compose.yml", mode: "100644", type: "blob", sha: $cc},
+                     {path: "clock/.env", mode: "100644", type: "blob", sha: $ce}]}' |
             gh api "repos/$GITHUB_REPOSITORY/git/trees" --input - --jq .sha)
           if parent=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha 2>/dev/null); then
             if [ "$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$parent" --jq .tree.sha)" = "$tree" ]; then
@@ -522,7 +560,8 @@ jobs:
           v=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           docker pull -q "ghcr.io/bowler-hats/runner-ci:${v#v}"
           docker pull -q "ghcr.io/bowler-hats/runner-ci-egress:${v#v}"
-          TRIVY_SARIF=trivy-sarif tools/trivy.sh "ghcr.io/bowler-hats/runner-ci:${v#v}" "ghcr.io/bowler-hats/runner-ci-egress:${v#v}"
+          docker pull -q "ghcr.io/bowler-hats/runner-ci-clock:${v#v}"
+          TRIVY_SARIF=trivy-sarif tools/trivy.sh "ghcr.io/bowler-hats/runner-ci:${v#v}" "ghcr.io/bowler-hats/runner-ci-egress:${v#v}" "ghcr.io/bowler-hats/runner-ci-clock:${v#v}"
       # One upload per image: upload-sarif refuses several runs under one category (first weekly scan, 2026-12-07).
       # The steps below run even when an earlier one failed, so that one failure does not hide the other checks.
       - name: Upload the Trivy findings of runner-ci
@@ -537,6 +576,12 @@ jobs:
         with:
           sarif_file: trivy-sarif/runner-ci-egress.sarif
           category: trivy-runner-ci-egress
+      - name: Upload the Trivy findings of runner-ci-clock
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: ${{ !cancelled() }}
+        with:
+          sarif_file: trivy-sarif/runner-ci-clock.sarif
+          category: trivy-runner-ci-clock
       - name: Text widths of the published image as on GitHub's runner
         if: ${{ !cancelled() }}
         # Catches a change of ubuntu-latest (fonts, Chrome) between pull requests.
