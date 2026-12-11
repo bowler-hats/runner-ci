@@ -1,0 +1,3 @@
+kind: Fix
+body: 'The clock''s compose file is valid YAML again: the help message of its required organization setting is now quoted, so Docker Compose and Dockhand can load the stack. A test and a CI step that loads the file with Docker Compose now catch this before a release.'
+time: 2026-12-11T14:08:15.735792118Z

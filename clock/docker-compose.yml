@@ -29,7 +29,7 @@ services:
       start_period: 20s
     logging: *logging
     environment:
-      CLOCK_ORG: ${CLOCK_ORG:?CLOCK_ORG to set: the organization whose scheduled workflows the clock launches (GUIDE, section Clock)}
+      CLOCK_ORG: "${CLOCK_ORG:?CLOCK_ORG to set: the organization whose scheduled workflows the clock launches (GUIDE, section Clock)}"
       CLOCK_ACCOUNTS: ${CLOCK_ACCOUNTS:-}          # comma-separated accounts served; empty: CLOCK_ORG alone
       CLOCK_PUBLIC_URL: ${CLOCK_PUBLIC_URL:-}      # optional override; empty: the Host header of the browser's request
       CLOCK_PORT: ${CLOCK_PORT:-8787}

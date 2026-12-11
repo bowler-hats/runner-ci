@@ -181,6 +181,8 @@ jobs:
           IMAGE_RUNNER: runner-ci-runner:test
           IMAGE_EGRESS: runner-ci-egress:test
         run: tests/token-test.sh
+      - name: Clock compose loads (a real YAML and compose parser; the runners' compose is loaded by the two tests above)
+        run: CLOCK_ORG=example docker compose -f clock/docker-compose.yml config -q
       - name: Clock image starts (hardened, healthcheck, setup page, stop)
         if: steps.v.outputs.build == 'yes'
         run: tests/clock-image-test.sh runner-ci-clock:test

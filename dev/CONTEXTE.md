@@ -2,7 +2,7 @@
 
 # Contexte — runner-ci
 
-À jour de l'étiquette **v1.4.0** (11/12/2026).
+À jour de l'étiquette **v1.4.1** (11/12/2026).
 
 ## Objet
 Pile Docker Compose d'un runner GitHub Actions auto-hébergé, éphémère et durci, pour des dépôts **privés** : un service runner (`repo-1`, `repo-2`) par organisation servie (`ORG_x`, tous ses dépôts privés, depuis v1.3.0) ou par dépôt servi (`REPO_x`, compte personnel), chacun sur son réseau interne, sortie Internet par un proxy squid (`egress`) qui refuse le réseau local. Images publiées par la CI sur GHCR ; la version GitHub joint un `docker-compose.yml` où les images sont désignées par version **et** empreinte ; la CI écrit ensuite ce compose sur la branche `deploy`, que Dockhand suit en pile Git (variables `ORG_1` ou `REPO_1`, et `PAT_1`, saisies dans Dockhand, jeton en secret).
