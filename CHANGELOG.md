@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.4.1 (2026-12-11)
+The clock's compose file is valid YAML again: the help message of its required organization setting is now quoted, so Docker Compose and Dockhand can load the stack. A test and a CI step that loads the file with Docker Compose now catch this before a release.
+
 ## v1.4.0 (2026-12-11)
 New clock image (runner-ci-clock) and a second Dockhand stack, clock/docker-compose.yml, that starts by workflow_dispatch the scheduled workflows GitHub's scheduler drops, for every repository an organization GitHub App can see: no personal token, no list to maintain, creation of the App in two clicks, optional Healthchecks.io monitoring. The runners' stack at the root is unchanged; the release now attaches the clock's compose and env example too, and the deploy branch carries them in clock/.
 
