@@ -1,0 +1,65 @@
+# Backup of the runner-ci stack, a third Dockhand stack of this repository (compose file path backup/docker-compose.yml): every
+# night it copies in full every repository its own read-only GitHub App sees (git mirror, wiki, issues, pull requests with
+# comments and reviews, releases with files, discussions, labels, milestones), checks the copy, pushes it encrypted to a restic
+# repository, and once a month restores it from there to prove it can be. Nothing to install on the host or to build: the image
+# is published by this repository (the compose attached to each GitHub release pins it by version and digest).
+# Settings: backup/.env.example. Step by step: GUIDE.md, section "Backup".
+# RESTIC_PASSWORD, AWS_SECRET_ACCESS_KEY, AWS_ACCESS_KEY_ID and BACKUP_HC_PING_KEY are secrets: set them as Dockhand secrets,
+# never in a file of this repository.
+
+x-logging: &logging                   # Docker's "local" driver: rotated and compressed (5 files of 20 MB), host disk bounded
+  driver: local
+
+services:
+  backup:
+    image: ${IMAGE_BACKUP:-ghcr.io/bowler-hats/runner-ci-backup:unreleased}
+    restart: unless-stopped
+    user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"   # the image's "node" user; any other id works (the image needs no passwd entry), to own a host folder
+    read_only: true
+    tmpfs:
+      - /tmp                          # the only other place it could write, in memory
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512                   # git, git-lfs and restic start many processes and threads (Go); one repository at a time
+    mem_limit: 1g                     # restic holds an index of the repository in memory and git fsck reads packs: 1 GB for a few GB of dump; raise it for a very large one
+    memswap_limit: 1g                 # same value as the memory limit: no swap
+    cpus: 1.0                         # a night's copy is network and disk bound; one CPU keeps the host's other stacks responsive
+    healthcheck:
+      test: [CMD, node, /app/backup/probe.mjs]   # /healthz: fails when the scheduler stopped ticking, or a run lasts over 24 hours
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging: *logging
+    environment:
+      BACKUP_ORG: ${BACKUP_ORG:?BACKUP_ORG to set: the organization whose repositories are backed up (GUIDE, section Backup)}
+      BACKUP_PUBLIC_URL: ${BACKUP_PUBLIC_URL:-}    # optional override; empty: the Host header of the browser's request
+      BACKUP_PORT: ${BACKUP_PORT:-8788}
+      BACKUP_APP_NAME: ${BACKUP_APP_NAME:-}        # empty: <BACKUP_ORG>-backup
+      BACKUP_APP_ID: ${BACKUP_APP_ID:-}            # fallback only: App ID of an App created by hand, with its key in /data/app.pem
+      BACKUP_TIME: ${BACKUP_TIME:-02:30}           # nightly pass, UTC (HH:MM)
+      BACKUP_RESTORE_DAY: ${BACKUP_RESTORE_DAY:-1} # monthly restore test: day of the month (1 to 28), after that night's pass
+      BACKUP_OFFSITE: ${BACKUP_OFFSITE:-}          # empty: restic; "external": the host's own backup software carries /dump off-site
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}    # any restic backend (folder, rest:, s3:...); empty: no off-site copy by this stack
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:-}        # secret: encrypts the off-site copy; keep a copy of it away from this host
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}          # secret, for an s3: repository
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}  # secret, for an s3: repository
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-}        # for an s3: repository, when its region is not the default
+      BACKUP_HC_PING_KEY: ${BACKUP_HC_PING_KEY:-}  # secret; empty: no monitoring
+      BACKUP_HC_SLUG: ${BACKUP_HC_SLUG:-backup}
+    ports:
+      - "${BACKUP_LISTEN:-0.0.0.0}:${BACKUP_PORT:-8788}:${BACKUP_PORT:-8788}"   # the page that creates the App, then its status (counts and short hashes only); home network, never the Internet
+    volumes:
+      - data:/data                    # the App's key (mode 600), the state, restic's cache and the restore test's folder: private
+      - ${BACKUP_DUMP_DIR:-dump}:/dump   # the copy: a named volume by default, or a host folder (a NAS shared folder that the host's backup software reads)
+    networks: [backup]
+
+volumes:
+  data:
+  dump:
+
+networks:
+  backup:
+    driver: bridge                    # its own network: GitHub, Healthchecks and the restic destination over the Internet or the home network, nothing else of the stack
+    enable_ipv6: false
