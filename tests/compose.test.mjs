@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { IMAGES, SOURCE_TAG, render, version } from '../tools/render-version.mjs';
+import { IMAGES, PINNED_FILES, SOURCE_TAG, render, version } from '../tools/render-version.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = (f) => fs.readFileSync(new URL(f, root), 'utf8');
@@ -13,6 +13,8 @@ const read = (f) => fs.readFileSync(new URL(f, root), 'utf8');
 const newer = (a, b) => { const [x, y] = [a, b].map((s) => s.split('.').map(Number)); const i = x.findIndex((n, k) => n !== y[k]); return i >= 0 && x[i] > y[i]; };
 const compose = read('docker-compose.yml');
 const env = read('.env.example');
+const clockCompose = read('clock/docker-compose.yml');
+const clockEnv = read('clock/.env.example');
 const entrypoint = read('images/runner/entrypoint.sh');
 const workflows = fs.readdirSync(new URL('.github/workflows/', root)).map((f) => [f, read(`.github/workflows/${f}`)]);
 
@@ -23,29 +25,34 @@ const interpolations = (text) =>
     form: form ?? '',
     value: value ?? '',
   }));
-const envLines = (pattern) => new Map([...env.matchAll(pattern)].map(([, name, value]) => [name, value]));
-const active = envLines(/^([A-Z_][A-Z0-9_]*)=(.*)$/gm);
-const commented = envLines(/^# ([A-Z_][A-Z0-9_]*)=(.*)$/gm);
+const envLines = (text, pattern) => new Map([...text.matchAll(pattern)].map(([, name, value]) => [name, value]));
+const active = envLines(env, /^([A-Z_][A-Z0-9_]*)=(.*)$/gm);
+const commented = envLines(env, /^# ([A-Z_][A-Z0-9_]*)=(.*)$/gm);
 
-test('compose: each setting has its form and its .env.example line', () => {
-  const seen = new Map();
-  for (const v of interpolations(compose)) {
-    assert.ok(v.form === ':-' || v.form === ':?', `${v.raw}: neither recommended value (:-) nor requirement (:?)`);
-    if (v.form === ':?') {
-      assert.ok(v.value.trim(), `${v.raw}: empty message`);
-      assert.equal(active.get(v.name), '', `${v.name} to set: empty active line expected in .env.example`);
-      continue;
+// Both stacks follow the same rules: the runners' (root) and the clock's (clock/).
+for (const [stack, composeText, envText] of [['runners', compose, env], ['clock', clockCompose, clockEnv]]) {
+  test(`compose (${stack}): each setting has its form and its .env.example line`, () => {
+    const act = envLines(envText, /^([A-Z_][A-Z0-9_]*)=(.*)$/gm);
+    const com = envLines(envText, /^# ([A-Z_][A-Z0-9_]*)=(.*)$/gm);
+    const seen = new Map();
+    for (const v of interpolations(composeText)) {
+      assert.ok(v.form === ':-' || v.form === ':?', `${v.raw}: neither recommended value (:-) nor requirement (:?)`);
+      if (v.form === ':?') {
+        assert.ok(v.value.trim(), `${v.raw}: empty message`);
+        assert.equal(act.get(v.name), '', `${v.name} to set: empty active line expected in .env.example`);
+        continue;
+      }
+      assert.ok(com.has(v.name), `${v.name}: line "# ${v.name}=${v.value}" expected in .env.example`);
+      assert.equal(com.get(v.name), v.value, `${v.name}: .env.example value differs from the compose`);
+      if (seen.has(v.name)) assert.equal(seen.get(v.name), v.value, `${v.name}: two recommended values in the compose`);
+      seen.set(v.name, v.value);
     }
-    assert.ok(commented.has(v.name), `${v.name}: line "# ${v.name}=${v.value}" expected in .env.example`);
-    assert.equal(commented.get(v.name), v.value, `${v.name}: .env.example value differs from the compose`);
-    if (seen.has(v.name)) assert.equal(seen.get(v.name), v.value, `${v.name}: two recommended values in the compose`);
-    seen.set(v.name, v.value);
-  }
-  for (const name of [...active.keys(), ...commented.keys()]) {
-    if (name === 'COMPOSE_PROFILES') continue; // read by compose itself
-    assert.ok(interpolations(compose).some((v) => v.name === name), `${name}: .env.example line that the compose does not read`);
-  }
-});
+    for (const name of [...act.keys(), ...com.keys()]) {
+      if (name === 'COMPOSE_PROFILES') continue; // read by compose itself
+      assert.ok(interpolations(composeText).some((v) => v.name === name), `${name}: .env.example line that the compose does not read`);
+    }
+  });
+}
 
 test('compose: ${VAR:?} only in an always-active service (not in repo-2, which has a profile)', () => {
   const repo2 = compose.slice(compose.indexOf('\n  repo-2:'), compose.indexOf('\nnetworks:'));
@@ -65,10 +72,15 @@ test('compose: the entrypoint defaults equal those of the compose', () => {
 
 test('compose: no build on the host, repository images tagged unreleased (the release pins version and digest)', () => {
   assert.doesNotMatch(compose, /^\s+build:/m, 'images published by this repository: nothing to build on the host');
-  for (const image of Object.values(IMAGES)) {
-    assert.match(compose, new RegExp(`\\$\\{IMAGE_[A-Z]+:-${image.replaceAll('.', '\\.')}:${SOURCE_TAG}\\}`), `${image}:${SOURCE_TAG} expected in the compose`);
-    assert.ok(env.includes(`=${image}:${SOURCE_TAG}\n`), `${image}:${SOURCE_TAG} expected in .env.example`);
+  for (const [file, text, keys] of [['docker-compose.yml', compose, ['runner', 'egress']], ['clock/docker-compose.yml', clockCompose, ['clock']]]) {
+    assert.doesNotMatch(text, /^\s+build:/m, `${file}: nothing to build on the host`);
+    for (const image of keys.map((k) => IMAGES[k]))
+      assert.match(text, new RegExp(`\\$\\{IMAGE_[A-Z]+:-${image.replaceAll('.', '\\.')}:${SOURCE_TAG}\\}`), `${image}:${SOURCE_TAG} expected in ${file}`);
   }
+  for (const [file, text, keys] of [['.env.example', env, ['runner', 'egress']], ['clock/.env.example', clockEnv, ['clock']]]) {
+    for (const image of keys.map((k) => IMAGES[k])) assert.ok(text.includes(`=${image}:${SOURCE_TAG}\n`), `${image}:${SOURCE_TAG} expected in ${file}`);
+  }
+  assert.deepEqual(PINNED_FILES.map((f) => f.source), ['docker-compose.yml', '.env.example', 'clock/docker-compose.yml', 'clock/.env.example'], 'every file that names an image is pinned by the release');
   assert.ok(!fs.existsSync(new URL('VERSION', root)), 'no VERSION file: the version is the one CHANGELOG.md opens on');
 });
 
@@ -96,7 +108,9 @@ test('compose: hard rules (no version:, no published port, no privileged, harden
 });
 
 test('public repository: no served repository name or token in the stack files', () => {
-  for (const [f, t] of [['docker-compose.yml', compose], ['.env.example', env]]) {
+  const clockCode = fs.readdirSync(new URL('images/clock/', root)).filter((f) => f.endsWith('.mjs')).map((f) => [`images/clock/${f}`, read(`images/clock/${f}`)]);
+  for (const [f, t] of clockCode) assert.doesNotMatch(t, /bowler-hats\/(?!runner-ci)/, `${f}: another repository's name`);
+  for (const [f, t] of [['docker-compose.yml', compose], ['.env.example', env], ['clock/docker-compose.yml', clockCompose], ['clock/.env.example', clockEnv]]) {
     assert.doesNotMatch(t, /bowler-hats\/(?!runner-ci)/, `${f}: served repository name (it goes in the installation's .env)`);
     assert.doesNotMatch(t, /github_pat_|ghp_/, `${f}: token`);
   }
@@ -120,7 +134,7 @@ test('entrypoint: refuses a public repository or an open runner group before any
 });
 
 test('images: bases pinned by version and digest', () => {
-  for (const f of ['images/runner/Dockerfile', 'images/egress/Dockerfile']) {
+  for (const f of ['images/runner/Dockerfile', 'images/egress/Dockerfile', 'images/clock/Dockerfile']) {
     const lines = [...read(f).matchAll(/^FROM\s+(\S+)(?:\s+AS\s+(\S+))?/gim)];
     assert.ok(lines.length >= 1, `${f}: FROM`);
     const stages = new Set();
@@ -130,6 +144,61 @@ test('images: bases pinned by version and digest', () => {
       if (as) stages.add(as);
     }
   }
+});
+
+test('clock compose: hardened, non-root, read-only, bounded, volume for its data, port on every interface by default (home network)', () => {
+  assert.doesNotMatch(clockCompose, /^version:/m);
+  assert.doesNotMatch(clockCompose, /privileged|network_mode|docker\.sock|env_file|pid:|ipc:/);
+  for (const directive of ['read_only: true', 'cap_drop: [ALL]', 'no-new-privileges:true', 'pids_limit:', 'mem_limit:', 'memswap_limit:', 'logging: *logging', 'healthcheck:'])
+    assert.equal(clockCompose.split(directive).length - 1, 1, `${directive}: expected once, on the clock`);
+  assert.doesNotMatch(clockCompose, /cap_add/, 'no capability added back');
+  assert.match(clockCompose, /^ {4}user: "1000:1000"/m, 'not root');
+  assert.match(clockCompose, /mem_limit: 128m\n {4}memswap_limit: 128m[^\n]*\n/, 'swap limit equal to the memory limit (no swap)');
+  assert.match(clockCompose, /^x-logging: &logging[^\n]*\n {2}driver: local$/m, 'logs rotated by the local driver');
+  assert.match(clockCompose, /- "\$\{CLOCK_LISTEN:-0\.0\.0\.0\}:\$\{CLOCK_PORT:-8787\}:\$\{CLOCK_PORT:-8787\}"/, 'published on every interface unless CLOCK_LISTEN says otherwise: the server is on the home network, the page shows counts only');
+  assert.match(clockCompose, /CLOCK_PUBLIC_URL: \$\{CLOCK_PUBLIC_URL:-\}/, 'optional: empty by default');
+  assert.equal([...clockCompose.matchAll(/^ {6}- "/gm)].length, 1, 'one published port');
+  assert.match(clockCompose, /volumes:\n {6}- data:\/data\s[^\n]*\n/, 'named volume for /data, not a host folder');
+  assert.match(clockCompose, /^volumes:\n {2}data:\n/m);
+  assert.equal(clockCompose.match(/^ {4}volumes:\n((?: {6}- .*\n)+)/m)[1].trim().split('\n').length, 1, 'only the data volume is mounted: no host path');
+  assert.match(clockCompose, /CLOCK_ORG: \$\{CLOCK_ORG:\?/, 'the organization is required');
+  assert.match(clockCompose, /test: \[CMD, node, \/app\/healthcheck\.mjs\]/);
+  assert.equal(compose.includes('clock'), false, 'the runners\' compose does not mention the clock: the existing installation stays as it is');
+});
+
+test('clock image: Node only, no npm dependency, pinned base, non-root user, files copied by pattern', () => {
+  const dockerfile = read('images/clock/Dockerfile');
+  assert.match(dockerfile, /^FROM node:24[\w.-]*@sha256:[0-9a-f]{64}$/m, 'Node 24, pinned');
+  assert.match(dockerfile, /^USER node$/m);
+  assert.doesNotMatch(dockerfile.replace(/^#.*$/gm, ''), /\bnpm\b|\bapk\b|\bcurl\b|package(-lock)?\.json/, 'nothing installed');
+  const dir = fs.readdirSync(new URL('images/clock/', root));
+  assert.ok(!dir.includes('package.json') && !dir.includes('node_modules'));
+  const modules = dir.filter((f) => f.endsWith('.mjs'));
+  assert.ok(modules.includes('main.mjs') && modules.includes('healthcheck.mjs'));
+  for (const f of modules) {
+    for (const [, spec] of read(`images/clock/${f}`).matchAll(/^import .*? from '([^']+)'/gm))
+      assert.ok(spec.startsWith('node:') || spec.startsWith('./'), `${f}: imports ${spec}, which is not a Node built-in or a module of the image`);
+  }
+});
+
+test('ci: the clock image is built, tested, scanned, exported, pushed and attested like the others, with no new capability', () => {
+  const ci = read('.github/workflows/ci.yml');
+  const jobs = Object.fromEntries(jobsOf(ci));
+  assert.match(jobs.images, /context: images\/clock\n {10}load: true\n {10}tags: runner-ci-clock:test/, 'built');
+  assert.match(jobs.images, /tests\/clock-image-test\.sh runner-ci-clock:test/, 'started and tested');
+  assert.match(jobs.images, /tools\/trivy\.sh runner-ci-runner:test runner-ci-egress:test runner-ci-clock:test/, 'scanned');
+  assert.match(jobs.images, /type=oci,dest=\$\{\{ runner\.temp \}\}\/release\/runner-ci-clock\.tar/, 'exported');
+  assert.match(jobs.images, /same "\$DIR\/runner-ci-clock\.tar" runner-ci-clock:test "\$DIGEST_CLOCK"/, 'the export is the tested image');
+  assert.match(jobs.images, /render-version\.mjs "\$OUT" "\$DIGEST_RUNNER" "\$DIGEST_EGRESS" "\$DIGEST_CLOCK"/, 'pinned in the release files');
+  assert.match(jobs.publish, /push release\/runner-ci-clock\.tar ghcr\.io\/bowler-hats\/runner-ci-clock "\$DIGEST_CLOCK"/, 'pushed');
+  assert.match(jobs.publish, /subject-name: ghcr\.io\/bowler-hats\/runner-ci-clock\n {10}subject-digest: \$\{\{ needs\.images\.outputs\.digest-clock \}\}/, 'attested');
+  assert.match(jobs['deploy-files'], /--pattern clock-docker-compose\.yml --pattern clock-env\.example/, 'clock files of the release read');
+  assert.match(jobs.deploy, /path: "clock\/docker-compose\.yml"[^\n]*\n[^\n]*path: "clock\/\.env"/, 'clock files written to the deploy branch');
+  // Nothing that makes the workflow riskier: same triggers, same rights as before the clock.
+  assert.deepEqual([...ci.split('\npermissions:')[0].matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]), ['pull_request', 'push', 'schedule', 'workflow_dispatch']);
+  assert.deepEqual(Object.fromEntries(Object.entries(jobs).map(([n, j]) => [n, capabilities(j)])),
+    { checks: [], 'fonts-reference': [], images: [], publish: ['packages', 'id-token', 'attestations'], release: ['contents'], 'deploy-files': [], deploy: ['contents'],
+      'site-build': [], site: ['pages', 'id-token', 'environment'], common: [], version: [], check: [], 'weekly-scan': ['security-events'] });
 });
 
 test('workflows: never on a self-hosted runner, actions pinned by digest, permissions closed at the top', () => {
@@ -244,8 +313,15 @@ test('render-version: each repository image gets its version and its digest', ()
   const a = `sha256:${'a'.repeat(64)}`;
   const b = `sha256:${'b'.repeat(64)}`;
   const v = '9.8.7';
+  const c = `sha256:${'c'.repeat(64)}`;
   const { text, n } = render(compose, v, { runner: a, egress: b });
-  assert.equal(n, 2);
+  assert.equal(n, 2, 'the runners\' compose needs no clock digest');
+  const clock = render(clockCompose, v, { runner: a, egress: b, clock: c });
+  assert.equal(clock.n, 1);
+  assert.ok(clock.text.includes(`${IMAGES.clock}:${v}@${c}`));
+  assert.equal(render(clockEnv, v, { clock: c }).n, 1);
+  assert.throws(() => render(clockCompose, v, { runner: a, egress: b }), /clock digest/, 'a digest is needed for each image the file names');
+  assert.throws(() => render(clockCompose, v, { clock: 'sha256:short' }), /clock digest/);
   assert.ok(text.includes(`${IMAGES.runner}:${v}@${a}`) && text.includes(`${IMAGES.egress}:${v}@${b}`));
   assert.equal(render(text, v, { runner: a, egress: b }).text, text, 'idempotent rendering');
   assert.equal(render(env, v, { runner: a, egress: b }).n, 2);

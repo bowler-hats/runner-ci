@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.4.0 (2026-12-11)
+New clock image (runner-ci-clock) and a second Dockhand stack, clock/docker-compose.yml, that starts by workflow_dispatch the scheduled workflows GitHub's scheduler drops, for every repository an organization GitHub App can see: no personal token, no list to maintain, creation of the App in two clicks, optional Healthchecks.io monitoring. The runners' stack at the root is unchanged; the release now attaches the clock's compose and env example too, and the deploy branch carries them in clock/.
+
 ## v1.3.7 (2026-12-10)
 The tag and the immutable GitHub release are now made by the organization's shared version workflow, with the compose and env.example pinned by version and digest attached as before; the version number is written only by changie, and the sources tag both images `unreleased`. Both images are rebuilt with the day's packages; their contents are unchanged.
 

@@ -2,7 +2,7 @@
 // Generated blocks of GUIDE.md: what the guide says about the files of the stack is written from those files, so that it
 // cannot drift. Each block sits between "<!-- BEGIN GENERATED: name -->" and "<!-- END GENERATED: name -->" and is
 // rewritten whole, except the Description column of the variables, which is kept by variable name (a new variable gets
-// "TODO", which the check refuses). The prose around the blocks is written by hand, in the pull request that changes
+// "TODO", which the check refuses; one table for the runners' stack, one for the clock's). The prose around the blocks is written by hand, in the pull request that changes
 // the stack.
 // Usage: node tools/guide.mjs          rewrite the blocks of GUIDE.md
 //        node tools/guide.mjs --check  exit 1 when a block is stale or a description is missing (CI, job checks)
@@ -175,7 +175,7 @@ export function imageRows(dockerfile) {
 
 function imagesBlock(files) {
   const lines = ['| Image | Part | Content |', '|---|---|---|'];
-  for (const [name, path] of [['runner-ci', 'images/runner/Dockerfile'], ['runner-ci-egress', 'images/egress/Dockerfile']]) {
+  for (const [name, path] of [['runner-ci', 'images/runner/Dockerfile'], ['runner-ci-egress', 'images/egress/Dockerfile'], ['runner-ci-clock', 'images/clock/Dockerfile']]) {
     for (const [part, content] of imageRows(files[path])) lines.push(`| ${code(name)} | ${cell(part)} | ${cell(content)} |`);
   }
   return lines.join('\n');
@@ -199,10 +199,13 @@ function descriptions(block) {
   return kept;
 }
 
-function variablesBlock(files, previous) {
+const variablesBlock = (files, previous) => variablesTable(files['docker-compose.yml'], files['.env.example'], previous);
+const clockVariablesBlock = (files, previous) => variablesTable(files['clock/docker-compose.yml'], files['clock/.env.example'], previous);
+
+function variablesTable(compose, env, previous) {
   const kept = descriptions(previous);
   const lines = ['| Variable | Default | Description |', '|---|---|---|'];
-  for (const [name, v] of variables(files['docker-compose.yml'], files['.env.example'])) {
+  for (const [name, v] of variables(compose, env)) {
     // An image of this repository: its sources say `unreleased`, the release pins its version and digest.
     const value = v.value?.replace(/:unreleased$/, ':<version>@<digest>');
     const def = v.required ? '**required**' : value ? code(value) : 'empty';
@@ -259,13 +262,16 @@ function egressBlock(files) {
 }
 
 function versionBlock(files) {
-  const images = [...files['docker-compose.yml'].matchAll(/:-(ghcr\.io\/[^}:]+):[\w.-]+\}/g)].map((m) => code(m[1]));
-  return `This guide describes the stack of the [latest release](https://github.com/bowler-hats/runner-ci/releases/latest): images ${images.join(' and ')}, ` +
-    'pinned by version and digest in the compose attached to each release and on the `deploy` branch (the sources tag them `unreleased`).';
+  const named = (text) => [...text.matchAll(/:-(ghcr\.io\/[^}:]+):[\w.-]+\}/g)].map((m) => code(m[1]));
+  const runners = named(files['docker-compose.yml']);
+  const clock = named(files['clock/docker-compose.yml']);
+  return `This guide describes the stacks of the [latest release](https://github.com/bowler-hats/runner-ci/releases/latest): images ${runners.join(' and ')} for the runners, and ${clock.join(' and ')} for the clock (section "Clock"), ` +
+    'pinned by version and digest in the composes attached to each release and on the `deploy` branch (the sources tag them `unreleased`).';
 }
 
-const GENERATORS = { version: versionBlock, images: imagesBlock, variables: variablesBlock, egress: egressBlock };
-export const SOURCES = ['docker-compose.yml', '.env.example', 'images/runner/Dockerfile', 'images/egress/Dockerfile', 'images/egress/squid.conf'];
+const GENERATORS = { version: versionBlock, images: imagesBlock, variables: variablesBlock, 'clock-variables': clockVariablesBlock, egress: egressBlock };
+export const SOURCES = ['docker-compose.yml', '.env.example', 'clock/docker-compose.yml', 'clock/.env.example', 'images/runner/Dockerfile', 'images/egress/Dockerfile',
+  'images/clock/Dockerfile', 'images/egress/squid.conf'];
 
 export function renderGuide(guide, files) {
   const seen = new Set();

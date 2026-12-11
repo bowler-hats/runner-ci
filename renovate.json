@@ -14,7 +14,8 @@
       "description": "Images published by this repository: the sources tag them `unreleased`; their version and digest is only written in the compose attached to each GitHub release (tools/render-version.mjs).",
       "matchPackageNames": [
         "ghcr.io/bowler-hats/runner-ci",
-        "ghcr.io/bowler-hats/runner-ci-egress"
+        "ghcr.io/bowler-hats/runner-ci-egress",
+        "ghcr.io/bowler-hats/runner-ci-clock"
       ],
       "enabled": false
     },
@@ -25,6 +26,19 @@
         "mcr.microsoft.com/dotnet/runtime-deps",
         "ubuntu/squid",
         "playwright"
+      ],
+      "groupName": "base images",
+      "schedule": [
+        "before 6am on monday"
+      ]
+    },
+    {
+      "description": "Base image of the clock (Node, version and digest of its Dockerfile): grouped with the other base images, every Monday.",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchDepNames": [
+        "node"
       ],
       "groupName": "base images",
       "schedule": [
