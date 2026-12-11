@@ -48,7 +48,7 @@ const MAX_INLINE_WAIT = 120_000;
 export const CACHE_LIMIT = 6_000_000;
 
 // deps: fetch, sleep(ms) (abortable by the caller), now() in milliseconds.
-export function createClient({ fetch: doFetch = globalThis.fetch, sleep, now = Date.now, base = API, log = { warn() {} }, cacheLimit = CACHE_LIMIT }) {
+export function createClient({ fetch: doFetch = globalThis.fetch, sleep, now = Date.now, base = API, log = { warn() {} }, cacheLimit = CACHE_LIMIT, userAgent = 'runner-ci-clock' }) {
   // ETag cache: one entry per GET url (never per token: the url is enough), holding the raw text of the answer (parsed again
   // at each hit), replaced in place, the least recently used one dropped when the total size passes the limit.
   const etags = new Map(); // url + raw -> { etag, text, size }
@@ -80,7 +80,7 @@ export function createClient({ fetch: doFetch = globalThis.fetch, sleep, now = D
       const headers = {
         accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
         'x-github-api-version': '2022-11-28',
-        'user-agent': 'runner-ci-clock',
+        'user-agent': userAgent,
       };
       if (!anonymous) headers.authorization = `Bearer ${token ?? jwt}`;
       if (body !== undefined) headers['content-type'] = 'application/json';
