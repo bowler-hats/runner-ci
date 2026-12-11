@@ -8,15 +8,16 @@ import { backupRun, cleanRemotes, copiedNames, missedAttachments } from './mirro
 import { checkRepository } from './verify.mjs';
 import { tail } from './proc.mjs';
 import { tag } from './scrub.mjs';
-import { dayOf, monthOf } from './schedule.mjs';
+import { dayOf, monthOf, ATTEMPTS, RETRY_MS } from './schedule.mjs';
 
 export const NO_OFFSITE = 'no off-site repository set';
 const sha = (s) => createHash('sha256').update(s).digest('hex').slice(0, 12);
 
 // deps: config, app, client, tokens, state, persist(state), pinger, log, scrub (applied to every failure text), offsite, now,
+// attempts (of a failing pass in one day, ATTEMPTS by default),
 // copy(a) -> {code, out} (the copy of one repository: github-backup; replaced in tests).
 export function createBackup(deps) {
-  const { config, app, client, tokens, state, persist, pinger, log, offsite, scrub = (t) => t, now = () => new Date() } = deps;
+  const { config, app, client, tokens, state, persist, pinger, log, offsite, scrub = (t) => t, now = () => new Date(), attempts = ATTEMPTS } = deps;
   const copy = deps.copy ?? ((a, signal) => backupRun(config, a, signal));
   const outDir = join(config.dumpDir, 'github');
   const restoreDir = join(config.dataDir, 'restore-test');
@@ -49,7 +50,7 @@ export function createBackup(deps) {
     let repos = [];
     let offsiteLine = '';
     let newlyMissed = 0;
-    let scanned = false;
+    let scanned = null; // the missed attachments not reported yet, once the copy was read
     let missedTotal = 0;
     await pinger.ping(config.hcSlug, 'start');
     try {
@@ -77,10 +78,9 @@ export function createBackup(deps) {
       // Attachments the tool could not fetch: each one reported once (a hash of repository, item and URL is remembered).
       const missed = new Set(repos.flatMap((r) => missedAttachments(outDir, r.name).map((m) => sha(`${r.full_name}/${m}`))));
       const fresh = [...missed].filter((h) => !state.reported.includes(h));
-      scanned = true;
+      scanned = fresh;
       missedTotal = missed.size;
       newlyMissed = fresh.length;
-      state.reported = [...new Set([...state.reported, ...fresh])];
       // Off-site.
       if (config.offsite === 'external') offsiteLine = 'off-site copy is external: not verified by this stack';
       else if (!config.resticRepository) { offsiteLine = NO_OFFSITE; fail(null, NO_OFFSITE); }
@@ -101,12 +101,24 @@ export function createBackup(deps) {
       fail(null, e.message);
     }
     const ok = failures.length === 0;
-    const summary = { at: started.toISOString(), seconds: Math.round((now() - started) / 1000), ok, repositories: repos.length, failures, offsite: offsiteLine, attachments: { newlyMissed, missed: missedTotal } };
+    // Attempt of the day: a failed pass is retried (schedule.mjs) and reported as failed only at the last attempt.
+    const attempt = state.lastPassDay === dayOf(started) && state.retryAt ? (state.attempt ?? 1) + 1 : 1;
+    const final = ok || attempt >= attempts;
+    const summary = { at: started.toISOString(), seconds: Math.round((now() - started) / 1000), ok, attempt, repositories: repos.length, failures, offsite: offsiteLine, attachments: { newlyMissed, missed: missedTotal } };
     state.lastPassDay = dayOf(started);
     state.lastPass = summary;
+    state.attempt = attempt;
+    state.retryAt = final ? null : new Date(now().getTime() + RETRY_MS).toISOString();
+    if (final && scanned) state.reported = [...new Set([...state.reported, ...scanned])];
     persist(state);
     const body = `repositories: ${repos.length}, failed: ${new Set(failures.map((f) => f.repo ?? 'pass')).size}\n${offsiteLine}\n${failures.map((f) => `${f.repo ?? 'pass'}: ${f.text}`).join('\n')}`.trim();
     for (const f of failures) log.error(`${f.repo ?? 'pass'}: ${f.text}`);
+    if (!final) {
+      log.warn(`pass failed (attempt ${attempt} of ${attempts}): tried again at ${state.retryAt}`);
+      await pinger.ping(config.hcSlug, 'log', `attempt ${attempt} of ${attempts} failed, tried again at ${state.retryAt}\n${failures[0].text}\n${body}`);
+      running = null;
+      return summary;
+    }
     log.info(`pass ${ok ? 'ok' : 'failed'}: ${repos.length} repositories in ${summary.seconds} s`);
     await pinger.ping(config.hcSlug, ok, ok ? body : `${failures[0].text}\n${body}`);
     // One failure signal per new missed attachment (count only), then a success once nothing new is missing.

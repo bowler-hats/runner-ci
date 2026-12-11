@@ -84,7 +84,8 @@ export function fakeRestic(state) {
 }
 
 // Everything a test needs: a backup instance on temporary data and dump folders.
-export function setup({ env = {}, repos, restic = {}, copy, installed = true, fail } = {}) {
+// attempts: 1 by default, so that a failing pass reports at once; the retry has its own test.
+export function setup({ env = {}, repos, restic = {}, copy, installed = true, fail, attempts = 1, clock } = {}) {
   const data = tmp('backup-data-');
   const dump = tmp('backup-dump-');
   const config = readConfig({ BACKUP_ORG: 'org', RESTIC_REPOSITORY: '/restic', RESTIC_PASSWORD: 'correct horse battery', BACKUP_HC_PING_KEY: 'ping-ping-ping', ...env, BACKUP_DATA_DIR: data, BACKUP_DUMP_PATH: dump });
@@ -102,8 +103,8 @@ export function setup({ env = {}, repos, restic = {}, copy, installed = true, fa
   const scrub = createScrubber({ secrets: config.secrets, names: () => backup?.knownNames() ?? [] });
   const pinger = createPinger({ key: config.hcKey, fetch: net.fetch, sleep, log });
   const scrubbed = { ...pinger, ping: (slug, ok, body = '') => pinger.ping(slug, ok, scrub(body)) };
-  backup = createBackup({ config, app, client, tokens: createTokens({ client, app }), state, persist: () => {}, pinger: scrubbed, log, scrub, offsite, copy });
-  const pings = () => net.calls.filter((c) => c.host === 'hc-ping.com').map((c) => ({ slug: c.path.split('/')[2], kind: c.path.endsWith('/fail') ? 'fail' : c.path.endsWith('/start') ? 'start' : 'ok', body: c.body }));
+  backup = createBackup({ config, app, client, tokens: createTokens({ client, app }), state, persist: () => {}, pinger: scrubbed, log, scrub, offsite, copy, attempts, ...(clock ? { now: clock } : {}) });
+  const pings = () => net.calls.filter((c) => c.host === 'hc-ping.com').map((c) => ({ slug: c.path.split('/')[2], kind: c.path.match(/\/(fail|start|log)$/)?.[1] ?? 'ok', body: c.body }));
   return { config, data, dump, state, backup, net, lines, pings, restic: fr, outDir: join(dump, 'github') };
 }
 

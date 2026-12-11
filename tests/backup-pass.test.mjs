@@ -5,6 +5,7 @@ import { writeFileSync, mkdirSync, cpSync, existsSync, readdirSync } from 'node:
 import { join } from 'node:path';
 import { setup, tmp, makeMirror, fakeCopy, git } from './backup-fake.mjs';
 import { shortHash } from '../images/backup/scrub.mjs';
+import { nightlyDue, restoreDue } from '../images/backup/schedule.mjs';
 
 const template = join(tmp(), 'tpl.git');
 const refs = makeMirror(template);
@@ -236,4 +237,38 @@ test('restore test: no restic repository and BACKUP_OFFSITE=external tests the l
 test('restore test: an empty restic repository (no snapshot yet) is a failure with that cause', async () => {
   const x = setup({ repos: [repo('a')], restic: { repo: true } });
   assert.match((await x.backup.restoreTest()).failures[0].text, /no snapshot yet/);
+});
+
+test('a failed night is tried again: only a log signal until the last attempt, then the failure; a success on a retry is a success', async () => {
+  const world = [repo('a')];
+  let down = 5; // the copy fails while down > 0
+  const copy = fakeCopy(template, world);
+  const flaky = async (a, s) => (down-- > 0 ? { code: 1, out: 'GitHub unavailable' } : copy(a, s));
+  let t = new Date('2026-12-11T02:30:00Z');
+  const x = setup({ repos: world, restic: { repo: true }, copy: flaky, attempts: 3, clock: () => t });
+  const kinds = () => x.pings().filter((p) => p.slug === 'backup').map((p) => p.kind);
+  await x.backup.nightly();
+  assert.deepEqual(kinds(), ['start', 'log'], 'first failure: no alarm');
+  assert.equal(x.state.retryAt, '2026-12-11T03:00:00.000Z', 'tried again 30 minutes later');
+  assert.equal(nightlyDue(new Date('2026-12-11T02:59:00Z'), '02:30', x.state.lastPassDay, x.state.retryAt), false);
+  assert.equal(nightlyDue(new Date('2026-12-11T03:00:00Z'), '02:30', x.state.lastPassDay, x.state.retryAt), true);
+  assert.equal(restoreDue(new Date('2026-12-11T03:00:00Z'), 1, '2026-11', x.state.lastPassDay, x.state.retryAt), false, 'no restore test while a retry is pending');
+  t = new Date('2026-12-11T03:00:00Z');
+  await x.backup.nightly();
+  t = new Date('2026-12-11T03:30:00Z');
+  const third = await x.backup.nightly();
+  assert.equal(third.attempt, 3);
+  assert.deepEqual(kinds(), ['start', 'log', 'start', 'log', 'start', 'fail'], 'reported as failed at the third attempt only');
+  assert.equal(x.state.retryAt, null);
+  assert.match(x.pings().at(-2).body, /GitHub unavailable/);
+  // Next night: attempt 1 again; it fails, then the retry succeeds.
+  down = 1;
+  t = new Date('2026-12-12T02:30:00Z');
+  assert.equal((await x.backup.nightly()).attempt, 1);
+  t = new Date('2026-12-12T03:00:00Z');
+  const ok = await x.backup.nightly();
+  assert.equal(ok.ok, true);
+  assert.equal(ok.attempt, 2);
+  assert.deepEqual(kinds().slice(6), ['start', 'log', 'start', 'ok']);
+  assert.equal(x.state.retryAt, null);
 });

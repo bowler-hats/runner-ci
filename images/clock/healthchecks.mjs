@@ -5,9 +5,10 @@
 export const HC = 'https://hc-ping.com';
 const MAX_BODY = 90_000;
 
-// `ok`: true (success), false (failure) or 'start' (the run begins: Healthchecks times it).
+// `ok`: true (success), false (failure), 'start' (the run begins: Healthchecks times it) or 'log' (a message that does not
+// change the check's status).
 export function pingUrl(key, slug, ok) {
-  return `${HC}/${encodeURIComponent(key)}/${encodeURIComponent(slug)}${ok === 'start' ? '/start' : ok ? '' : '/fail'}?create=1`;
+  return `${HC}/${encodeURIComponent(key)}/${encodeURIComponent(slug)}${ok === 'start' || ok === 'log' ? `/${ok}` : ok ? '' : '/fail'}?create=1`;
 }
 
 export function createPinger({ key, fetch: doFetch = globalThis.fetch, sleep, log }) {

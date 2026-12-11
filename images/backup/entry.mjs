@@ -88,8 +88,8 @@ async function tick() {
   const now = new Date();
   try {
     runStarted = Date.now();
-    if (nightlyDue(now, config.time, state.lastPassDay)) await backup.nightly(stop.signal);
-    else if (restoreDue(now, config.restoreDay, state.lastRestoreMonth, state.lastPassDay)) await backup.restoreTest(stop.signal);
+    if (nightlyDue(now, config.time, state.lastPassDay, state.retryAt)) await backup.nightly(stop.signal);
+    else if (restoreDue(now, config.restoreDay, state.lastRestoreMonth, state.lastPassDay, state.retryAt)) await backup.restoreTest(stop.signal);
   } catch (e) {
     log.error(`run stopped: ${e.message}`);
   }

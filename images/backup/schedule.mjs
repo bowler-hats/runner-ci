@@ -4,15 +4,21 @@ const minutes = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
 export const dayOf = (d) => d.toISOString().slice(0, 10);
 export const monthOf = (d) => d.toISOString().slice(0, 7);
 
-// The nightly pass is due once today's BACKUP_TIME is reached and no pass was attempted today.
-export function nightlyDue(now, time, lastPassDay) {
+// A failed pass is tried again after RETRY_MS, ATTEMPTS times in all, before it is reported as failed: a short GitHub or
+// network outage at night then raises no alarm.
+export const ATTEMPTS = 3;
+export const RETRY_MS = 30 * 60_000;
+
+// The nightly pass is due once today's BACKUP_TIME is reached and no pass was attempted today, or when a retry is due.
+export function nightlyDue(now, time, lastPassDay, retryAt = null) {
+  if (retryAt) return now >= new Date(retryAt);
   return dayOf(now) !== lastPassDay && now.getUTCHours() * 60 + now.getUTCMinutes() >= minutes(time);
 }
 
 // The monthly restore test is due on BACKUP_RESTORE_DAY or later in a month where it was not done, once today's pass was
-// attempted (it tests the copy that pass just made).
-export function restoreDue(now, day, lastRestoreMonth, lastPassDay) {
-  return now.getUTCDate() >= day && monthOf(now) !== lastRestoreMonth && lastPassDay === dayOf(now);
+// attempted (it tests the copy that pass just made) and no retry of it is pending.
+export function restoreDue(now, day, lastRestoreMonth, lastPassDay, retryAt = null) {
+  return !retryAt && now.getUTCDate() >= day && monthOf(now) !== lastRestoreMonth && lastPassDay === dayOf(now);
 }
 
 export function nextNightly(now, time) {
