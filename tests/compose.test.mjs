@@ -107,6 +107,25 @@ test('compose: hard rules (no version:, no published port, no privileged, harden
   assert.match(compose, /com\.docker\.network\.bridge\.gateway_mode_ipv4: isolated/);
 });
 
+// A plain (unquoted) block value may not contain ": ": docker compose then refuses the whole file ("mapping values are not
+// allowed"), which is how v1.4.0 published a clock compose that no host could load. Messages of ${VAR:?...} go in quotes.
+// A quick guard on the usual form only; the CI loads each compose file with docker compose itself (job images).
+const unquotedColons = (text) =>
+  text.split('\n').flatMap((line, i) => {
+    const m = line.match(/^\s*(?:- )?[\w.-]+: (.*)$/);
+    if (!m) return [];
+    const value = m[1].replace(/\s+#.*$/, '');
+    return /^["'[{|>&*]/.test(value) || !value.includes(': ') ? [] : [`line ${i + 1}: ${line.trim()}`];
+  });
+
+test('compose files: no plain value with ": " (not YAML)', () => {
+  const overlays = fs.readdirSync(new URL('tests/', root)).filter((f) => f.endsWith('.yml')).map((f) => [`tests/${f}`, read(`tests/${f}`)]);
+  for (const [f, t] of [['docker-compose.yml', compose], ['clock/docker-compose.yml', clockCompose], ...overlays]) {
+    assert.deepEqual(unquotedColons(t), [], `${f}: quote these values`);
+  }
+  assert.deepEqual(unquotedColons('    environment:\n      A: ${A:?A to set: the thing}\n'), ['line 2: A: ${A:?A to set: the thing}'], 'the guard sees the v1.4.0 form');
+});
+
 test('public repository: no served repository name or token in the stack files', () => {
   const clockCode = fs.readdirSync(new URL('images/clock/', root)).filter((f) => f.endsWith('.mjs')).map((f) => [`images/clock/${f}`, read(`images/clock/${f}`)]);
   for (const [f, t] of clockCode) assert.doesNotMatch(t, /bowler-hats\/(?!runner-ci)/, `${f}: another repository's name`);
@@ -161,7 +180,7 @@ test('clock compose: hardened, non-root, read-only, bounded, volume for its data
   assert.match(clockCompose, /volumes:\n {6}- data:\/data\s[^\n]*\n/, 'named volume for /data, not a host folder');
   assert.match(clockCompose, /^volumes:\n {2}data:\n/m);
   assert.equal(clockCompose.match(/^ {4}volumes:\n((?: {6}- .*\n)+)/m)[1].trim().split('\n').length, 1, 'only the data volume is mounted: no host path');
-  assert.match(clockCompose, /CLOCK_ORG: \$\{CLOCK_ORG:\?/, 'the organization is required');
+  assert.match(clockCompose, /CLOCK_ORG: "\$\{CLOCK_ORG:\?/, 'the organization is required');
   assert.match(clockCompose, /test: \[CMD, node, \/app\/healthcheck\.mjs\]/);
   assert.equal(compose.includes('clock'), false, 'the runners\' compose does not mention the clock: the existing installation stays as it is');
 });
