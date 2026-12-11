@@ -15,6 +15,8 @@ const compose = read('docker-compose.yml');
 const env = read('.env.example');
 const clockCompose = read('clock/docker-compose.yml');
 const clockEnv = read('clock/.env.example');
+const backupCompose = read('backup/docker-compose.yml');
+const backupEnv = read('backup/.env.example');
 const entrypoint = read('images/runner/entrypoint.sh');
 const workflows = fs.readdirSync(new URL('.github/workflows/', root)).map((f) => [f, read(`.github/workflows/${f}`)]);
 
@@ -29,8 +31,8 @@ const envLines = (text, pattern) => new Map([...text.matchAll(pattern)].map(([, 
 const active = envLines(env, /^([A-Z_][A-Z0-9_]*)=(.*)$/gm);
 const commented = envLines(env, /^# ([A-Z_][A-Z0-9_]*)=(.*)$/gm);
 
-// Both stacks follow the same rules: the runners' (root) and the clock's (clock/).
-for (const [stack, composeText, envText] of [['runners', compose, env], ['clock', clockCompose, clockEnv]]) {
+// The three stacks follow the same rules: the runners' (root), the clock's (clock/) and the backup's (backup/).
+for (const [stack, composeText, envText] of [['runners', compose, env], ['clock', clockCompose, clockEnv], ['backup', backupCompose, backupEnv]]) {
   test(`compose (${stack}): each setting has its form and its .env.example line`, () => {
     const act = envLines(envText, /^([A-Z_][A-Z0-9_]*)=(.*)$/gm);
     const com = envLines(envText, /^# ([A-Z_][A-Z0-9_]*)=(.*)$/gm);
@@ -72,15 +74,15 @@ test('compose: the entrypoint defaults equal those of the compose', () => {
 
 test('compose: no build on the host, repository images tagged unreleased (the release pins version and digest)', () => {
   assert.doesNotMatch(compose, /^\s+build:/m, 'images published by this repository: nothing to build on the host');
-  for (const [file, text, keys] of [['docker-compose.yml', compose, ['runner', 'egress']], ['clock/docker-compose.yml', clockCompose, ['clock']]]) {
+  for (const [file, text, keys] of [['docker-compose.yml', compose, ['runner', 'egress']], ['clock/docker-compose.yml', clockCompose, ['clock']], ['backup/docker-compose.yml', backupCompose, ['backup']]]) {
     assert.doesNotMatch(text, /^\s+build:/m, `${file}: nothing to build on the host`);
     for (const image of keys.map((k) => IMAGES[k]))
       assert.match(text, new RegExp(`\\$\\{IMAGE_[A-Z]+:-${image.replaceAll('.', '\\.')}:${SOURCE_TAG}\\}`), `${image}:${SOURCE_TAG} expected in ${file}`);
   }
-  for (const [file, text, keys] of [['.env.example', env, ['runner', 'egress']], ['clock/.env.example', clockEnv, ['clock']]]) {
+  for (const [file, text, keys] of [['.env.example', env, ['runner', 'egress']], ['clock/.env.example', clockEnv, ['clock']], ['backup/.env.example', backupEnv, ['backup']]]) {
     for (const image of keys.map((k) => IMAGES[k])) assert.ok(text.includes(`=${image}:${SOURCE_TAG}\n`), `${image}:${SOURCE_TAG} expected in ${file}`);
   }
-  assert.deepEqual(PINNED_FILES.map((f) => f.source), ['docker-compose.yml', '.env.example', 'clock/docker-compose.yml', 'clock/.env.example'], 'every file that names an image is pinned by the release');
+  assert.deepEqual(PINNED_FILES.map((f) => f.source), ['docker-compose.yml', '.env.example', 'clock/docker-compose.yml', 'clock/.env.example', 'backup/docker-compose.yml', 'backup/.env.example'], 'every file that names an image is pinned by the release');
   assert.ok(!fs.existsSync(new URL('VERSION', root)), 'no VERSION file: the version is the one CHANGELOG.md opens on');
 });
 
@@ -127,9 +129,9 @@ test('compose files: no plain value with ": " (not YAML)', () => {
 });
 
 test('public repository: no served repository name or token in the stack files', () => {
-  const clockCode = fs.readdirSync(new URL('images/clock/', root)).filter((f) => f.endsWith('.mjs')).map((f) => [`images/clock/${f}`, read(`images/clock/${f}`)]);
+  const clockCode = ['clock', 'backup'].flatMap((d) => fs.readdirSync(new URL(`images/${d}/`, root)).filter((f) => f.endsWith('.mjs')).map((f) => [`images/${d}/${f}`, read(`images/${d}/${f}`)]));
   for (const [f, t] of clockCode) assert.doesNotMatch(t, /bowler-hats\/(?!runner-ci)/, `${f}: another repository's name`);
-  for (const [f, t] of [['docker-compose.yml', compose], ['.env.example', env], ['clock/docker-compose.yml', clockCompose], ['clock/.env.example', clockEnv]]) {
+  for (const [f, t] of [['docker-compose.yml', compose], ['.env.example', env], ['clock/docker-compose.yml', clockCompose], ['clock/.env.example', clockEnv], ['backup/docker-compose.yml', backupCompose], ['backup/.env.example', backupEnv]]) {
     assert.doesNotMatch(t, /bowler-hats\/(?!runner-ci)/, `${f}: served repository name (it goes in the installation's .env)`);
     assert.doesNotMatch(t, /github_pat_|ghp_/, `${f}: token`);
   }
@@ -153,7 +155,7 @@ test('entrypoint: refuses a public repository or an open runner group before any
 });
 
 test('images: bases pinned by version and digest', () => {
-  for (const f of ['images/runner/Dockerfile', 'images/egress/Dockerfile', 'images/clock/Dockerfile']) {
+  for (const f of ['images/runner/Dockerfile', 'images/egress/Dockerfile', 'images/clock/Dockerfile', 'images/backup/Dockerfile']) {
     const lines = [...read(f).matchAll(/^FROM\s+(\S+)(?:\s+AS\s+(\S+))?/gim)];
     assert.ok(lines.length >= 1, `${f}: FROM`);
     const stages = new Set();
@@ -200,7 +202,60 @@ test('clock image: Node only, no npm dependency, pinned base, non-root user, fil
   }
 });
 
-test('ci: the clock image is built, tested, scanned, exported, pushed and attested like the others, with no new capability', () => {
+test('backup compose: hardened, any user id, read-only, bounded, data volume and dump mount, secrets only from the environment', () => {
+  assert.doesNotMatch(backupCompose, /^version:/m);
+  assert.doesNotMatch(backupCompose, /privileged|network_mode|docker\.sock|env_file|pid:|ipc:/);
+  for (const directive of ['read_only: true', 'cap_drop: [ALL]', 'no-new-privileges:true', 'pids_limit:', 'mem_limit:', 'memswap_limit:', 'logging: *logging', 'restart: unless-stopped'])
+    assert.equal(backupCompose.split(directive).length - 1, 1, `${directive}: expected once, on the backup`);
+  assert.doesNotMatch(backupCompose, /cap_add/, 'no capability added back');
+  assert.match(backupCompose, /^ {4}user: "\$\{BACKUP_UID:-1000\}:\$\{BACKUP_GID:-1000\}"/m, 'not root; any id for a host folder');
+  assert.match(backupCompose, /mem_limit: 1g[^\n]*\n {4}memswap_limit: 1g[^\n]*\n/, 'swap limit equal to the memory limit (no swap)');
+  assert.match(backupCompose, /^ {4}tmpfs:\n {6}- \/tmp\b/m);
+  assert.match(backupCompose, /^x-logging: &logging[^\n]*\n {2}driver: local$/m, 'logs rotated by the local driver');
+  assert.match(backupCompose, /- "\$\{BACKUP_LISTEN:-0\.0\.0\.0\}:\$\{BACKUP_PORT:-8788\}:\$\{BACKUP_PORT:-8788\}"/, 'published on every interface unless BACKUP_LISTEN says otherwise (home network, counts and short hashes only)');
+  assert.equal([...backupCompose.matchAll(/^ {6}- "/gm)].length, 1, 'one published port');
+  assert.match(backupCompose, /volumes:\n {6}- data:\/data\s[^\n]*\n {6}- \$\{BACKUP_DUMP_DIR:-dump\}:\/dump\s/, 'the key and state in a private named volume, the dump apart');
+  assert.match(backupCompose, /^volumes:\n {2}data:\n {2}dump:\n/m);
+  assert.match(backupCompose, /BACKUP_ORG: \$\{BACKUP_ORG:\?/, 'the organization is required');
+  assert.match(backupCompose, /test: \[CMD, node, \/app\/backup\/probe\.mjs\]/);
+  assert.match(backupCompose, /RESTIC_PASSWORD: \$\{RESTIC_PASSWORD:-\}/, 'secret: empty default, set in Dockhand');
+  assert.match(backupCompose, /secrets: set them as Dockhand secrets|set them as Dockhand secrets/, 'the comments say where the secrets go');
+  assert.doesNotMatch(backupEnv + backupCompose, /RESTIC_PASSWORD=\S|BACKUP_HC_PING_KEY=\S|AWS_SECRET_ACCESS_KEY=\S/, 'no secret value in a file of the repository');
+  assert.equal(backupCompose.includes('mem_limit: 1g'), true);
+  for (const f of [compose, clockCompose]) assert.equal(f.includes('backup'), false, 'the other composes do not mention the backup: existing installations stay as they are');
+});
+
+test('backup image: pinned base (the clock\'s), no npm dependency, restic checked against SHA256SUMS, github-backup by hash, non-root user, clock modules reused', () => {
+  const dockerfile = read('images/backup/Dockerfile');
+  const clockBase = read('images/clock/Dockerfile').match(/^FROM (\S+)$/m)[1];
+  assert.equal(dockerfile.match(/^FROM (\S+)$/m)[1], clockBase, 'same base image and digest as the clock: Renovate bumps both');
+  assert.match(dockerfile, /^USER node$/m);
+  assert.match(dockerfile, /# renovate: datasource=github-releases depName=restic\/restic\nARG RESTIC_VERSION=\d+\.\d+\.\d+\n/, 'restic version in an ARG Renovate bumps (the pattern of the other Dockerfiles)');
+  assert.match(dockerfile, /sha256sum -c restic\.sha256/, 'the release binary is verified against the release SHA256SUMS');
+  assert.match(dockerfile, /--require-hashes --only-binary :all: -r \/tmp\/requirements\.txt/);
+  const requirements = read('images/backup/requirements.txt');
+  assert.match(requirements, /^github-backup==0\.69\.1 \\\n {4}--hash=sha256:[0-9a-f]{64}$/m, 'one pinned package with its hash');
+  assert.equal([...requirements.matchAll(/^[A-Za-z]/gm)].length, 1, 'github-backup has no runtime dependency to pin');
+  assert.doesNotMatch(dockerfile.replace(/^#.*$/gm, ''), /\bnpm\b|package(-lock)?\.json|\bcurl\b/);
+  assert.match(dockerfile, /^COPY clock\/github\.mjs clock\/redact\.mjs clock\/healthchecks\.mjs clock\/app\.mjs clock\/server\.mjs \/app\/clock\/$/m, 'the clock\'s modules, not copies');
+  assert.match(dockerfile, /^COPY backup\/\*\.mjs \/app\/backup\/$/m);
+  const dir = fs.readdirSync(new URL('images/backup/', root));
+  assert.ok(!dir.includes('package.json') && !dir.includes('node_modules'));
+  const have = new Set(fs.readdirSync(new URL('images/clock/', root)));
+  for (const f of dir.filter((x) => x.endsWith('.mjs'))) {
+    for (const [, spec] of read(`images/backup/${f}`).matchAll(/^import .*? from '([^']+)'/gm)) {
+      if (spec.startsWith('node:')) continue;
+      assert.ok(spec.startsWith('./') ? dir.includes(spec.slice(2)) : spec.startsWith('../clock/') && have.has(spec.slice(9)), `${f}: imports ${spec}, which is neither a Node built-in nor a module of the image`);
+      if (spec.startsWith('../clock/')) assert.ok(dockerfile.includes(`clock/${spec.slice(9)}`), `${f}: ${spec} is not copied by the Dockerfile`);
+    }
+  }
+  for (const m of dockerfile.match(/^COPY clock\/(.+) \/app\/clock\/$/m)[1].split(' ')) {
+    for (const [, spec] of read(`images/clock/${m.replace('clock/', '')}`).matchAll(/^import .*? from '([^']+)'/gm))
+      assert.ok(spec.startsWith('node:') || dockerfile.includes(`clock/${spec.slice(2)}`), `${m} imports ${spec}, which the image does not carry`);
+  }
+});
+
+test('ci: the clock and backup images are built, tested, scanned, exported, pushed and attested like the others, with no new capability', () => {
   const ci = read('.github/workflows/ci.yml');
   const jobs = Object.fromEntries(jobsOf(ci));
   assert.match(jobs.images, /context: images\/clock\n {10}load: true\n {10}tags: runner-ci-clock:test/, 'built');
@@ -213,6 +268,16 @@ test('ci: the clock image is built, tested, scanned, exported, pushed and attest
   assert.match(jobs.publish, /subject-name: ghcr\.io\/bowler-hats\/runner-ci-clock\n {10}subject-digest: \$\{\{ needs\.images\.outputs\.digest-clock \}\}/, 'attested');
   assert.match(jobs['deploy-files'], /--pattern clock-docker-compose\.yml --pattern clock-env\.example/, 'clock files of the release read');
   assert.match(jobs.deploy, /path: "clock\/docker-compose\.yml"[^\n]*\n[^\n]*path: "clock\/\.env"/, 'clock files written to the deploy branch');
+  assert.match(jobs.images, /context: images\n {10}file: images\/backup\/Dockerfile\n {10}load: true\n {10}tags: runner-ci-backup:test/, 'built (context images/, the clock\'s modules are reused)');
+  assert.match(jobs.images, /tests\/backup-image-test\.sh runner-ci-backup:test/, 'started and tested');
+  assert.match(jobs.images, /tools\/trivy\.sh runner-ci-runner:test runner-ci-egress:test runner-ci-clock:test runner-ci-backup:test/, 'scanned');
+  assert.match(jobs.images, /file: images\/backup\/Dockerfile\n {10}outputs: type=oci,dest=\$\{\{ runner\.temp \}\}\/release\/runner-ci-backup\.tar/, 'exported');
+  assert.match(jobs.images, /same "\$DIR\/runner-ci-backup\.tar" runner-ci-backup:test "\$DIGEST_BACKUP"/, 'the export is the tested image');
+  assert.match(jobs.images, /render-version\.mjs "\$OUT" "\$DIGEST_RUNNER" "\$DIGEST_EGRESS" "\$DIGEST_CLOCK" "\$DIGEST_BACKUP"/, 'pinned in the release files');
+  assert.match(jobs.publish, /push release\/runner-ci-backup\.tar ghcr\.io\/bowler-hats\/runner-ci-backup "\$DIGEST_BACKUP"/, 'pushed');
+  assert.match(jobs.publish, /subject-name: ghcr\.io\/bowler-hats\/runner-ci-backup\n {10}subject-digest: \$\{\{ needs\.images\.outputs\.digest-backup \}\}/, 'attested');
+  assert.match(jobs['deploy-files'], /--pattern backup-docker-compose\.yml --pattern backup-env\.example/, 'backup files of the release read');
+  assert.match(jobs.deploy, /path: "backup\/docker-compose\.yml"[^\n]*\n[^\n]*path: "backup\/\.env"/, 'backup files written to the deploy branch');
   // Nothing that makes the workflow riskier: same triggers, same rights as before the clock.
   assert.deepEqual([...ci.split('\npermissions:')[0].matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]), ['pull_request', 'push', 'schedule', 'workflow_dispatch']);
   assert.deepEqual(Object.fromEntries(Object.entries(jobs).map(([n, j]) => [n, capabilities(j)])),
@@ -339,6 +404,11 @@ test('render-version: each repository image gets its version and its digest', ()
   assert.equal(clock.n, 1);
   assert.ok(clock.text.includes(`${IMAGES.clock}:${v}@${c}`));
   assert.equal(render(clockEnv, v, { clock: c }).n, 1);
+  const backup = render(backupCompose, v, { backup: c });
+  assert.equal(backup.n, 1);
+  assert.ok(backup.text.includes(`${IMAGES.backup}:${v}@${c}`));
+  assert.equal(render(backupEnv, v, { backup: c }).n, 1);
+  assert.throws(() => render(backupCompose, v, { clock: c }), /backup digest/, 'the backup needs its own digest');
   assert.throws(() => render(clockCompose, v, { runner: a, egress: b }), /clock digest/, 'a digest is needed for each image the file names');
   assert.throws(() => render(clockCompose, v, { clock: 'sha256:short' }), /clock digest/);
   assert.ok(text.includes(`${IMAGES.runner}:${v}@${a}`) && text.includes(`${IMAGES.egress}:${v}@${b}`));

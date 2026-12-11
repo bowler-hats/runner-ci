@@ -46,6 +46,8 @@ function prepare() {
   fs.writeFileSync(path.join(dir, 'release', 'env.example'), '# runner-ci stack: test\nPAT_1=\n# ORG_1=\n');
   fs.writeFileSync(path.join(dir, 'release', 'clock-docker-compose.yml'), 'services: {clock: {}}\n');
   fs.writeFileSync(path.join(dir, 'release', 'clock-env.example'), '# runner-ci clock stack: test\nCLOCK_ORG=\n# CLOCK_GRACE=5m\n# IMAGE_CLOCK=ghcr.io/x/y:1\n# CLOCK_HC_PING_KEY=\n');
+  fs.writeFileSync(path.join(dir, 'release', 'backup-docker-compose.yml'), 'services: {backup: {}}\n');
+  fs.writeFileSync(path.join(dir, 'release', 'backup-env.example'), '# runner-ci backup stack: test\nBACKUP_ORG=\n# BACKUP_TIME=02:30\n# IMAGE_BACKUP=ghcr.io/x/y:1\n# RESTIC_PASSWORD=\n');
   execFileSync(files, [path.join(dir, 'release'), '1.2.3', path.join(dir, 'out')], { stdio: 'ignore' });
   return dir;
 }
@@ -82,7 +84,7 @@ function run(branch, blob = 'ok') {
 
 test('deploy files: release composes (runners at the root, clock in clock/), .env made by tools/dotenv.mjs, README of the version', () => {
   const out = path.join(prepare(), 'out');
-  assert.deepEqual(fs.readdirSync(out).sort(), ['README.md', 'clock', 'docker-compose.yml', 'env']);
+  assert.deepEqual(fs.readdirSync(out).sort(), ['README.md', 'backup', 'clock', 'docker-compose.yml', 'env']);
   assert.deepEqual(fs.readdirSync(path.join(out, 'clock')).sort(), ['docker-compose.yml', 'env']);
   assert.equal(fs.readFileSync(path.join(out, 'clock', 'docker-compose.yml'), 'utf8'), 'services: {clock: {}}\n');
   const clockEnv = fs.readFileSync(path.join(out, 'clock', 'env'), 'utf8');
@@ -92,6 +94,14 @@ test('deploy files: release composes (runners at the root, clock in clock/), .en
   assert.match(clockEnv, /^CLOCK_HC_PING_KEY=$/m, 'secret left empty');
   assert.match(clockEnv, /^# IMAGE_CLOCK=/m, 'image override stays commented (rollback only)');
   assert.doesNotMatch(clockEnv, /PAT_1/);
+  assert.deepEqual(fs.readdirSync(path.join(out, 'backup')).sort(), ['docker-compose.yml', 'env']);
+  assert.equal(fs.readFileSync(path.join(out, 'backup', 'docker-compose.yml'), 'utf8'), 'services: {backup: {}}\n');
+  const backupEnv = fs.readFileSync(path.join(out, 'backup', 'env'), 'utf8');
+  assert.match(backupEnv, /^# runner-ci backup stack, read by Dockhand/);
+  assert.match(backupEnv, /^BACKUP_ORG=$/m);
+  assert.match(backupEnv, /^BACKUP_TIME=02:30$/m, 'recommended value made active');
+  assert.match(backupEnv, /^RESTIC_PASSWORD=$/m, 'secret left empty');
+  assert.match(backupEnv, /^# IMAGE_BACKUP=/m, 'image override stays commented (rollback only)');
   assert.equal(fs.readFileSync(path.join(out, 'docker-compose.yml'), 'utf8'), 'services: {}\n');
   const env = fs.readFileSync(path.join(out, 'env'), 'utf8');
   assert.match(env, /read by Dockhand/);
@@ -101,6 +111,7 @@ test('deploy files: release composes (runners at the root, clock in clock/), .en
   const readme = fs.readFileSync(path.join(out, 'README.md'), 'utf8');
   assert.match(readme, /^# runner-ci 1\.2\.3, as deployed$/m);
   assert.match(readme, /clock\//);
+  assert.match(readme, /backup\//);
 });
 
 test('deploy job: runs no file of the repository (no checkout), names the step the tests run', () => {
@@ -110,14 +121,15 @@ test('deploy job: runs no file of the repository (no checkout), names the step t
   assert.match(job, /BRANCH: deploy\n/);
 });
 
-test('deploy branch: created on the first release, with the five files', () => {
+test('deploy branch: created on the first release, with the seven files', () => {
   const { out, calls } = run('missing');
   const tree = JSON.parse(calls.find(([a]) => a.includes('git/trees'))[1]);
-  assert.deepEqual(tree.tree.map((t) => t.path), ['docker-compose.yml', '.env', 'README.md', 'clock/docker-compose.yml', 'clock/.env'], 'the runners\' stack stays at the root, the clock\'s is in clock/');
+  assert.deepEqual(tree.tree.map((t) => t.path), ['docker-compose.yml', '.env', 'README.md', 'clock/docker-compose.yml', 'clock/.env', 'backup/docker-compose.yml', 'backup/.env'], 'the runners\' stack stays at the root, the clock\'s is in clock/, the backup\'s in backup/');
   const blobs = calls.filter(([a]) => a.includes('git/blobs')).map(([, b]) => JSON.parse(b).content);
   assert.ok(blobs.find((c) => c.includes('read by Dockhand') && c.includes('PAT_1')), '.env blob made by tools/dotenv.mjs');
   assert.ok(blobs.find((c) => c.includes('clock stack, read by Dockhand') && c.includes('CLOCK_ORG=')), 'clock/.env blob');
-  assert.equal(blobs.length, 5);
+  assert.ok(blobs.find((c) => c.includes('backup stack, read by Dockhand') && c.includes('BACKUP_ORG=')), 'backup/.env blob');
+  assert.equal(blobs.length, 7);
   const commit = JSON.parse(calls.find(([a]) => /git\/commits --input/.test(a))[1]);
   assert.deepEqual(commit, { message: 'runner-ci v1.2.3', tree: 'tree-new', parents: [] });
   assert.ok(calls.some(([a]) => a.includes('repos/o/r/git/refs -f ref=refs/heads/deploy -f sha=c1')));
