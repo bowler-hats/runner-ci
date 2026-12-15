@@ -2,7 +2,7 @@
 
 # Contexte — runner-ci
 
-À jour de l'étiquette **v1.5.0** (11/12/2026).
+À jour de l'étiquette **v1.5.1** (15/12/2026).
 
 ## Objet
 Pile Docker Compose d'un runner GitHub Actions auto-hébergé, éphémère et durci, pour des dépôts **privés** : un service runner (`repo-1`, `repo-2`) par organisation servie (`ORG_x`, tous ses dépôts privés, depuis v1.3.0) ou par dépôt servi (`REPO_x`, compte personnel), chacun sur son réseau interne, sortie Internet par un proxy squid (`egress`) qui refuse le réseau local. Images publiées par la CI sur GHCR ; la version GitHub joint un `docker-compose.yml` où les images sont désignées par version **et** empreinte ; la CI écrit ensuite ce compose sur la branche `deploy`, que Dockhand suit en pile Git (variables `ORG_1` ou `REPO_1`, et `PAT_1`, saisies dans Dockhand, jeton en secret).
@@ -43,6 +43,7 @@ Pile Docker Compose d'un runner GitHub Actions auto-hébergé, éphémère et du
 - Docker ≥ 28 requis sur l'hôte : en dessous, l'isolement des réseaux internes ne protège pas l'hôte ; le runner le détecte au démarrage et refuse de s'inscrire. vérifié 04/12/2026
 - « %{ » dans un `dockerfile_inline` casse la construction de Compose v5 (bake). vérifié 04/12/2026
 - Dockhand 1.0.60 (code lu le 05/12) : seul `.env` à côté du compose est lu sans réglage, au clic sur Populate ; n'enregistre que les variables qui diffèrent du fichier ou secrètes ; son éditeur cron refuse un pas sur une plage (7-59/15), d'où `*/5 * * * *` (accepté par Dockhand le 05/12). vérifié 05/12/2026
+- Noyau Synology (Docker 24.0.2) sans bande passante CFS : `cpus:` y fait refuser le conteneur (moby v24.0.2) ; `cpu_shares`, `pids_limit`, `memswap_limit` y sont au pire ignorés avec un avertissement. Pile pour le NAS : jamais de `cpus:` ; l'horloge (`cpus: 0.5`) n'y va pas (vérifié 15/12/2026)
 - Un redéploiement Dockhand à version inchangée ne reconstruit ni ne retire rien : seul un compose à nouvelle empreinte change l'image. Webhook de Dockhand inutilisable avec GitHub (réponse coupée à 10 s ; Finsys/dockhand #1356, #1900) : sondage seulement. vérifié 04/12/2026
 - Polices : Playwright n'installe aucune police latine à chasse fixe ; sans DejaVu, `monospace` tombe sur WenQuanYi Zen Hei Mono (0,5 em) et fausse les mesures de texte des jobs (RC-26) ; la CI compare les largeurs de `CHROME` à ubuntu-latest (`tools/font-widths.sh`). vérifié 08/12/2026
 - Runners laissés « Offline » par un redéploiement (constaté 05/12/2026 : 2 après la v1.3.2) : un juste-à-temps hors ligne ne revient jamais et n'est pas retiré. Cause probable, non prouvée : runner arrêté encore vu en ligne au tri unique du démarrage (ou DELETE de `on_stop` refusé) ; le tri toutes les 2 min sur deux passages couvre les deux (RC-36)
