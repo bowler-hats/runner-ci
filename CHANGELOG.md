@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.7.1 (2026-12-15)
+The clock no longer reports as not covered a workflow whose file is not on the default branch (known to GitHub from another branch or a pull request), which GitHub never schedules, and it sees the App's installation at the next round instead of up to 15 minutes later. A false alert of the uncovered check, and a wait after the App's creation, are gone.
+
 ## v1.7.0 (2026-12-15)
 The restore test compares a restored copy with what the pass that made it checked it against (checked.json, written in the copy), no longer with GitHub as it is later, where a pull request merged during the first real pass read as a loss; a failed restore test runs again after the next night's pass. The status page names each repository with its GitHub link, which short hashes alone did not let one read.
 
