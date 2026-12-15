@@ -25,6 +25,8 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
   let roundStartedAt = 0;
   let pausedUntil = 0;
   let reported = ''; // the problems last written to the log
+  let loggedIgnored = ''; // the ignored installations last written to the log
+  let loggedOffDefault = new Set(); // the workflows left out as not on the default branch, last written to the log
   let appInfo = { id: app.id, slug: app.slug };
 
   // A call with the installation's token, retried once with a fresh token when GitHub says the token is no longer valid.
@@ -47,6 +49,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     const selection = selectInstallations(installations, config.accounts);
     const previous = new Map(catalog.map((e) => [e.key, e]));
     const next = [];
+    const offDefault = new Set(); // workflows GitHub knows whose file is not on the default branch: never scheduled
     const errors = [];
     let apiFailure = false;
     const note = (e, where) => {
@@ -65,7 +68,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
       }
       for (const repo of repos.filter((r) => !r.archived && !r.disabled)) {
         try {
-          const found = await withToken(inst.id, (token) => discoverRepo(inst.id, token, repo, previous));
+          const found = await withToken(inst.id, (token) => discoverRepo(inst.id, token, repo, previous, offDefault));
           next.push(...found);
         } catch (e) {
           if (e instanceof RateLimited) throw e;
@@ -80,7 +83,12 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     discoveryErrors = errors;
     discoveryApiFailure = apiFailure;
     discoveredAt = now();
-    for (const i of ignored) log.warn(`installation of ${i.login} ignored: ${i.reason}`);
+    // Written when they change only: with no account served, a discovery runs every round.
+    const ignoredText = ignored.map((i) => `installation of ${i.login} ignored: ${i.reason}`).join('\n');
+    if (ignoredText !== loggedIgnored) for (const l of ignoredText ? ignoredText.split('\n') : []) log.warn(l);
+    loggedIgnored = ignoredText;
+    for (const n of offDefault) if (!loggedOffDefault.has(n)) log.info(`${n}: not on the default branch, left out (GitHub never schedules it)`);
+    loggedOffDefault = errors.length ? new Set([...loggedOffDefault, ...offDefault]) : offDefault;
     for (const e of errors) log.warn(`discovery: ${e.text}`);
     // The clock only remembers launches of workflows it still sees (a complete discovery only).
     if (!errors.length) {
@@ -91,20 +99,21 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     }
   }
 
-  async function discoverRepo(installationId, token, repo, previous) {
+  async function discoverRepo(installationId, token, repo, previous, offDefault) {
     const workflows = await client.paginate(`/repos/${repo.full_name}/actions/workflows`, { token, cache: true }, 'workflows');
     const out = [];
     for (const w of workflows) {
       if (!w.path.startsWith('.github/workflows/') || (w.state !== 'active' && w.state !== 'disabled_inactivity')) continue;
       let text = null;
       try {
-        text = (await client.request('GET', `/repos/${repo.full_name}/contents/${encodeURI(w.path)}?ref=${encodeURIComponent(repo.default_branch)}`, { token, raw: true, cache: mentionsSchedule })).data; // kept for the next 304 only when scheduled
+        text = (await client.request('GET', `/repos/${repo.full_name}/contents/${w.path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(repo.default_branch)}`, { token, raw: true, cache: mentionsSchedule })).data; // kept for the next 304 only when scheduled
       } catch (e) {
         if (!(e instanceof HttpError) || e.status !== 404) throw e;
       }
       const c = classifyWorkflow({ state: w.state, text });
-      if (c.status === 'ignored' || c.status === 'unscheduled') continue;
       const key = `${repo.full_name}#${w.id}`;
+      if (text == null) offDefault.add(`${repo.full_name} ${w.path.slice('.github/workflows/'.length)}`);
+      if (c.status === 'ignored' || c.status === 'unscheduled') continue;
       out.push({
         ...(previous.get(key) ?? {}),
         key, installationId, repo: repo.full_name, branch: repo.default_branch, id: w.id, path: w.path,
@@ -193,7 +202,8 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     const apiErrors = [];
     try {
       if (now() < pausedUntil) throw new RateLimited('API', 'calls', pausedUntil);
-      if (!discoveredAt || now() - discoveredAt >= DISCOVERY_MS) await discover();
+      // Until an account is served (the App just created, its installation not seen yet), every round looks again.
+      if (!discoveredAt || !served.length || now() - discoveredAt >= DISCOVERY_MS) await discover();
       for (const entry of catalog.filter((e) => e.status === 'covered')) {
         if (signal?.aborted) break;
         try {

@@ -33,12 +33,13 @@ export function selectInstallations(installations, accounts) {
   return { served, ignored };
 }
 
-// Can the clock launch this workflow? `state` is the workflow's state in the API, `text` its file at the default branch.
+// Can the clock launch this workflow? `state` is the workflow's state in the API, `text` its file at the default branch
+// (null: no such file there, for a workflow GitHub knows from another branch or a pull request, which it never schedules).
 // status: covered (has crons and workflow_dispatch), uncovered (scheduled but out of the clock's reach, with the reason),
 // unscheduled (no schedule: nothing to do), ignored (deleted, or disabled by a person).
 export function classifyWorkflow({ state, text }) {
   if (state !== 'active' && state !== 'disabled_inactivity') return { status: 'ignored', crons: [], reason: state };
-  if (text == null) return { status: 'uncovered', crons: [], reason: 'file unreadable' };
+  if (text == null) return { status: 'ignored', crons: [], reason: 'not on the default branch' };
   const t = readTriggers(text);
   if (!t.schedule && !t.problems.length) return { status: 'unscheduled', crons: [], reason: '' };
   const problems = [...t.problems];
