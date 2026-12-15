@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.6.0 (2026-12-15)
+The backup stack reads its schedule in a time zone, TZ (a name such as Europe/Paris; UTC by default): BACKUP_TIME and BACKUP_RESTORE_DAY follow that clock, summer time included. A NAS's own backup tasks are set in local time, so both now read on one clock, and a time skipped in spring or met twice in autumn still gives one pass a day.
+
 ## v1.5.2 (2026-12-15)
 When the backup cannot write its host folder, the log, the status page and the night's failure now advise write access for the container's user itself (on a NAS, a read and write entry for that user in the folder's permissions) instead of running as the folder's owner. On a NAS, rights are access lists: owning the folder grants nothing, and a right the user holds through a NAS group such as administrators does not reach the container, whose only group is BACKUP_GID.
 
