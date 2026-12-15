@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { readConfig } from '../images/backup/settings.mjs';
-import { nightlyDue, restoreDue, nextNightly, nextRestore } from '../images/backup/schedule.mjs';
+import { nightlyDue, restoreDue, nextNightly, nextRestore, dayOf, monthOf, localTime } from '../images/backup/schedule.mjs';
 import { manifest } from '../images/clock/app.mjs';
 import { setupPage, statusPage } from '../images/backup/pages.mjs';
 import { OPTIONS, args, gitEnv, dumpItems, missedAttachments, skippedData, gitFailureText, missingLfs } from '../images/backup/mirror.mjs';
@@ -22,9 +22,10 @@ const cfg = (env = {}) => readConfig({ BACKUP_ORG: 'org', ...env });
 
 test('settings: defaults, and a bad value names its variable', () => {
   const c = cfg();
-  assert.deepEqual([c.time, c.restoreDay, c.offsite, c.port, c.appName, c.hcSlug], ['02:30', 1, 'restic', 8788, 'org-backup', 'backup']);
+  assert.deepEqual([c.tz, c.time, c.restoreDay, c.offsite, c.port, c.appName, c.hcSlug], ['UTC', '02:30', 1, 'restic', 8788, 'org-backup', 'backup']);
+  assert.equal(cfg({ TZ: 'Europe/Paris' }).tz, 'Europe/Paris');
   assert.throws(() => readConfig({}), /BACKUP_ORG/);
-  for (const [name, value] of [['BACKUP_TIME', '2:30'], ['BACKUP_TIME', '24:00'], ['BACKUP_RESTORE_DAY', '31'], ['BACKUP_RESTORE_DAY', '0'], ['BACKUP_OFFSITE', 'maybe'], ['BACKUP_PORT', 'x'], ['BACKUP_APP_ID', 'abc'], ['BACKUP_HC_SLUG', 'A B']])
+  for (const [name, value] of [['BACKUP_TIME', '2:30'], ['BACKUP_TIME', '24:00'], ['BACKUP_RESTORE_DAY', '31'], ['BACKUP_RESTORE_DAY', '0'], ['BACKUP_OFFSITE', 'maybe'], ['BACKUP_PORT', 'x'], ['BACKUP_APP_ID', 'abc'], ['BACKUP_HC_SLUG', 'A B'], ['TZ', 'Paris/Europe'], ['TZ', 'CEST+2']])
     assert.throws(() => cfg({ [name]: value }), new RegExp(name));
   assert.throws(() => cfg({ RESTIC_REPOSITORY: '/r' }), /RESTIC_PASSWORD/, 'a repository without its password');
   assert.deepEqual(cfg({ RESTIC_REPOSITORY: '/r', RESTIC_PASSWORD: 'pass', BACKUP_HC_PING_KEY: 'pingkey' }).secrets, ['pass', 'pingkey']);
@@ -50,7 +51,40 @@ test('schedule: monthly restore test on its day or later, once a month, after th
   assert.equal(restoreDue(at('2026-12-14T03:00:00Z'), 10, '2026-11', '2026-12-14'), true, 'late month: caught up');
   assert.equal(restoreDue(at('2026-12-09T03:00:00Z'), 10, '2026-11', '2026-12-09'), false, 'before its day');
   assert.equal(restoreDue(at('2026-12-15T15:00:00Z'), 1, null, '2026-12-15'), true, 'first start: the first restore test follows the first pass, the same day');
-  assert.equal(nextRestore(at('2026-12-11T00:00:00Z'), 1, '2026-12').toISOString().slice(0, 10), '2027-01-01');
+  assert.equal(restoreDue(at('2026-12-02T00:30:00Z'), 1, '2026-11', '2026-12-01'), true, 'a pass of the 1st that ended after midnight is still followed by its test');
+  assert.equal(restoreDue(at('2026-12-02T00:30:00Z'), 1, '2026-11', null), false, 'no pass yet');
+  assert.equal(nextRestore(at('2026-12-11T00:00:00Z'), 1, '2026-12'), '2027-01-01');
+  assert.equal(nextRestore(at('2026-12-11T00:00:00Z'), 15, '2026-12'), '2026-12-15', 'this month\'s day still ahead');
+  assert.equal(nextRestore(at('2026-12-31T23:30:00Z'), 1, '2026-12', 'Europe/Paris'), '2027-01-01', 'already 1 January in Paris: this month, not done yet');
+  assert.equal(restoreDue(at('2026-12-31T23:30:00Z'), 1, '2026-12', '2027-01-01', null, 'Europe/Paris'), true, 'the day and month of TZ');
+});
+
+test('schedule: BACKUP_TIME and the days on the clock of TZ, summer time included', () => {
+  const at = (s) => new Date(s);
+  const tz = 'Europe/Paris';
+  // Winter (UTC+1): 01:30 in Paris is 00:30 UTC; summer (UTC+2): 23:30 UTC the day before.
+  assert.equal(nightlyDue(at('2026-12-15T00:29:00Z'), '01:30', '2026-12-14', null, tz), false);
+  assert.equal(nightlyDue(at('2026-12-15T00:30:00Z'), '01:30', '2026-12-14', null, tz), true);
+  assert.equal(nightlyDue(at('2026-07-14T23:30:00Z'), '01:30', '2026-07-14', null, tz), true, 'already 15 July 01:30 in Paris');
+  assert.equal(nightlyDue(at('2026-07-14T23:29:00Z'), '01:30', '2026-07-14', null, tz), false);
+  assert.equal(nextNightly(at('2026-12-15T03:00:00Z'), '01:30', tz).toISOString(), '2026-12-16T00:30:00.000Z');
+  assert.equal(nextNightly(at('2026-07-14T12:00:00Z'), '01:30', tz).toISOString(), '2026-07-14T23:30:00.000Z');
+  // Spring (29 March 2026): 02:30 never shows in Paris; the pass runs at 03:00, once.
+  assert.equal(nightlyDue(at('2026-03-29T00:59:00Z'), '02:30', '2026-03-28', null, tz), false, '01:59 in Paris');
+  assert.equal(nightlyDue(at('2026-03-29T01:00:00Z'), '02:30', '2026-03-28', null, tz), true, '03:00 in Paris, just after the gap');
+  assert.equal(nextNightly(at('2026-03-28T12:00:00Z'), '02:30', tz).toISOString(), '2026-03-29T01:00:00.000Z', 'shown at the first minute after the gap');
+  // Autumn (25 October 2026): 02:30 shows twice in Paris; the second time, today's pass is already done.
+  assert.equal(nightlyDue(at('2026-10-25T00:30:00Z'), '02:30', '2026-10-24', null, tz), true, 'first 02:30 (summer time)');
+  assert.equal(nightlyDue(at('2026-10-25T01:30:00Z'), '02:30', '2026-10-25', null, tz), false, 'second 02:30 (winter time): once a day');
+  assert.equal(nextNightly(at('2026-10-24T12:00:00Z'), '02:30', tz).toISOString(), '2026-10-25T00:30:00.000Z', 'the first of the two 02:30');
+  assert.equal(dayOf(at('2026-12-31T23:30:00Z'), tz), '2027-01-01');
+  assert.equal(monthOf(at('2026-12-31T23:30:00Z'), tz), '2027-01');
+  assert.equal(dayOf(at('2026-12-31T23:30:00Z')), '2026-12-31', 'UTC by default');
+  assert.equal(localTime(at('2026-12-16T00:30:00Z'), tz), '2026-12-16 01:30 Europe/Paris');
+  // South, half-hour summer time (Lord Howe: +10:30, +11 from 4 October 2026) and a change at midnight (Santiago, 6 September 2026).
+  assert.equal(nextNightly(at('2026-10-03T12:00:00Z'), '02:15', 'Australia/Lord_Howe').toISOString(), '2026-10-03T15:30:00.000Z', '02:00 -> 02:30: 02:15 skipped');
+  assert.equal(nextNightly(at('2026-12-15T12:00:00Z'), '01:30', 'Asia/Kolkata').toISOString(), '2026-12-15T20:00:00.000Z');
+  assert.equal(nextNightly(at('2026-09-05T12:00:00Z'), '00:15', 'America/Santiago').toISOString(), '2026-09-06T04:00:00.000Z', 'midnight skipped: the pass at 01:00');
 });
 
 test('App manifest: read-only contents, issues, pull requests, discussions and metadata; no webhook permission, no event, no write', () => {
@@ -166,7 +200,8 @@ test('Healthchecks: start, success and failure URLs with auto-provisioning', () 
 test('status page: counts and short hashes, the external off-site said unverified, no script', () => {
   const html = statusPage({ app: { id: 1, slug: 'org-backup' }, offsite: 'external', running: null,
     lastPass: { at: '2026-12-11T02:30:00Z', ok: false, seconds: 5, repositories: 2, offsite: 'external', attachments: { missed: 3, newlyMissed: 1 }, failures: [{ repo: 'repo-abc123', text: 'counts differ' }] },
-    lastRestore: null });
+    lastRestore: null, next: { pass: '2026-12-16T00:30:00.000Z', passLocal: '2026-12-16 01:30 Europe/Paris', restoreTest: '2027-01-01' } });
+  assert.match(html, /Next pass: 2026-12-16 01:30 Europe\/Paris; next restore test: 2027-01-01\./);
   assert.match(html, /external<\/b>.*does not verify it/);
   assert.match(html, /repo-abc123: counts differ/);
   assert.doesNotMatch(html, /<script/i);
