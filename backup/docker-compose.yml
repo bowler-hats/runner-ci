@@ -40,7 +40,8 @@ services:
       BACKUP_PORT: ${BACKUP_PORT:-8788}
       BACKUP_APP_NAME: ${BACKUP_APP_NAME:-}        # empty: <BACKUP_ORG>-backup
       BACKUP_APP_ID: ${BACKUP_APP_ID:-}            # fallback only: App ID of an App created by hand, with its key in /data/app.pem
-      BACKUP_TIME: ${BACKUP_TIME:-02:30}           # nightly pass, UTC (HH:MM)
+      TZ: ${TZ:-UTC}                               # time zone of BACKUP_TIME and BACKUP_RESTORE_DAY, summer time included (such as Europe/Paris)
+      BACKUP_TIME: ${BACKUP_TIME:-02:30}           # nightly pass, HH:MM on the clock of TZ
       BACKUP_RESTORE_DAY: ${BACKUP_RESTORE_DAY:-1} # monthly restore test: day of the month (1 to 28), after that night's pass
       BACKUP_OFFSITE: ${BACKUP_OFFSITE:-}          # empty: restic; "external": the host's own backup software carries /dump off-site
       RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}    # any restic backend (folder, rest:, s3:...); empty: no off-site copy by this stack

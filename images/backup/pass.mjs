@@ -9,7 +9,7 @@ import { writableProblem } from './folders.mjs';
 import { checkRepository } from './verify.mjs';
 import { tail } from './proc.mjs';
 import { tag } from './scrub.mjs';
-import { dayOf, monthOf, ATTEMPTS, RETRY_MS } from './schedule.mjs';
+import { dayOf, ATTEMPTS, RETRY_MS } from './schedule.mjs';
 
 export const NO_OFFSITE = 'no off-site repository set';
 // Room for the names in the attachments alert: below the body Healthchecks keeps (clock/healthchecks.mjs, MAX_BODY 90 000).
@@ -146,7 +146,7 @@ export function createBackup(deps) {
     const attempt = retry ? (state.attempt ?? 1) + 1 : 1;
     const final = ok || attempt >= attempts;
     const summary = { at: started.toISOString(), seconds: Math.round((now() - started) / 1000), ok, attempt, repositories: repos.length, failures, offsite: offsiteLine, kept, lfsMissing, attachments: { newlyMissed, missed: missedTotal } };
-    if (!retry || !state.lastPassDay) state.lastPassDay = dayOf(started);
+    if (!retry || !state.lastPassDay) state.lastPassDay = dayOf(started, config.tz);
     state.lastPass = summary;
     state.attempt = attempt;
     state.retryAt = final ? null : new Date(now().getTime() + RETRY_MS).toISOString();
@@ -240,7 +240,7 @@ export function createBackup(deps) {
     }
     const ok = failures.length === 0;
     const summary = { at: started.toISOString(), seconds: Math.round((now() - started) / 1000), ok, source, checked, failures };
-    state.lastRestoreMonth = monthOf(started);
+    state.lastRestoreMonth = (state.lastPassDay ?? dayOf(started, config.tz)).slice(0, 7); // the month of the night it tested
     state.lastRestore = summary;
     persist(state);
     for (const f of failures) log.error(`restore test ${f.repo ?? ''}: ${f.text}`);

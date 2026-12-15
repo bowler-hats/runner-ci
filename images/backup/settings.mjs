@@ -1,6 +1,8 @@
 // Settings of the backup stack, read from the environment (backup/docker-compose.yml, backup/.env.example). An empty variable
 // counts as absent; a bad value stops the start and names the variable. Secrets (RESTIC_PASSWORD, the cloud keys, the
 // Healthchecks ping key) only ever come from here and are never written to a file, a log or a page.
+import { validZone } from './schedule.mjs';
+
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 // What the App may read (the manifest asks for exactly this; no webhook permission, no event).
 export const PERMISSIONS = { contents: 'read', issues: 'read', pull_requests: 'read', discussions: 'read', metadata: 'read' };
@@ -26,8 +28,10 @@ export function readConfig(env = process.env) {
   }
   const appId = get('BACKUP_APP_ID');
   if (appId && !/^\d+$/.test(appId)) fail('BACKUP_APP_ID', 'the numeric App ID is expected');
+  const tz = get('TZ') ?? 'UTC';
+  if (!validZone(tz)) fail('TZ', `"${tz}" is not a time zone: a name such as Europe/Paris or UTC is expected`);
   const time = get('BACKUP_TIME') ?? '02:30';
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) fail('BACKUP_TIME', 'UTC time as HH:MM is expected, like 02:30');
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) fail('BACKUP_TIME', 'a time as HH:MM is expected, like 02:30, on the clock of TZ');
   const restoreDay = Number(get('BACKUP_RESTORE_DAY') ?? 1);
   if (!Number.isInteger(restoreDay) || restoreDay < 1 || restoreDay > 28) fail('BACKUP_RESTORE_DAY', 'a day of the month from 1 to 28 is expected');
   const offsite = get('BACKUP_OFFSITE');
@@ -44,6 +48,7 @@ export function readConfig(env = process.env) {
     publicUrl,
     appId,
     permissions: PERMISSIONS,
+    tz,
     time,
     restoreDay,
     offsite: offsite ?? 'restic',
