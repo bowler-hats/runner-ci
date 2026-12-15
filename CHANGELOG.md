@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.5.1 (2026-12-15)
+The backup stack starts on a NAS whose kernel lacks CFS bandwidth control, such as Synology's: its hard CPU cap (cpus) gives way to a relative weight (cpu_shares 512). Docker refused to create the container there ("NanoCPUs can not be set"), and under load a weight still gives a container at the default weight twice the backup's share.
+
 ## v1.5.0 (2026-12-15)
 A third Dockhand stack, backup, copies every night in full every repository a read-only GitHub App sees in the organization (git mirror, wiki, issues, pull requests with reviews, releases with files, discussions) and checks the copy against GitHub. The copy goes off the host through the host's own backup software or encrypted to a restic repository, is read back once a month, and every step is signalled to Healthchecks.io.
 
