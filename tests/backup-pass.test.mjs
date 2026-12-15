@@ -1,7 +1,7 @@
 // The nightly pass and the monthly restore test of the backup, against a fake GitHub, a fake restic and real git mirrors.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync, cpSync, existsSync, readdirSync, chmodSync } from 'node:fs';
+import { writeFileSync, readFileSync, mkdirSync, cpSync, existsSync, readdirSync, chmodSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setup, tmp, makeMirror, fakeCopy, git, writeItems } from './backup-fake.mjs';
 import { shortHash } from '../images/backup/scrub.mjs';
@@ -59,6 +59,7 @@ test('night: a copy that lacks what GitHub has fails the pass with what is missi
     assert.doesNotMatch(text, /secret-project|fine/, 'no repository name in a log line, a ping body or the status');
   }
   assert.ok(x.lines.some((l) => l.includes(id)), 'the short hash stands for it');
+  assert.equal(x.backup.nameMap().get(id), 'org/secret-project', 'named for the status page alone');
 });
 
 test('night: the installation token github-backup leaves in a mirror\'s remote is removed before the checks and the off-site copy', async () => {
@@ -364,6 +365,103 @@ test('restore test: no restic repository and BACKUP_OFFSITE=external tests the l
   assert.ok(existsSync(join(x.outDir, 'repositories', 'a')), 'the local dump is left alone');
   const none = setup({ repos: world, env: { RESTIC_REPOSITORY: '' } });
   assert.match((await none.backup.restoreTest()).failures[0].text, /no off-site repository set/);
+});
+
+test('restore test: compared with what the pass checked, not with GitHub since; a copy changed after the pass fails', async () => {
+  const world = [repo('a')];
+  const x = setup({ repos: world, env: { RESTIC_REPOSITORY: '', BACKUP_OFFSITE: 'external' }, copy: fakeCopy(template, world) });
+  assert.equal((await x.backup.nightly()).ok, true);
+  const record = JSON.parse(readFileSync(join(x.outDir, 'checked.json'), 'utf8'));
+  assert.deepEqual(Object.keys(record.repositories), ['a'], 'the record is in the copy, by repository');
+  assert.doesNotMatch(JSON.stringify(x.backup.status()), /checked\.json|"a"/);
+  // After the pass, on GitHub: a pull request opened, the default branch moved, a branch created, a tag deleted (as a merged
+  // pull request's branch is): against GitHub, 1 missing, 1 extra, 1 moved.
+  const heads = Object.keys(refs).filter((r) => r.startsWith('refs/heads/'));
+  const tags = Object.keys(refs).filter((r) => r.startsWith('refs/tags/'));
+  assert.ok(heads.length && tags.length);
+  world[0] = { ...world[0], pulls: 2, refs: { ...Object.fromEntries(Object.entries(refs).filter(([r]) => r !== tags[0])), [heads[0]]: 'f'.repeat(40), 'refs/heads/next': 'e'.repeat(40) } };
+  const s = await x.backup.restoreTest();
+  assert.equal(s.ok, true, JSON.stringify(s.failures));
+  assert.equal(s.checked, 1);
+  assert.match(s.source, /compared with what the pass of 20\d\d-.* checked/);
+  // The copy itself changed since the pass (a branch lost): that is what a restore test is for.
+  git(join(x.outDir, 'repositories', 'a', 'repository'), 'update-ref', '-d', heads[0]);
+  const t = await x.backup.restoreTest();
+  assert.equal(t.ok, false);
+  assert.match(t.failures[0].text, /branches and tags differ: 1 missing, 0 extra, 0 moved/);
+  // A repository the pass checked and the copy no longer holds.
+  rmSync(join(x.outDir, 'repositories', 'a'), { recursive: true, force: true });
+  assert.match((await x.backup.restoreTest()).failures[0].text, /not in the restored copy/);
+});
+
+test('record: written in the copy before restic backup, removed at a pass\'s start (none after a pass stopped half-way); not written: the pass fails, restic still runs', async () => {
+  const world = [repo('a'), repo('b')];
+  const x = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world) });
+  assert.equal((await x.backup.nightly()).ok, true);
+  assert.equal(x.restic.state.recordAtBackup, true, 'in the copy when restic backs it up');
+  const stop = new AbortController();
+  const copy = fakeCopy(template, world);
+  const y = setup({ repos: world, restic: { repo: true }, copy: async (a, s) => { const r = await copy(a, s); stop.abort(); return r; } });
+  mkdirSync(y.outDir, { recursive: true });
+  writeFileSync(join(y.outDir, 'checked.json'), '{"at":"old","repositories":{}}');
+  assert.equal(await y.backup.nightly(stop.signal), null, 'stopped');
+  assert.ok(!existsSync(join(y.outDir, 'checked.json')), 'no record of an earlier pass left beside a copy half made');
+  const z = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world) });
+  mkdirSync(join(z.outDir, 'checked.json', 'x'), { recursive: true });
+  const s = await z.backup.nightly();
+  assert.equal(s.ok, false);
+  assert.ok(s.failures.some((f) => /record of the checks \(checked\.json\) was not written/.test(f.text)));
+  assert.ok(z.restic.commands.some((c) => c.args[0] === 'backup'), 'the off-site copy is still made');
+});
+
+test('restore test: a repository whose copy failed that night is checked by git fsck alone; a night that lists nothing still checks every mirror', async () => {
+  const world = [repo('a'), repo('b')];
+  const env = { RESTIC_REPOSITORY: '', BACKUP_OFFSITE: 'external' };
+  const x = setup({ repos: world, env, copy: fakeCopy(template, world) });
+  assert.equal((await x.backup.nightly()).ok, true);
+  const y = setup({ repos: world, env, copy: fakeCopy(template, world, { exit: { b: 1 } }) });
+  cpSync(x.outDir, y.outDir, { recursive: true });
+  assert.equal((await y.backup.nightly()).ok, false, 'the copy of b failed');
+  assert.equal((await y.backup.restoreTest()).ok, true);
+  const objects = join(y.outDir, 'repositories', 'b', 'repository', 'objects');
+  for (const f of readdirSync(objects)) if (/^[0-9a-f]{2}$/.test(f)) for (const o of readdirSync(join(objects, f))) { chmodSync(join(objects, f, o), 0o644); writeFileSync(join(objects, f, o), 'garbage'); }
+  const t = await y.backup.restoreTest();
+  assert.equal(t.ok, false);
+  assert.equal(t.fsckOnly, 1);
+  assert.equal(t.failures[0].repo, `repo-${shortHash('org/b')}`);
+  assert.match(t.failures[0].text, /git fsck failed/);
+  writeFileSync(join(y.outDir, 'checked.json'), '{"at":"2026-12-15T00:00:00Z","repositories":{}}');
+  const u = await y.backup.restoreTest();
+  assert.equal(u.fsckOnly, 2);
+  assert.equal(u.ok, false, 'an empty record does not make a broken mirror pass');
+});
+
+test('record: a pass that fails before any copy (App not installed) leaves the copy and its record; the month is done only from BACKUP_RESTORE_DAY on; failure texts and hashes are the pass\'s', async () => {
+  const world = [repo('secret-project')];
+  const env = { RESTIC_REPOSITORY: '', BACKUP_OFFSITE: 'external', BACKUP_RESTORE_DAY: '15' };
+  const x = setup({ repos: world, env, copy: fakeCopy(template, world) });
+  assert.equal((await x.backup.nightly()).ok, true);
+  const y = setup({ repos: world, env, installed: false, copy: fakeCopy(template, world) });
+  cpSync(x.outDir, y.outDir, { recursive: true });
+  assert.equal((await y.backup.nightly()).ok, false);
+  assert.ok(existsSync(join(y.outDir, 'checked.json')), 'the record of the copy is still there');
+  // Restore day 15: a test on the night of the 3rd does not stand for the month; one on the 16th does.
+  x.state.lastPassDay = '2027-01-03';
+  x.state.lastRestoreMonth = '2026-12';
+  assert.equal((await x.backup.restoreTest()).ok, true);
+  assert.equal(x.state.lastRestoreMonth, '2026-12');
+  x.state.lastPassDay = '2027-01-16';
+  await x.backup.restoreTest();
+  assert.equal(x.state.lastRestoreMonth, '2027-01');
+  // A failure text that holds the repository's name is scrubbed like the pass's; the hash is the one of GitHub's full name.
+  const mirror = join(x.outDir, 'repositories', 'secret-project', 'repository');
+  rmSync(mirror, { recursive: true, force: true });
+  writeFileSync(mirror, 'not a mirror'); // git then names the path, and so the repository
+  const t = await x.backup.restoreTest();
+  assert.equal(t.ok, false);
+  assert.equal(t.failures[0].repo, `repo-${shortHash('org/secret-project')}`);
+  assert.ok(t.failures.some((f) => /cannot change to/.test(f.text)), JSON.stringify(t.failures));
+  assert.doesNotMatch(JSON.stringify(x.backup.status()), /secret-project/);
 });
 
 test('restore test: an empty restic repository (no snapshot yet) is a failure with that cause', async () => {

@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.7.0 (2026-12-15)
+The restore test compares a restored copy with what the pass that made it checked it against (checked.json, written in the copy), no longer with GitHub as it is later, where a pull request merged during the first real pass read as a loss; a failed restore test runs again after the next night's pass. The status page names each repository with its GitHub link, which short hashes alone did not let one read.
+
 ## v1.6.0 (2026-12-15)
 The backup stack reads its schedule in a time zone, TZ (a name such as Europe/Paris; UTC by default): BACKUP_TIME and BACKUP_RESTORE_DAY follow that clock, summer time included. A NAS's own backup tasks are set in local time, so both now read on one clock, and a time skipped in spring or met twice in autumn still gives one pass a day.
 

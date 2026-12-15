@@ -1,6 +1,6 @@
 // A fake GitHub, Healthchecks and restic for the backup's tests: no network, no real github-backup. Not a test file.
 // Real git is used for the mirrors (tests/backup-*.test.mjs build bare repositories in a temporary folder).
-import { mkdtempSync, mkdirSync, writeFileSync, cpSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, cpSync, rmSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -91,12 +91,12 @@ export function fakeRestic(state) {
     const [sub] = args;
     if (sub === 'cat') return state.repo ? { code: 0, out: '' } : { code: state.catCode ?? 10, out: 'Fatal: repository does not exist' };
     if (sub === 'init') { state.repo = true; return { code: 0, out: '' }; }
-    if (sub === 'backup') { state.backedUp = args[1]; return { code: state.backupCode ?? 0, out: state.backupOut ?? '' }; }
+    if (sub === 'backup') { state.backedUp = args[1]; state.recordAtBackup = existsSync(join(args[1], 'github', 'checked.json')); return { code: state.backupCode ?? 0, out: state.backupOut ?? '' }; }
     if (sub === 'snapshots') return { code: 0, out: JSON.stringify(state.repo && state.snapshot ? [{ short_id: 'abc12345', id: 'abc12345ffff', time: state.snapshotTime ?? '2026-12-11T02:40:00Z' }] : []) };
     if (sub === 'restore') { cpSync(state.snapshot, join(args[args.indexOf('--target') + 1], state.dumpDir, 'github'), { recursive: true }); return { code: 0, out: '' }; }
     return { code: 1, out: `unexpected restic ${sub}` };
   };
-  return { exec, commands };
+  return { exec, commands, state };
 }
 
 // Everything a test needs: a backup instance on temporary data and dump folders.

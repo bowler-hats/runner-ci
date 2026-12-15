@@ -8,7 +8,7 @@ import { createPinger } from '../clock/healthchecks.mjs';
 import { loadState, saveState } from './store.mjs';
 import { createOffsite } from './offsite.mjs';
 import { createBackup } from './pass.mjs';
-import { nightlyDue, restoreDue, nextNightly, nextRestore, localTime } from './schedule.mjs';
+import { dueNow, nextNightly, nextRestore, localTime, dayOf } from './schedule.mjs';
 import { createHttpServer } from '../clock/server.mjs';
 import { setupPage, statusPage } from './pages.mjs';
 import { writableProblem } from './folders.mjs';
@@ -92,8 +92,9 @@ async function tick() {
   const now = new Date();
   try {
     runStarted = Date.now();
-    if (nightlyDue(now, config.time, state.lastPassDay, state.retryAt, config.tz)) await backup.nightly(stop.signal);
-    else if (restoreDue(now, config.restoreDay, state.lastRestoreMonth, state.lastPassDay, state.retryAt)) await backup.restoreTest(stop.signal);
+    const job = dueNow(now, config, state);
+    if (job === 'pass') await backup.nightly(stop.signal);
+    else if (job === 'restore') await backup.restoreTest(stop.signal);
   } catch (e) {
     log.error(`run stopped: ${e.message}`);
   }
@@ -110,14 +111,16 @@ function start(a) {
   log.info(`backup started: App ${a.slug ?? a.id}, nightly at ${config.time} ${config.tz}, restore test on day ${config.restoreDay}, off-site ${config.offsite}${config.resticRepository ? ' (restic)' : ''}`);
 }
 const healthy = () => !backup || (Date.now() - lastTick < HEALTHY_MS && !(backup.running() && Date.now() - runStarted > MAX_RUN_MS));
+// A failed restore test runs again after the next pass (schedule.mjs, restoreDue).
 const status = () => {
   const pass = nextNightly(new Date(), config.time, config.tz);
-  return { ...backup.status(), next: { pass: pass.toISOString(), passLocal: localTime(pass, config.tz), restoreTest: nextRestore(new Date(), config.restoreDay, state.lastRestoreMonth, config.tz) } };
+  const restoreTest = state.lastRestore?.ok === false ? dayOf(pass, config.tz) : nextRestore(new Date(), config.restoreDay, state.lastRestoreMonth, config.tz);
+  return { ...backup.status(), next: { pass: pass.toISOString(), passLocal: localTime(pass, config.tz), restoreTest } };
 };
 const view = { status: () => status() };
 const server = createHttpServer({
   config, log, now: Date.now, getClock: () => (backup ? view : null), startClock: start, client, healthy,
-  pages: { setupPage, statusPage },
+  pages: { setupPage, statusPage: (s) => statusPage(s, backup ? backup.nameMap() : new Map()) },
 });
 server.on('error', (e) => { log.error(`http: ${e.message}`); process.exit(1); });
 server.listen(config.port, '0.0.0.0', () => log.info(`listening on port ${config.port}`));

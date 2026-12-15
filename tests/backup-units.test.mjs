@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { readConfig } from '../images/backup/settings.mjs';
-import { nightlyDue, restoreDue, nextNightly, nextRestore, dayOf, monthOf, localTime } from '../images/backup/schedule.mjs';
+import { nightlyDue, restoreDue, dueNow, nextNightly, nextRestore, dayOf, monthOf, localTime } from '../images/backup/schedule.mjs';
 import { manifest } from '../images/clock/app.mjs';
 import { setupPage, statusPage } from '../images/backup/pages.mjs';
 import { OPTIONS, args, gitEnv, dumpItems, missedAttachments, skippedData, gitFailureText, missingLfs } from '../images/backup/mirror.mjs';
@@ -53,10 +53,33 @@ test('schedule: monthly restore test on its day or later, once a month, after th
   assert.equal(restoreDue(at('2026-12-15T15:00:00Z'), 1, null, '2026-12-15'), true, 'first start: the first restore test follows the first pass, the same day');
   assert.equal(restoreDue(at('2026-12-02T00:30:00Z'), 1, '2026-11', '2026-12-01'), true, 'a pass of the 1st that ended after midnight is still followed by its test');
   assert.equal(restoreDue(at('2026-12-02T00:30:00Z'), 1, '2026-11', null), false, 'no pass yet');
+  // A failed restore test runs again after the next pass (lastPass started after it), never before, never twice for one pass.
+  const failed = { at: '2026-12-15T03:23:37Z', ok: false };
+  const pass15 = { at: '2026-12-15T03:05:07Z', ok: true };
+  const pass16 = { at: '2026-12-16T00:30:00Z', ok: true };
+  assert.equal(restoreDue(at('2026-12-15T05:00:00Z'), 1, '2026-12', '2026-12-15', null, failed, pass15), false, 'the pass it followed: not again');
+  assert.equal(restoreDue(at('2026-12-16T00:50:00Z'), 1, '2026-12', '2026-12-16', null, failed, pass16), true, 'again after the next pass');
+  assert.equal(restoreDue(at('2026-12-16T00:50:00Z'), 1, '2026-12', '2026-12-16', '2026-12-16T01:20:00Z', failed, pass16), false, 'not while that pass is retried');
+  assert.equal(restoreDue(at('2026-12-16T00:50:00Z'), 1, '2026-12', '2026-12-16', null, { ...failed, ok: true }, pass16), false, 'a success waits for next month');
+  assert.equal(restoreDue(at('2026-12-17T00:10:00Z'), 1, '2026-12', '2026-12-16', null, { at: '2026-12-16T23:50:00Z', ok: false }, { at: '2026-12-16T23:30:00Z' }), false, 'a test past midnight after its pass: not again at once');
   assert.equal(nextRestore(at('2026-12-11T00:00:00Z'), 1, '2026-12'), '2027-01-01');
   assert.equal(nextRestore(at('2026-12-11T00:00:00Z'), 15, '2026-12'), '2026-12-15', 'this month\'s day still ahead');
   assert.equal(nextRestore(at('2026-12-31T23:30:00Z'), 1, '2026-12', 'Europe/Paris'), '2027-01-01', 'already 1 January in Paris: this month, not done yet');
   assert.equal(restoreDue(at('2026-12-31T23:30:00Z'), 1, '2026-12', '2027-01-01', null, 'Europe/Paris'), true, 'the day and month of TZ');
+});
+
+test('scheduler: from the state v1.6.0 left after the first night (restore test failed), the next night runs the pass then the test, once', () => {
+  const config = { time: '01:30', tz: 'Europe/Paris', restoreDay: 1 };
+  const state = { lastPassDay: '2026-12-15', lastPass: { at: '2026-12-15T03:05:07Z', ok: true }, retryAt: null, lastRestoreMonth: '2026-12', lastRestore: { at: '2026-12-15T03:23:37Z', ok: false } };
+  assert.equal(dueNow(new Date('2026-12-15T05:00:00Z'), config, state), null, 'after the upgrade: nothing until the night');
+  assert.equal(dueNow(new Date('2026-12-16T00:30:00Z'), config, state), 'pass');
+  Object.assign(state, { lastPassDay: '2026-12-16', lastPass: { at: '2026-12-16T00:30:00Z', ok: true } });
+  assert.equal(dueNow(new Date('2026-12-16T00:50:00Z'), config, state), 'restore', 'the failed test runs again');
+  Object.assign(state, { lastRestore: { at: '2026-12-16T00:50:00Z', ok: true } });
+  assert.equal(dueNow(new Date('2026-12-16T00:51:00Z'), config, state), null);
+  // A month's test is not stood for by a replay before its day (BACKUP_RESTORE_DAY 15).
+  const c15 = { ...config, restoreDay: 15 };
+  assert.equal(dueNow(new Date('2027-01-15T00:31:00Z'), c15, { lastPassDay: '2027-01-15', lastPass: { at: '2027-01-15T00:30:00Z' }, retryAt: null, lastRestoreMonth: '2026-12', lastRestore: { at: '2027-01-03T00:50:00Z', ok: true } }), 'restore');
 });
 
 test('schedule: BACKUP_TIME and the days on the clock of TZ, summer time included', () => {
@@ -205,6 +228,17 @@ test('status page: counts and short hashes, the external off-site said unverifie
   assert.match(html, /external<\/b>.*does not verify it/);
   assert.match(html, /repo-abc123: counts differ/);
   assert.doesNotMatch(html, /<script/i);
+});
+
+test('status page: a known repository is named with its link (its branches for a difference of branches), its short hash kept', () => {
+  const names = new Map([['repo-abc123', 'org/a<b'], ['repo-def456', 'org/c']]);
+  const html = statusPage({ app: { id: 1, slug: 'org-backup' }, offsite: 'external', running: null,
+    lastPass: { at: '2026-12-11T02:30:00Z', ok: false, seconds: 5, repositories: 2, offsite: 'external', attachments: { missed: 0, newlyMissed: 0 }, failures: [{ repo: 'repo-abc123', text: 'counts differ' }, { repo: 'repo-999999', text: 'x' }, { repo: null, text: 'y' }] },
+    lastRestore: { at: '2026-12-11T03:00:00Z', ok: false, checked: 2, source: 'local dump', failures: [{ repo: 'repo-def456', text: 'branches and tags differ: 0 missing, 1 extra, 3 moved' }] } }, names);
+  assert.match(html, /<a href="https:\/\/github.com\/org\/a&lt;b" rel="noreferrer">org\/a&lt;b<\/a> \(<code>repo-abc123<\/code>\): counts differ/);
+  assert.match(html, /<a href="https:\/\/github.com\/org\/c\/branches\/all" rel="noreferrer">org\/c<\/a> \(<code>repo-def456<\/code>\): branches and tags differ/);
+  assert.match(html, /repo-999999: x/, 'an unknown hash stays a hash');
+  assert.match(html, /pass: y/);
 });
 
 test('github-backup warnings: the data it skips is named by kind and counted, never with the names the warnings hold', () => {

@@ -56,8 +56,20 @@ export function nightlyDue(now, time, lastPassDay, retryAt = null, tz = 'UTC') {
 // The monthly restore test is due on BACKUP_RESTORE_DAY or later in a month where it was not done, once that night's pass was
 // attempted (it tests the copy that pass just made) and no retry of it is pending. Read on the night of the last pass
 // (lastPassDay), not on the day of the clock: a pass, or its retry, that ends after midnight is still followed by its test.
-export function restoreDue(now, day, lastRestoreMonth, lastPassDay, retryAt = null) {
-  return !retryAt && Boolean(lastPassDay) && Number(lastPassDay.slice(8, 10)) >= day && lastPassDay.slice(0, 7) !== lastRestoreMonth;
+// A failed restore test runs again after the next pass, until one succeeds: a difference the next copy no longer has clears by
+// itself, a real one keeps its alarm. lastRestore and lastPass: { at, ok } of the last restore test and the last pass, or null.
+export function restoreDue(now, day, lastRestoreMonth, lastPassDay, retryAt = null, lastRestore = null, lastPass = null) {
+  if (retryAt || !lastPassDay) return false;
+  const monthly = Number(lastPassDay.slice(8, 10)) >= day && lastPassDay.slice(0, 7) !== lastRestoreMonth;
+  const again = lastRestore?.ok === false && Boolean(lastPass) && new Date(lastPass.at) > new Date(lastRestore.at);
+  return monthly || again;
+}
+
+// What the scheduler runs now, from the settings and the state: 'pass', 'restore' or null.
+export function dueNow(now, config, state) {
+  if (nightlyDue(now, config.time, state.lastPassDay, state.retryAt, config.tz)) return 'pass';
+  if (restoreDue(now, config.restoreDay, state.lastRestoreMonth, state.lastPassDay, state.retryAt, state.lastRestore, state.lastPass)) return 'restore';
+  return null;
 }
 
 export function nextNightly(now, time, tz = 'UTC') {
