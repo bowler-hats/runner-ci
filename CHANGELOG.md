@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.5.2 (2026-12-15)
+When the backup cannot write its host folder, the log, the status page and the night's failure now advise write access for the container's user itself (on a NAS, a read and write entry for that user in the folder's permissions) instead of running as the folder's owner. On a NAS, rights are access lists: owning the folder grants nothing, and a right the user holds through a NAS group such as administrators does not reach the container, whose only group is BACKUP_GID.
+
 ## v1.5.1 (2026-12-15)
 The backup stack starts on a NAS whose kernel lacks CFS bandwidth control, such as Synology's: its hard CPU cap (cpus) gives way to a relative weight (cpu_shares 512). Docker refused to create the container there ("NanoCPUs can not be set"), and under load a weight still gives a container at the default weight twice the backup's share.
 

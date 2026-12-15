@@ -1,3 +1,0 @@
-kind: Fix
-body: 'When the backup cannot write its host folder, the log, the status page and the night''s failure now advise write access for the container''s user itself (on a NAS, a read and write entry for that user in the folder''s permissions) instead of running as the folder''s owner. On a NAS, rights are access lists: owning the folder grants nothing, and a right the user holds through a NAS group such as administrators does not reach the container, whose only group is BACKUP_GID.'
-time: 2026-12-15T02:27:23.690002854Z
