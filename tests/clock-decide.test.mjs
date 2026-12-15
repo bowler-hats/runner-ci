@@ -39,7 +39,7 @@ test('coverage: needs a cron, workflow_dispatch, and not disabled for inactivity
   const bad = classifyWorkflow({ state: 'active', text: file('  schedule:\n    - cron: "61 * * * *"\n  workflow_dispatch:') });
   assert.equal(bad.status, 'uncovered');
   assert.match(bad.reason, /minute/);
-  assert.equal(classifyWorkflow({ state: 'active', text: null }).status, 'uncovered');
+  assert.equal(classifyWorkflow({ state: 'active', text: null }).status, 'ignored', 'no file on the default branch: never scheduled by GitHub');
 });
 
 test('coverage (M-d): a key other than cron and timezone in a schedule item makes the workflow not covered, with the reason', () => {

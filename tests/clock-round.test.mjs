@@ -123,14 +123,14 @@ test('accounts: an installation outside CLOCK_ACCOUNTS is ignored, reported, and
 test('coverage: archived repositories skipped, uncovered workflows reported, the late check fails with the list', async () => {
   const noDispatch = DAILY.replace('  workflow_dispatch:\n', '');
   const w = world([
-    repo('org/a', [wf(10), wf(11, { file: noDispatch }), wf(12, { state: 'disabled_inactivity' }), wf(13, { state: 'disabled_manually' }), wf(14, { file: 'on: push\n' })]),
+    repo('org/a', [wf(10), wf(11, { file: noDispatch }), wf(12, { state: 'disabled_inactivity' }), wf(13, { state: 'disabled_manually' }), wf(14, { file: 'on: push\n' }), wf(15, { file: null }), wf(16, { path: '.github/workflows/a#b?.yml', file: noDispatch })]),
     repo('org/old', [wf(30, { file: noDispatch })], { archived: true }),
   ]);
   const t = setup(w);
   advance(w, '2026-12-11T05:24:00Z');
   await t.clock.round();
   const s = t.clock.status();
-  assert.deepEqual([s.covered, s.uncovered, s.problems], [1, 2, 0], 'counts only: what is not covered is not a problem of the clock');
+  assert.deepEqual([s.covered, s.uncovered, s.problems], [1, 3, 0], 'counts only: what is not covered is not a problem of the clock');
   assert.ok(!/org\/|w1\d\.yml/.test(JSON.stringify(s)), 'no repository or workflow name in the status');
   const log = t.logs.join('\n');
   assert.match(log, /to report: not covered, org\/a w11\.yml: no workflow_dispatch trigger/, 'the names are in the log');
@@ -141,7 +141,9 @@ test('coverage: archived repositories skipped, uncovered workflows reported, the
   const body = t.lastBody('clock-uncovered');
   assert.match(body, /org\/a w11\.yml: no workflow_dispatch trigger/);
   assert.match(body, /org\/a w12\.yml: disabled by GitHub for inactivity/);
-  assert.ok(!/old|w13|w14/.test(body), 'archived, manually disabled and unscheduled are not reported');
+  assert.ok(!/old|w13|w14|w15/.test(body), 'archived, manually disabled, unscheduled and absent from the default branch are not reported');
+  assert.match(body, /org\/a a#b\?\.yml: no workflow_dispatch trigger/, 'a file name with # or ? is read, each path segment encoded');
+  assert.equal(t.logs.filter((l) => /org\/a w15\.yml: not on the default branch, left out/.test(l)).length, 1, 'left out, and said once in the log');
 });
 
 test('signals: success each round, failure when the API fails, late and uncovered checks green when all is covered', async () => {
@@ -513,4 +515,32 @@ test('healthy (M4): alive during a first round and right after the clock is crea
   assert.equal(t.clock.healthy(), true, 'a round started a minute ago');
   w.time += 8 * 60_000;
   assert.equal(t.clock.healthy(), false, 'no round for 9 minutes');
+});
+
+test('no account served yet (the App just created): every round looks again for installations, then every 15 minutes', async () => {
+  const w = world([repo('org/a', [wf(10)])], { installations: [] });
+  const t = setup(w);
+  advance(w, '2026-12-11T05:21:00Z');
+  await t.clock.round();
+  assert.deepEqual(t.clock.status().served, []);
+  w.installations = [{ id: 1, account: { login: 'org' } }]; // the owner installs the App
+  advance(w, '2026-12-11T05:22:00Z');
+  await t.clock.round();
+  assert.deepEqual(t.clock.status().served, ['org'], 'seen at the next round, not 15 minutes later');
+  assert.equal(t.clock.status().covered, 1);
+  const looks = t.count(/GET \/app\/installations$/).length;
+  advance(w, '2026-12-11T05:23:00Z');
+  await t.clock.round();
+  assert.equal(t.count(/GET \/app\/installations$/).length, looks, 'an account served: back to one discovery every 15 minutes');
+});
+
+test('App installed on ignored accounts only: a discovery every round, the ignored installation written once', async () => {
+  const w = world([repo('org/a', [wf(10)])], { installations: [{ id: 2, account: { login: 'stranger' } }] });
+  const t = setup(w);
+  for (const at of ['05:21', '05:22', '05:23']) {
+    advance(w, `2026-12-11T${at}:00Z`);
+    await t.clock.round();
+  }
+  assert.equal(t.count(/GET \/app\/installations$/).length, 3, 'no account served: looked again at every round');
+  assert.equal(t.logs.filter((l) => /installation of stranger ignored/.test(l)).length, 1, 'written when it changes only');
 });
