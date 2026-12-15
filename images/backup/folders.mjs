@@ -12,7 +12,13 @@ export function writableProblem(dir, ids = { uid: process.getuid?.(), gid: proce
     return null;
   } catch (e) {
     let owner = 'unknown';
-    try { const s = statSync(dir); owner = `uid ${s.uid}, gid ${s.gid}`; } catch { /* absent */ }
-    return `the folder ${dir} cannot be written (${e.code ?? e.message}); its owner: ${owner}; the container's user: uid ${ids.uid}, gid ${ids.gid}; set BACKUP_UID and BACKUP_GID to the folder's owner (GUIDE.md, section Backup)`;
+    let root = false;
+    try { const s = statSync(dir); owner = `uid ${s.uid}, gid ${s.gid}`; root = s.uid === 0; } catch { /* absent */ }
+    // A folder owned by root (one Docker created, or a NAS shared folder whose rights are access lists): never run as root;
+    // the fix is a user that may write there.
+    const fix = root
+      ? 'give write access on it to the user BACKUP_UID and BACKUP_GID name, or set them to a user that has it (never 0)'
+      : "set BACKUP_UID and BACKUP_GID to the folder's owner";
+    return `the folder ${dir} cannot be written (${e.code ?? e.message}); its owner: ${owner}; the container's user: uid ${ids.uid}, gid ${ids.gid}; ${fix} (GUIDE.md, section Backup)`;
   }
 }

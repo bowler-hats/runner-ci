@@ -202,7 +202,7 @@ test('git shim: a failed fetch, clone or LFS fetch is recorded without its argum
   assert.ok(!readFileSync(log, 'utf8').includes('ghs_'), 'never the URL');
 });
 
-test('folders: a dump folder the container cannot write is said with both ids, so that BACKUP_UID and BACKUP_GID are read, not guessed', () => {
+test('folders: a dump folder the container cannot write is said with both ids, so that BACKUP_UID and BACKUP_GID are read, not guessed', async () => {
   const ok = tmp();
   assert.equal(writableProblem(ok), null);
   assert.ok(!existsSync(join(ok, `.backup-write-test-${process.pid}`)), 'the probe is removed');
@@ -214,4 +214,7 @@ test('folders: a dump folder the container cannot write is said with both ids, s
     chmodSync(locked, 0o555);
     assert.match(writableProblem(locked), /EACCES\); its owner: uid \d+, gid \d+/);
   }
+  // Owned by root (a NAS shared folder with access lists, a folder Docker created): running as root is never the advice.
+  const rootOwned = (await import('node:fs')).statSync('/').uid === 0;
+  if (rootOwned && process.getuid?.() !== 0) assert.match(writableProblem('/'), /owner: uid 0, gid \d+; .*give write access on it to the user BACKUP_UID and BACKUP_GID name, or set them to a user that has it \(never 0\)/);
 });

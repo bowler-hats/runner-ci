@@ -97,6 +97,7 @@ verdict "external off-site and a restic repository: exit 1, names RESTIC_REPOSIT
 mkdir -m 755 "$work/locked"
 out=$(docker run --rm --user 4242:4242 "${hardened[@]}" -e BACKUP_ORG=test-org -v "$work/locked:/dump" "$image" once 2>&1)
 verdict "a dump folder it cannot write is said at start, with both ids" yes "$(grep -q "cannot be written (EACCES); its owner: uid $(stat -c %u "$work/locked"), gid $(stat -c %g "$work/locked"); the container's user: uid 4242, gid 4242" <<<"$out" && echo yes || echo no)"
+[ "$(stat -c %u "$work/locked")" = 0 ] && verdict "a root-owned dump folder: never advised to run as root" yes "$(grep -q 'or set them to a user that has it (never 0)' <<<"$out" && echo yes || echo no)"
 
 echo "== Logs of the running container, then stop"
 verdict "no key or token in the logs of the serving container" yes "$(docker logs "$name" 2>&1 | grep -qE -e "$leak" && echo no || echo yes)"
