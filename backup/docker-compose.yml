@@ -13,7 +13,7 @@ x-logging: &logging                   # Docker's "local" driver: rotated and com
 
 services:
   backup:
-    image: ${IMAGE_BACKUP:-ghcr.io/bowler-hats/runner-ci-backup:1.6.0@sha256:7e275051b222a2782786dbcb561f11487533fad252d0178dc533bbe473a9b3a5}
+    image: ${IMAGE_BACKUP:-ghcr.io/bowler-hats/runner-ci-backup:1.7.0@sha256:589c1cbc3baad79d389c033bdf9b9f958dd7ab7319176a7ca57cae92b9722e00}
     restart: unless-stopped
     user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"   # the image's "node" user; any other id works (the image needs no passwd entry), to write a host folder (never 0)
     read_only: true
@@ -52,7 +52,7 @@ services:
       BACKUP_HC_PING_KEY: ${BACKUP_HC_PING_KEY:-}  # secret; empty: no monitoring
       BACKUP_HC_SLUG: ${BACKUP_HC_SLUG:-backup}
     ports:
-      - "${BACKUP_LISTEN:-0.0.0.0}:${BACKUP_PORT:-8788}:${BACKUP_PORT:-8788}"   # the page that creates the App, then its status (counts and short hashes only); home network, never the Internet
+      - "${BACKUP_LISTEN:-0.0.0.0}:${BACKUP_PORT:-8788}:${BACKUP_PORT:-8788}"   # the page that creates the App, then its status (repositories named); home network, never the Internet
     volumes:
       - data:/data                    # the App's key (mode 600), the state, restic's cache and the restore test's folder: private
       - ${BACKUP_DUMP_DIR:-dump}:/dump   # the copy: a named volume by default, or a host folder (a NAS shared folder that the host's backup software reads)
