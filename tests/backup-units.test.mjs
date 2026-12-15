@@ -249,6 +249,11 @@ test('git shim: an LFS fetch whose only errors are objects the server does not h
     assert.match(line, expected, mode);
     assert.ok(!line.includes('ghs_'), 'never the URL');
   }
+  // No temporary file for git-lfs's errors (a full /tmp): a failure, never a fetch skipped in silence.
+  const noTmp = join(dir, 'failures-notmp');
+  const code = await run('sh', [shim, 'lfs', 'fetch', '--all'], { cwd: mirror, env: { ...process.env, TMPDIR: join(dir, 'absent'), BACKUP_GIT_FAILURES: noTmp } }).then(() => 0, (e) => e.code);
+  assert.notEqual(code, 0);
+  assert.equal(readFileSync(noTmp, 'utf8').trim(), 'lfs-fetch 1 repository');
   assert.equal(missingLfs('lfs-missing 2 repository 2'), 2);
   assert.equal(missingLfs('lfs-fetch 2 repository'), 0);
   assert.equal(missingLfs('fetch 128 wiki'), 0);

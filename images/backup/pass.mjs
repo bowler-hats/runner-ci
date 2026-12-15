@@ -181,7 +181,8 @@ export function createBackup(deps) {
       if (delivered) {
         state.reported = [...new Set([...state.reported, ...named.map((m) => m.hash)])];
         persist(state);
-      } else log.warn(`the ${att} alert was not delivered: its attachments are named again after the next pass`);
+      } else if (pinger.enabled) log.warn(`the ${att} alert was not delivered: its attachments are named again after the next pass`);
+      else log.warn(`no Healthchecks ping key: the new attachments are counted on the status page, named once BACKUP_HC_PING_KEY is set`);
     } else await pinger.ping(att, true, `no new attachment missed, ${missedTotal} known`);
     running = null;
     return summary;

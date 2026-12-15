@@ -210,6 +210,15 @@ test('attachments: an alert Healthchecks did not record names them again next ni
   assert.deepEqual(later.map((p) => p.kind), ['fail', 'fail', 'fail', 'ok'], 'then a success');
 });
 
+test('attachments without a Healthchecks key: counted, never remembered as reported, and the log says how to have them named', async () => {
+  const world = [repo('a')];
+  const x = setup({ repos: world, env: { BACKUP_HC_PING_KEY: '' }, restic: { repo: true }, copy: fakeCopy(template, world, { attachments: { a: ['https://github.com/user-attachments/files/1/x.pdf'] } }) });
+  await x.backup.nightly();
+  assert.equal(x.state.reported.length, 0);
+  assert.ok(x.lines.some((l) => /no Healthchecks ping key: .* named once BACKUP_HC_PING_KEY is set/.test(l)));
+  assert.ok(!x.lines.some((l) => /named again after the next pass/.test(l)));
+});
+
 test('LFS objects GitHub no longer has: counted in the success, not a failure; any other LFS error fails the night', async () => {
   const world = [repo('a'), repo('b')];
   const gone = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world, { gitFailures: { a: ['lfs-missing 2 repository 3'] } }) });
@@ -230,11 +239,14 @@ test('tidy: the names of the copied folders are known before any list, a lock an
   cpSync(template, mirror, { recursive: true });
   git(mirror, 'remote', 'set-url', 'origin', `https://x-access-token:ghs_${'T'.repeat(36)}@github.com/org/secret-project.git`);
   writeFileSync(join(mirror, 'config.lock'), '');
+  writeFileSync(join(mirror, 'packed-refs.lock'), '');
+  mkdirSync(join(mirror, 'refs', 'heads', 'feature'), { recursive: true });
+  writeFileSync(join(mirror, 'refs', 'heads', 'feature', 'x.lock'), '');
   mkdirSync(join(mirror, 'lfs', 'logs'), { recursive: true });
   writeFileSync(join(mirror, 'lfs', 'logs', 'x.log'), `https://x-access-token:ghs_${'T'.repeat(36)}@github.com/org/secret-project.git/info/lfs`);
   await x.backup.tidy();
   assert.ok(x.backup.knownNames().includes('org/secret-project'), 'scrubbed from any tidy message, though nothing was listed yet');
-  assert.ok(!existsSync(join(mirror, 'config.lock')));
+  for (const lock of ['config.lock', 'packed-refs.lock', 'refs/heads/feature/x.lock']) assert.ok(!existsSync(join(mirror, lock)), lock);
   assert.ok(!existsSync(join(mirror, 'lfs', 'logs')));
   assert.equal(git(mirror, 'remote', 'get-url', 'origin').trim(), 'https://github.com/org/secret-project.git');
   assert.ok(!x.lines.some((l) => /secret-project/.test(l)));

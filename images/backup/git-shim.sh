@@ -9,7 +9,7 @@
 OBJECT_404='^\[[0-9a-f]{64}\] .*: \[404\] '
 KNOWN="$OBJECT_404|^error: failed to fetch some objects from |^(fetch: )?[0-9]+ objects? found|^(fetch: )?Fetching |^Downloading LFS objects|^\$"
 if [ "$1" = lfs ] && [ "$2" = fetch ] && [ -n "$BACKUP_GIT_FAILURES" ]; then
-  err=$(mktemp) || exit 1
+  if ! err=$(mktemp); then printf 'lfs-fetch 1 %s\n' "$(basename "$PWD")" >> "$BACKUP_GIT_FAILURES"; exit 1; fi
   /usr/bin/git "$@" 2>"$err"
   rc=$?
   cat "$err" >&2

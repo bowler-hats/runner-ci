@@ -81,15 +81,31 @@ export const gitFailureText = (line) => {
 // github-backup writes the remote of a mirror with the installation token in it (`https://x-access-token:<token>@github.com/...`):
 // the token is good for an hour, but it would sit in the copy, locally and off-site. The remote is rewritten without it, and the
 // error logs git-lfs writes in the mirror (`lfs/logs/`, which quote that URL when a batch fails) are removed: not data.
-// `stale`: also removes a `config.lock` left by a git killed while writing (only when no git of the stack runs: tidy).
+// `stale`: also removes the locks a git killed while writing left (`config.lock`, `packed-refs.lock`, `refs/**/*.lock`...): only
+// when no git of the stack runs (tidy).
 export async function cleanRemotes(config, outDir, org, name, signal, { stale = false } = {}) {
   for (const [dir, suffix] of [[mirrorDir(outDir, name), ''], [join(repoDir(outDir, name), 'wiki'), '.wiki']]) {
     if (!existsSync(dir)) continue;
     rmSync(join(dir, 'lfs', 'logs'), { recursive: true, force: true });
-    if (stale) rmSync(join(dir, 'config.lock'), { force: true });
+    if (stale) for (const lock of staleLocks(dir)) rmSync(lock, { force: true });
     const r = await run('git', ['-C', dir, 'remote', 'set-url', 'origin', `https://github.com/${org}/${name}${suffix}.git`], { env: gitEnv(config), signal });
     if (r.code !== 0) throw new Error(`git remote set-url failed (${tail(r.out, 1)})`);
   }
+}
+
+// The lock files of a git folder: at its top (`config.lock`, `packed-refs.lock`, `HEAD.lock`...) and under `refs/`.
+export function staleLocks(dir) {
+  const found = [];
+  const walk = (d, deep) => {
+    let entries = [];
+    try { entries = readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.isFile() && e.name.endsWith('.lock')) found.push(join(d, e.name));
+      else if (e.isDirectory() && (deep || e.name === 'refs')) walk(join(d, e.name), true);
+    }
+  };
+  walk(dir, false);
+  return found;
 }
 
 // Folder of a repository's copy under the output folder, and its bare mirror.
