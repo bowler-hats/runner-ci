@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.5.0 (2026-12-15)
+A third Dockhand stack, backup, copies every night in full every repository a read-only GitHub App sees in the organization (git mirror, wiki, issues, pull requests with reviews, releases with files, discussions) and checks the copy against GitHub. The copy goes off the host through the host's own backup software or encrypted to a restic repository, is read back once a month, and every step is signalled to Healthchecks.io.
+
 ## v1.4.1 (2026-12-11)
 The clock's compose file is valid YAML again: the help message of its required organization setting is now quoted, so Docker Compose and Dockhand can load the stack. A test and a CI step that loads the file with Docker Compose now catch this before a release.
 
