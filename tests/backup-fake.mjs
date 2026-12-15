@@ -1,6 +1,6 @@
 // A fake GitHub, Healthchecks and restic for the backup's tests: no network, no real github-backup. Not a test file.
 // Real git is used for the mirrors (tests/backup-*.test.mjs build bare repositories in a temporary folder).
-import { mkdtempSync, mkdirSync, writeFileSync, cpSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, cpSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -124,20 +124,24 @@ export function setup({ env = {}, repos, restic = {}, copy, installed = true, fa
   return { config, data, dump, state, backup, net, lines, pings, restic: fr, outDir: join(dump, 'github') };
 }
 
+// The mirror a run leaves: the template, whatever an earlier night left (git writes its objects read-only: a copy over them fails
+// for any user but root).
+const putMirror = (template, dir) => { rmSync(dir, { recursive: true, force: true }); cpSync(template, dir, { recursive: true }); };
+
 // A fake github-backup: writes the copy of a repository the way the tool lays it out (mirror, one file per issue, pull request and
 // release, the release files). `out` and `gitFailures`: what the tool printed and the git commands the shim saw fail, per repository.
 export function fakeCopy(template, world, { attachments = {}, exit = {}, out = {}, gitFailures = {} } = {}) {
   return async ({ name, outDir }) => {
     if (exit[name]) {
       mkdirSync(join(outDir, 'repositories', name), { recursive: true });
-      cpSync(template, join(outDir, 'repositories', name, 'repository'), { recursive: true });
+      putMirror(template, join(outDir, 'repositories', name, 'repository'));
       git(join(outDir, 'repositories', name, 'repository'), 'remote', 'set-url', 'origin', `https://x-access-token:ghs_${'T'.repeat(36)}@github.com/org/${name}.git`); // cloned, then failed
       return { code: exit[name], out: `boom: cannot read ${name}` };
     }
     const r = world.find((x) => x.name === name);
     const dir = join(outDir, 'repositories', name);
     mkdirSync(dir, { recursive: true });
-    cpSync(template, join(dir, 'repository'), { recursive: true });
+    putMirror(template, join(dir, 'repository'));
     git(join(dir, 'repository'), 'remote', 'set-url', 'origin', `https://x-access-token:ghs_${'T'.repeat(36)}@github.com/org/${name}.git`); // as github-backup leaves it
     writeItems(dir, r);
     for (const url of attachments[name] ?? []) {

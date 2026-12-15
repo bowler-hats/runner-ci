@@ -1,7 +1,7 @@
 // The nightly pass and the monthly restore test of the backup, against a fake GitHub, a fake restic and real git mirrors.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync, cpSync, existsSync, readdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, cpSync, existsSync, readdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { setup, tmp, makeMirror, fakeCopy, git, writeItems } from './backup-fake.mjs';
 import { shortHash } from '../images/backup/scrub.mjs';
@@ -141,7 +141,7 @@ test('night: a corrupt mirror fails git fsck --full', async () => {
   const world = [repo('a')];
   const x = setup({ repos: world, restic: { repo: true }, copy: async (a) => {
     const r = await fakeCopy(template, world)(a);
-    for (const f of readdirSync(join(a.outDir, 'repositories', 'a', 'repository', 'objects'))) if (/^[0-9a-f]{2}$/.test(f)) { const d = join(a.outDir, 'repositories', 'a', 'repository', 'objects', f); for (const o of readdirSync(d)) writeFileSync(join(d, o), 'garbage'); }
+    for (const f of readdirSync(join(a.outDir, 'repositories', 'a', 'repository', 'objects'))) if (/^[0-9a-f]{2}$/.test(f)) { const d = join(a.outDir, 'repositories', 'a', 'repository', 'objects', f); for (const o of readdirSync(d)) { chmodSync(join(d, o), 0o644); writeFileSync(join(d, o), 'garbage'); } }
     return r;
   } });
   const s = await x.backup.nightly();
