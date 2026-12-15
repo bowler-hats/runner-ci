@@ -1,3 +1,0 @@
-kind: Feature
-body: 'The restore test compares a restored copy with what the pass that made it checked it against (checked.json, written in the copy), no longer with GitHub as it is later, where a pull request merged during the first real pass read as a loss; a failed restore test runs again after the next night''s pass. The status page names each repository with its GitHub link, which short hashes alone did not let one read.'
-time: 2026-12-15T03:31:22.050334834Z
