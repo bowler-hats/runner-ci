@@ -1,14 +1,16 @@
 // Units of the backup: settings, schedule, the App manifest, the options of github-backup, the checks, the scrubbing of logs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { readConfig } from '../images/backup/settings.mjs';
 import { nightlyDue, restoreDue, nextNightly, nextRestore } from '../images/backup/schedule.mjs';
 import { manifest } from '../images/clock/app.mjs';
 import { setupPage, statusPage } from '../images/backup/pages.mjs';
-import { OPTIONS, args, gitEnv, dumpCounts, missedAttachments } from '../images/backup/mirror.mjs';
-import { compareRefs, compareCounts, mirrorRefs, checkRepository } from '../images/backup/verify.mjs';
+import { OPTIONS, args, gitEnv, dumpItems, missedAttachments, skippedData, gitFailureText } from '../images/backup/mirror.mjs';
+import { compareRefs, compareItems, mirrorRefs, checkRepository } from '../images/backup/verify.mjs';
+import { writableProblem } from '../images/backup/folders.mjs';
 import { createScrubber, createBackupLogger, shortHash } from '../images/backup/scrub.mjs';
 import { createOffsite } from '../images/backup/offsite.mjs';
 import { pingUrl } from '../images/clock/healthchecks.mjs';
@@ -24,6 +26,7 @@ test('settings: defaults, and a bad value names its variable', () => {
     assert.throws(() => cfg({ [name]: value }), new RegExp(name));
   assert.throws(() => cfg({ RESTIC_REPOSITORY: '/r' }), /RESTIC_PASSWORD/, 'a repository without its password');
   assert.deepEqual(cfg({ RESTIC_REPOSITORY: '/r', RESTIC_PASSWORD: 'pass', BACKUP_HC_PING_KEY: 'pingkey' }).secrets, ['pass', 'pingkey']);
+  assert.throws(() => cfg({ BACKUP_OFFSITE: 'external', RESTIC_REPOSITORY: '/r', RESTIC_PASSWORD: 'pass' }), /RESTIC_REPOSITORY: leave it empty when BACKUP_OFFSITE=external/, 'one off-site copy: the restore test would read a restic repository the nights never write');
 });
 
 test('schedule: nightly at BACKUP_TIME (UTC), caught up after a restart the same day, once a day', () => {
@@ -44,6 +47,7 @@ test('schedule: monthly restore test on its day or later, once a month, after th
   assert.equal(restoreDue(at('2026-12-01T03:00:00Z'), 1, '2026-12', '2026-12-01'), false, 'done this month');
   assert.equal(restoreDue(at('2026-12-14T03:00:00Z'), 10, '2026-11', '2026-12-14'), true, 'late month: caught up');
   assert.equal(restoreDue(at('2026-12-09T03:00:00Z'), 10, '2026-11', '2026-12-09'), false, 'before its day');
+  assert.equal(restoreDue(at('2026-12-15T15:00:00Z'), 1, null, '2026-12-15'), true, 'first start: the first restore test follows the first pass, the same day');
   assert.equal(nextRestore(at('2026-12-11T00:00:00Z'), 1, '2026-12').toISOString().slice(0, 10), '2027-01-01');
 });
 
@@ -75,26 +79,31 @@ test('github-backup: options one by one, never --all nor --hooks; the key is a p
   assert.ok(!Object.keys(env).some((k) => /RESTIC|AWS|PASSWORD|SECRET|TOKEN|PING/.test(k)), 'no secret of the stack in the environment of the git tools');
 });
 
-test('checks: refs compare branches and tags only; counts compare issues, pull requests, releases', () => {
+test('checks: refs compare branches and tags only; items: what GitHub has must be in the copy, what it no longer has is kept', () => {
   const mine = new Map([['refs/heads/main', 'a'], ['refs/tags/v1', 'b'], ['refs/pull/1/head', 'c'], ['refs/pull/2/head', 'd']]);
   const api = new Map([['refs/heads/main', 'a'], ['refs/tags/v1', 'b']]);
   assert.deepEqual(compareRefs(mine, api), { missing: 0, extra: 0, changed: 0, ok: true });
   assert.deepEqual(compareRefs(new Map([['refs/heads/main', 'a']]), api), { missing: 1, extra: 0, changed: 0, ok: false });
   assert.equal(compareRefs(new Map([...mine, ['refs/heads/old', 'e']]), api).extra, 1, 'a branch deleted upstream but kept in the mirror');
   assert.equal(compareRefs(new Map([['refs/heads/main', 'z'], ['refs/tags/v1', 'b']]), api).changed, 1);
-  assert.deepEqual(compareCounts({ issues: 3, pulls: 2, releases: 1 }, { issues: 3, pulls: 2, releases: 1 }), { ok: true, diffs: [] });
-  assert.deepEqual(compareCounts({ issues: 3, pulls: 2, releases: 1 }, { issues: 4, pulls: 2, releases: 0 }).diffs, ['issues 3 in the copy, 4 on GitHub', 'releases 1 in the copy, 0 on GitHub']);
+  const S = (...x) => new Set(x);
+  const dump = { issues: S('3', '4'), pulls: S('1'), releases: S('v1') };
+  assert.deepEqual(compareItems(dump, { issues: S('3', '4'), pulls: S('1'), releases: S('v1') }), { ok: true, missing: [], kept: {} });
+  // An issue transferred away (4) and a release deleted (v1): kept, not a failure. A new issue (5) not in the copy: a failure,
+  // even though the counts are equal (one gone, one new).
+  assert.deepEqual(compareItems(dump, { issues: S('3', '5'), pulls: S('1'), releases: S() }), { ok: false, missing: ['1 issues'], kept: { issues: 1, releases: 1 } });
 });
 
-test('the copy on disk: counts of files, attachments listed as failed by the tool\'s manifests', () => {
+test('the copy on disk: items by file name, attachments listed as failed by the tool\'s manifests', () => {
   const out = tmp();
   const d = join(out, 'repositories', 'r');
-  for (const [dir, files] of [['issues', ['1.json', '2.json', '.last_update']], ['pulls', ['3.json']], ['releases', ['v1.json', 'v1', 'v2.json']]]) {
+  for (const [dir, files] of [['issues', ['1.json', '2.json', '.last_update']], ['pulls', ['3.json']], ['releases', ['v1.json', 'v1', 'v2.json', 'app__v3.json']]]) {
     mkdirSync(join(d, dir), { recursive: true });
     for (const f of files) f === 'v1' ? mkdirSync(join(d, dir, f)) : writeFileSync(join(d, dir, f), '{}');
   }
-  assert.deepEqual(dumpCounts(out, 'r'), { issues: 2, pulls: 1, releases: 2 });
-  assert.deepEqual(dumpCounts(out, 'absent'), { issues: 0, pulls: 0, releases: 0 });
+  const names = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, [...v].sort()]));
+  assert.deepEqual(names(dumpItems(out, 'r')), { issues: ['1', '2'], pulls: ['3'], releases: ['app__v3', 'v1', 'v2'] });
+  assert.deepEqual(names(dumpItems(out, 'absent')), { issues: [], pulls: [], releases: [] });
   mkdirSync(join(d, 'discussions', 'attachments', '4'), { recursive: true });
   writeFileSync(join(d, 'discussions', 'attachments', '4', 'manifest.json'), JSON.stringify({ attachments: [{ url: 'https://x/ok', success: true }, { url: 'https://x/bad', success: false, error: 'HTTP 404' }] }));
   assert.deepEqual(missedAttachments(out, 'r'), ['discussions/4/https://x/bad']);
@@ -112,8 +121,8 @@ test('real git: the mirror of a repository passes fsck and its refs equal the AP
   (await import('node:fs')).cpSync(dir, join(out, 'repositories', 'r', 'repository'), { recursive: true });
   const heads = new Map(Object.entries(refs).filter(([r]) => r.startsWith('refs/heads/')));
   const tags = new Map(Object.entries(refs).filter(([r]) => r.startsWith('refs/tags/')));
-  const v = await checkRepository({ config, outDir: out, name: 'r', api: { heads, tags, counts: { issues: 0, pulls: 0, releases: 0 } } });
-  assert.deepEqual(v, { ok: true, problems: [] });
+  const v = await checkRepository({ config, outDir: out, name: 'r', api: { heads, tags, items: { issues: new Set(), pulls: new Set(), releases: new Set(), assets: [] } } });
+  assert.deepEqual(v, { ok: true, problems: [], kept: {} });
 });
 
 test('restic commands: repository and password from the environment only; init only when `cat config` says there is none; never forget or prune', async () => {
@@ -159,4 +168,50 @@ test('status page: counts and short hashes, the external off-site said unverifie
   assert.match(html, /external<\/b>.*does not verify it/);
   assert.match(html, /repo-abc123: counts differ/);
   assert.doesNotMatch(html, /<script/i);
+});
+
+test('github-backup warnings: the data it skips is named by kind and counted, never with the names the warnings hold', () => {
+  const out = [
+    '2026-12-15T02:30:00.000: Retrying read in 1.0s (attempt 1/6)',
+    '2026-12-15T02:30:01.000: Skipping download of asset https://api.github.com/repos/o/secret/releases/assets/1 due to HTTPError: Not Found',
+    '2026-12-15T02:30:02.000: Skipping download of asset https://api.github.com/repos/o/secret/releases/assets/2 due to socker error: reset',
+    '2026-12-15T02:30:03.000: Unable to retrieve discussion o/secret#4, skipping: boom',
+    '2026-12-15T02:30:04.000: Unable to check o/secret for new cross-references, issues referenced since the last backup may be missed: x',
+    '2026-12-15T02:30:05.000: Skipping attachment https://github.com/user-attachments/files/1/x.pdf: Fine-grained and GitHub App tokens cannot download',
+    '2026-12-15T02:30:06.000: Repository o/secret is unavailable: 451',
+  ].join('\n');
+  assert.deepEqual(skippedData(out), ['release files not downloaded (2)', 'discussions not retrieved (1)', 'issue cross-references not refreshed (1)', 'repository unavailable (1)']);
+  assert.deepEqual(skippedData('2026-12-15T02:30:00.000: Retrying read in 1.0s'), [], 'a retry is not a loss');
+  assert.ok(OPTIONS.includes('--quiet'), 'only warnings and errors are printed: none is pushed out of the kept output by info lines');
+  assert.equal(gitFailureText('clone 128 wiki'), 'git clone of the wiki failed (exit 128)');
+});
+
+test('git shim: a failed fetch, clone or LFS fetch is recorded without its arguments; success and other commands are not', () => {
+  const shim = new URL('../images/backup/git-shim.sh', import.meta.url).pathname;
+  const dir = tmp();
+  const log = join(dir, 'failures');
+  const env = { ...process.env, BACKUP_GIT_FAILURES: log };
+  const sh = (cwd, ...a) => { try { execFileSync('sh', [shim, ...a], { cwd, env, stdio: 'ignore' }); return 0; } catch (e) { return e.status; } };
+  mkdirSync(join(dir, 'wiki'));
+  assert.notEqual(sh(join(dir, 'wiki'), 'fetch', '--all'), 0, 'not a repository: git fails, and its exit code is passed on');
+  assert.notEqual(sh(dir, 'clone', '--mirror', 'https://x-access-token:ghs_SECRET@127.0.0.1:9/o/r.git', join(dir, 'repository')), 0);
+  assert.equal(sh(dir, 'version'), 0);
+  assert.notEqual(sh(dir, 'rev-parse', '--is-bare-repository'), 0, 'not recorded: not a fetch');
+  const lines = readFileSync(log, 'utf8').trim().split('\n');
+  assert.deepEqual(lines.map((l) => l.replace(/ \d+ /, ' N ')), ['fetch N wiki', 'clone N repository']);
+  assert.ok(!readFileSync(log, 'utf8').includes('ghs_'), 'never the URL');
+});
+
+test('folders: a dump folder the container cannot write is said with both ids, so that BACKUP_UID and BACKUP_GID are read, not guessed', () => {
+  const ok = tmp();
+  assert.equal(writableProblem(ok), null);
+  assert.ok(!existsSync(join(ok, `.backup-write-test-${process.pid}`)), 'the probe is removed');
+  const absent = join(ok, 'absent', 'deeper');
+  assert.match(writableProblem(absent, { uid: 1000, gid: 1000 }), /the folder .* cannot be written \(ENOENT\); its owner: unknown; the container's user: uid 1000, gid 1000; set BACKUP_UID and BACKUP_GID/);
+  if (process.getuid?.() !== 0) {
+    const locked = join(ok, 'locked');
+    mkdirSync(locked);
+    chmodSync(locked, 0o555);
+    assert.match(writableProblem(locked), /EACCES\); its owner: uid \d+, gid \d+/);
+  }
 });

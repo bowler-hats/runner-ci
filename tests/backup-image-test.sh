@@ -55,6 +55,9 @@ verdict "no npm dependency (no node_modules, no package.json)" yes "$(inside 'te
 verdict "no private key or token in the image's files" yes "$(inside "! grep -rlE -e '$leak' /app /opt/gb/lib")"
 verdict "no pip left in the github-backup environment" yes "$(inside '! ls /opt/gb/lib/python3*/site-packages | grep -q "^pip"')"
 verdict "restic init, backup and check work in the data folder" yes "$(inside 'RESTIC_PASSWORD=x RESTIC_CACHE_DIR=/data/.cache restic init -q -r /data/r && RESTIC_PASSWORD=x RESTIC_CACHE_DIR=/data/.cache restic backup -q -r /data/r /app && RESTIC_PASSWORD=x RESTIC_CACHE_DIR=/data/.cache restic check -q -r /data/r')"
+verdict "github-backup prints only warnings and errors with --quiet" yes "$(inside '/opt/gb/bin/github-backup --help | grep -q -- --quiet')"
+verdict "the git github-backup runs is the shim, and runs git" yes "$(inside 'test -x /app/backup/bin/git && PATH=/app/backup/bin:$PATH git --version | grep -q "^git version"')"
+verdict "the shim records a failed fetch, never its arguments" yes "$(inside 'mkdir -p /tmp/w/wiki && cd /tmp/w/wiki && BACKUP_GIT_FAILURES=/tmp/w/f /app/backup/bin/git fetch https://x-access-token:ghs_x@127.0.0.1:9/a.git; grep -q "^fetch 128 wiki$" /tmp/w/f && ! grep -q ghs_ /tmp/w/f')"
 docker exec "$name" git init -q --bare /dump/t.git >/dev/null 2>&1
 
 echo "== Any user id (no passwd entry, a folder owned by someone else)"
@@ -89,6 +92,11 @@ out=$(docker run --rm -e BACKUP_ORG=test-org -e RESTIC_REPOSITORY=/r "$image" 2>
 verdict "a restic repository without password: exit 1, names RESTIC_PASSWORD" "1 yes" "$code $(grep -q 'RESTIC_PASSWORD' <<<"$out" && echo yes || echo no)"
 out=$(docker run --rm -e BACKUP_ORG=test-org -e BACKUP_TIME=25:00 "$image" 2>&1); code=$?
 verdict "bad BACKUP_TIME: exit 1, names it" "1 yes" "$code $(grep -q 'BACKUP_TIME' <<<"$out" && echo yes || echo no)"
+out=$(docker run --rm -e BACKUP_ORG=test-org -e BACKUP_OFFSITE=external -e RESTIC_REPOSITORY=/r -e RESTIC_PASSWORD=x "$image" 2>&1); code=$?
+verdict "external off-site and a restic repository: exit 1, names RESTIC_REPOSITORY" "1 yes" "$code $(grep -q 'RESTIC_REPOSITORY: leave it empty' <<<"$out" && echo yes || echo no)"
+mkdir -m 755 "$work/locked"
+out=$(docker run --rm --user 4242:4242 "${hardened[@]}" -e BACKUP_ORG=test-org -v "$work/locked:/dump" "$image" once 2>&1)
+verdict "a dump folder it cannot write is said at start, with both ids" yes "$(grep -q "cannot be written (EACCES); its owner: uid $(stat -c %u "$work/locked"), gid $(stat -c %g "$work/locked"); the container's user: uid 4242, gid 4242" <<<"$out" && echo yes || echo no)"
 
 echo "== Logs of the running container, then stop"
 verdict "no key or token in the logs of the serving container" yes "$(docker logs "$name" 2>&1 | grep -qE -e "$leak" && echo no || echo yes)"

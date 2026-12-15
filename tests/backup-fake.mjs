@@ -30,9 +30,22 @@ export function makeMirror(dir) {
   return Object.fromEntries(git(dir, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').map((l) => l.split(' ')));
 }
 
+// The items of a fake repository, numbered as GitHub does (pull requests and issues share one numbering) unless given:
+// { issues, pulls, releases: counts } or { issueNumbers, pullNumbers, tags }; assets: [{ release, name, size, written? }].
+export const itemsOf = (r) => ({
+  pulls: r.pullNumbers ?? Array.from({ length: r.pulls ?? 0 }, (_, i) => i + 1),
+  issues: r.issueNumbers ?? Array.from({ length: r.issues ?? 0 }, (_, i) => (r.pulls ?? 0) + i + 1),
+  releases: r.tags ?? Array.from({ length: r.releases ?? 0 }, (_, i) => `v${i + 1}`),
+});
+const page = (u, list) => {
+  const per = Number(u.searchParams.get('per_page') ?? 30);
+  const n = Number(u.searchParams.get('page') ?? 1);
+  return list.slice((n - 1) * per, n * per);
+};
+
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 
-// world: { repos: [{ name, issues, pulls, releases, refs }], installed: true, calls: [], fail?: (path) => Response|undefined }
+// world: { repos: [{ name, issues, pulls, releases, refs, has_issues?, assets? }], installed: true, fail?: (path) => Response|undefined }
 // The repository list is paged by the page and per_page the caller asks for.
 export function fakeFetch(world) {
   const calls = [];
@@ -47,7 +60,7 @@ export function fakeFetch(world) {
     if (path === '/app/installations/7/access_tokens') return json(201, { token: `ghs_FAKE${'a'.repeat(30)}`, expires_at: new Date(Date.now() + 3_600_000).toISOString() });
     if (path === '/installation/repositories') {
       const per = Number(u.searchParams.get('per_page')); const page = Number(u.searchParams.get('page'));
-      const list = world.repos.map((r) => ({ name: r.name, full_name: `org/${r.name}`, private: true, created_at: r.created_at ?? '2020-01-01T00:00:00Z' }));
+      const list = world.repos.map((r) => ({ name: r.name, full_name: `org/${r.name}`, private: true, created_at: r.created_at ?? '2020-01-01T00:00:00Z', has_issues: r.has_issues ?? true, has_pull_requests: true }));
       return json(200, { total_count: list.length, repositories: list.slice((page - 1) * per, page * per) });
     }
     let m = path.match(/^\/repos\/org\/([^/]+)\/git\/matching-refs\/(heads|tags)$/);
@@ -58,9 +71,11 @@ export function fakeFetch(world) {
     m = path.match(/^\/repos\/org\/([^/]+)\/(issues|pulls|releases)$/);
     if (m) {
       const r = world.repos.find((x) => x.name === m[1]);
-      const n = m[2] === 'issues' ? r.issues + r.pulls : r[m[2]]; // the issues list holds the pull requests too
-      const link = n > 1 ? { link: `<https://api.github.com${path}?per_page=1&page=2>; rel="next", <https://api.github.com${path}?per_page=1&page=${n}>; rel="last"` } : {};
-      return json(200, Array.from({ length: Math.min(n, 1) }, (_, i) => ({ id: i })), link);
+      const it = itemsOf(r);
+      if (m[2] === 'issues' && r.has_issues === false) return json(410, { message: 'Issues are disabled for this repo' });
+      if (m[2] === 'issues') return json(200, page(u, [...it.pulls.map((number) => ({ number, pull_request: {} })), ...it.issues.map((number) => ({ number }))])); // the issues list holds the pull requests too
+      if (m[2] === 'pulls') return json(200, page(u, it.pulls.map((number) => ({ number }))));
+      return json(200, page(u, it.releases.map((tag_name) => ({ tag_name, assets: (r.assets ?? []).filter((a) => a.release === tag_name).map(({ name, size }) => ({ name, size })) }))));
     }
     return json(404, { message: `unrouted ${path}` });
   };
@@ -102,30 +117,47 @@ export function setup({ env = {}, repos, restic = {}, copy, installed = true, fa
   let backup;
   const scrub = createScrubber({ secrets: config.secrets, names: () => backup?.knownNames() ?? [] });
   const pinger = createPinger({ key: config.hcKey, fetch: net.fetch, sleep, log });
-  const scrubbed = { ...pinger, ping: (slug, ok, body = '') => pinger.ping(slug, ok, scrub(body)) };
+  const scrubSecrets = createScrubber({ secrets: config.secrets });
+  const scrubbed = { ...pinger, ping: (slug, ok, body = '', { names = false } = {}) => pinger.ping(slug, ok, names ? scrubSecrets(body) : scrub(body)) };
   backup = createBackup({ config, app, client, tokens: createTokens({ client, app }), state, persist: () => {}, pinger: scrubbed, log, scrub, offsite, copy, attempts, ...(clock ? { now: clock } : {}) });
   const pings = () => net.calls.filter((c) => c.host === 'hc-ping.com').map((c) => ({ slug: c.path.split('/')[2], kind: c.path.match(/\/(fail|start|log)$/)?.[1] ?? 'ok', body: c.body }));
   return { config, data, dump, state, backup, net, lines, pings, restic: fr, outDir: join(dump, 'github') };
 }
 
-// A fake github-backup: writes the copy of a repository the way the tool lays it out (mirror, one file per issue, pull request and release).
-export function fakeCopy(template, world, { attachments = {}, exit = {} } = {}) {
+// A fake github-backup: writes the copy of a repository the way the tool lays it out (mirror, one file per issue, pull request and
+// release, the release files). `out` and `gitFailures`: what the tool printed and the git commands the shim saw fail, per repository.
+export function fakeCopy(template, world, { attachments = {}, exit = {}, out = {}, gitFailures = {} } = {}) {
   return async ({ name, outDir }) => {
-    if (exit[name]) return { code: exit[name], out: `boom: cannot read ${name}` };
+    if (exit[name]) {
+      mkdirSync(join(outDir, 'repositories', name), { recursive: true });
+      cpSync(template, join(outDir, 'repositories', name, 'repository'), { recursive: true });
+      git(join(outDir, 'repositories', name, 'repository'), 'remote', 'set-url', 'origin', `https://x-access-token:ghs_${'T'.repeat(36)}@github.com/org/${name}.git`); // cloned, then failed
+      return { code: exit[name], out: `boom: cannot read ${name}` };
+    }
     const r = world.find((x) => x.name === name);
     const dir = join(outDir, 'repositories', name);
     mkdirSync(dir, { recursive: true });
     cpSync(template, join(dir, 'repository'), { recursive: true });
     git(join(dir, 'repository'), 'remote', 'set-url', 'origin', `https://x-access-token:ghs_${'T'.repeat(36)}@github.com/org/${name}.git`); // as github-backup leaves it
-    for (const [kind, n] of [['issues', r.issues], ['pulls', r.pulls], ['releases', r.releases]]) {
-      mkdirSync(join(dir, kind), { recursive: true });
-      for (let i = 1; i <= n; i++) writeFileSync(join(dir, kind, `${kind === 'releases' ? `v${i}` : i}.json`), '{}');
-    }
+    writeItems(dir, r);
     for (const url of attachments[name] ?? []) {
       mkdirSync(join(dir, 'issues', 'attachments', '1'), { recursive: true });
       writeFileSync(join(dir, 'issues', 'attachments', '1', 'manifest.json'), JSON.stringify({ attachments: attachments[name].map((u) => ({ url: u, success: false })) }));
       break;
     }
-    return { code: 0, out: '' };
+    return { code: 0, out: out[name] ?? '', gitFailures: gitFailures[name] ?? [] };
   };
+}
+
+// The files of the items of a repository's copy (also used to build a restic snapshot).
+export function writeItems(dir, r) {
+  const it = itemsOf(r);
+  for (const kind of ['issues', 'pulls', 'releases']) {
+    mkdirSync(join(dir, kind), { recursive: true });
+    for (const x of it[kind]) writeFileSync(join(dir, kind, `${String(x).replaceAll('/', '__')}.json`), '{}');
+  }
+  for (const a of r.assets ?? []) {
+    mkdirSync(join(dir, 'releases', a.release), { recursive: true });
+    writeFileSync(join(dir, 'releases', a.release, a.name), 'x'.repeat(a.written ?? a.size));
+  }
 }

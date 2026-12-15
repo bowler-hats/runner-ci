@@ -1,7 +1,8 @@
 # Backup of the runner-ci stack, a third Dockhand stack of this repository (compose file path backup/docker-compose.yml): every
 # night it copies in full every repository its own read-only GitHub App sees (git mirror, wiki, issues, pull requests with
-# comments and reviews, releases with files, discussions, labels, milestones), checks the copy, pushes it encrypted to a restic
-# repository, and once a month restores it from there to prove it can be. Nothing to install on the host or to build: the image
+# comments and reviews, releases with files, discussions, labels, milestones) and checks the copy against GitHub. Off the host,
+# either the host's own backup software carries the copy (BACKUP_OFFSITE=external, the copy in a host folder) or the stack
+# pushes it encrypted to a restic repository; once a month it reads the copy back to prove it can. Nothing to install on the host or to build: the image
 # is published by this repository (the compose attached to each GitHub release pins it by version and digest).
 # Settings: backup/.env.example. Step by step: GUIDE.md, section "Backup".
 # RESTIC_PASSWORD, AWS_SECRET_ACCESS_KEY, AWS_ACCESS_KEY_ID and BACKUP_HC_PING_KEY are secrets: set them as Dockhand secrets,

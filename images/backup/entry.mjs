@@ -11,6 +11,7 @@ import { createBackup } from './pass.mjs';
 import { nightlyDue, restoreDue, nextNightly, nextRestore } from './schedule.mjs';
 import { createHttpServer } from '../clock/server.mjs';
 import { setupPage, statusPage } from './pages.mjs';
+import { writableProblem } from './folders.mjs';
 
 const mode = process.argv[2] ?? 'serve';
 let names = () => [];
@@ -43,7 +44,11 @@ const wait = async (ms) => {
 };
 const client = createClient({ sleep: wait, log, userAgent: 'runner-ci-backup' });
 const rawPinger = createPinger({ key: config.hcKey, sleep: wait, log });
-const pinger = { ...rawPinger, ping: (slug, ok, body = '') => rawPinger.ping(slug, ok, scrub(body)) };
+// Ping bodies are scrubbed like logs; the attachments alert alone keeps the repository names (a private e-mail, by decision).
+const scrubSecrets = createScrubber({ secrets: config.secrets });
+const pinger = { ...rawPinger, ping: (slug, ok, body = '', { names: keep = false } = {}) => rawPinger.ping(slug, ok, keep ? scrubSecrets(body) : scrub(body)) };
+const dumpProblem = writableProblem(config.dumpDir);
+if (dumpProblem) log.error(dumpProblem);
 const state = loadState(config.dataDir);
 const persist = (s) => saveState(config.dataDir, s);
 
@@ -97,7 +102,7 @@ async function tick() {
 function start(a) {
   backup = build(a);
   loop = setInterval(tick, TICK_MS);
-  tick();
+  backup.tidy().finally(tick); // a run stopped hard may have left a token in a remote: removed before anything else
   log.info(`backup started: App ${a.slug ?? a.id}, nightly at ${config.time} UTC, restore test on day ${config.restoreDay}, off-site ${config.offsite}${config.resticRepository ? ' (restic)' : ''}`);
 }
 const healthy = () => !backup || (Date.now() - lastTick < HEALTHY_MS && !(backup.running() && Date.now() - runStarted > MAX_RUN_MS));

@@ -1,13 +1,15 @@
 // The copy of one repository by github-backup (pinned, installed in /opt/gb), and what its output folder holds.
-import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, existsSync, statSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { run, tail } from './proc.mjs';
 
 export const GITHUB_BACKUP = '/opt/gb/bin/github-backup';
 // One by one, never `--all`: it includes `--hooks`, which needs the Webhooks permission the App does not have, and the 403
 // stops the run. Nor `--hooks`, `--security-advisories` (other permissions) and the account-level options (starred, gists...).
+// `--quiet`: only its warnings and errors are printed, which the pass reads (skippedData below).
 export const OPTIONS = [
-  '--bare', '--repositories', '--wikis', '--lfs',
+  '--quiet', '--bare', '--repositories', '--wikis', '--lfs',
   '--issues', '--issue-comments', '--issue-events',
   '--pulls', '--pull-comments', '--pull-reviews', '--pull-commits', '--pull-details',
   '--releases', '--assets', '--labels', '--milestones', '--discussions', '--attachments',
@@ -21,9 +23,10 @@ export function args({ org, name, appId, keyPath, installationId, outDir }) {
 }
 
 // Environment of the git tools: no secret of the stack in it. Any uid works (HOME is the data folder; git must trust the dump
-// whoever owns it: the folder may be a host folder).
+// whoever owns it: the folder may be a host folder). GIT_SHIM_DIR comes first: its `git` records the fetches that fail (git-shim.sh).
+export const GIT_SHIM_DIR = '/app/backup/bin';
 export const gitEnv = (config) => ({
-  PATH: '/usr/local/bin:/usr/bin:/bin',
+  PATH: `${GIT_SHIM_DIR}:/usr/local/bin:/usr/bin:/bin`,
   HOME: config.dataDir,
   TMPDIR: '/tmp',
   LANG: 'C.UTF-8',
@@ -32,7 +35,41 @@ export const gitEnv = (config) => ({
   PYTHONDONTWRITEBYTECODE: '1',
 });
 
-export const backupRun = (config, a, signal) => run(GITHUB_BACKUP, args(a), { env: gitEnv(config), signal });
+// One run of github-backup. It ignores the exit code of git fetch, git clone and git lfs fetch (a wiki or LFS objects not
+// fetched would go unseen): the shim lists them in `gitFailures`, one line `<command> <exit code> <folder>` each.
+export async function backupRun(config, a, signal) {
+  const gitFailures = join(tmpdir(), `backup-git-failures-${process.pid}`);
+  rmSync(gitFailures, { force: true });
+  const r = await run(GITHUB_BACKUP, args(a), { env: { ...gitEnv(config), BACKUP_GIT_FAILURES: gitFailures }, signal });
+  let failed = [];
+  try { failed = readFileSync(gitFailures, 'utf8').split('\n').filter(Boolean); } catch { /* none failed */ }
+  rmSync(gitFailures, { force: true });
+  return { ...r, gitFailures: failed };
+}
+
+// Data github-backup skips with a warning but exit code 0: read from its warnings (`--quiet`), each kind once with its count.
+// The warnings hold repository names and URLs: only the label of a kind is kept.
+const SKIPS = [
+  [/Skipping download of asset/, 'release files not downloaded'],
+  [/Unable to retrieve discussions? /, 'discussions not retrieved'],
+  [/Unable to retrieve reviews/, 'pull request reviews not retrieved'],
+  [/Unable to (check|refresh) .*cross-references/, 'issue cross-references not refreshed'],
+  [/is unavailable/, 'repository unavailable'],
+];
+export function skippedData(out) {
+  const found = new Map();
+  for (const line of String(out).split('\n')) {
+    for (const [re, label] of SKIPS) if (re.test(line)) found.set(label, (found.get(label) ?? 0) + 1);
+  }
+  return [...found].map(([label, n]) => `${label} (${n})`);
+}
+
+// A failed git command recorded by the shim, as a failure text: which part of the copy (mirror or wiki) and the exit code.
+export const gitFailureText = (line) => {
+  const [cmd, code, dir] = line.split(' ');
+  const part = dir === 'wiki' ? 'wiki' : dir === 'repository' ? 'mirror' : 'copy';
+  return `git ${cmd.replace('-', ' ')} of the ${part} failed (exit ${code})`;
+};
 
 // github-backup writes the remote of a mirror with the installation token in it (`https://x-access-token:<token>@github.com/...`):
 // the token is good for an hour, but it would sit in the copy, locally and off-site. The remote is rewritten without it.
@@ -52,21 +89,23 @@ export const mirrorDir = (outDir, name) => join(repoDir(outDir, name), 'reposito
 const items = (dir, re, dirs = false) => {
   try { return readdirSync(dir, { withFileTypes: true }).filter((e) => (dirs ? e.isDirectory() : e.isFile()) && re.test(e.name)); } catch { return []; }
 };
-// What the copy holds, to be compared with the API: one file per issue (pull requests are in pulls/), per pull request and per release.
-export function dumpCounts(outDir, name) {
+// What the copy holds, to be compared with the API: one file per issue (pull requests are in pulls/), per pull request and per
+// release, named by its number or its tag.
+export function dumpItems(outDir, name) {
   const dir = repoDir(outDir, name);
-  return {
-    issues: items(join(dir, 'issues'), /^\d+\.json$/).length,
-    pulls: items(join(dir, 'pulls'), /^\d+\.json$/).length,
-    releases: items(join(dir, 'releases'), /\.json$/).length,
-  };
+  const names = (kind, re) => new Set(items(join(dir, kind), re).map((e) => e.name.replace(/\.json$/, '')));
+  return { issues: names('issues', /^\d+\.json$/), pulls: names('pulls', /^\d+\.json$/), releases: names('releases', /\.json$/) };
 }
+
+// The files of a release, where github-backup puts them; their size, or null when absent.
+export const assetPath = (outDir, name, a) => join(repoDir(outDir, name), 'releases', a.release, a.name);
+export const sizeOf = (path) => { try { const s = statSync(path); return s.isFile() ? s.size : null; } catch { return null; } };
 
 // Names of the repositories a folder holds a copy of.
 export const copiedNames = (outDir) => items(join(outDir, 'repositories'), /./, true).map((e) => e.name);
 
 // Attachments the tool could not fetch: its manifest of an issue, a pull request or a discussion lists each one with
-// `success: false`. Identified by a hash of repository, item and URL by the caller: nothing readable is kept.
+// `success: false`, as `<kind>/<number>/<url>`. The caller keeps only a hash of it, and names it in one private alert.
 export function missedAttachments(outDir, name) {
   const missed = [];
   for (const kind of ['issues', 'pulls', 'discussions']) {

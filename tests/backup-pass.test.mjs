@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, cpSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { setup, tmp, makeMirror, fakeCopy, git } from './backup-fake.mjs';
+import { setup, tmp, makeMirror, fakeCopy, git, writeItems } from './backup-fake.mjs';
 import { shortHash } from '../images/backup/scrub.mjs';
 import { nightlyDue, restoreDue } from '../images/backup/schedule.mjs';
 
@@ -44,17 +44,17 @@ test('night: copy, checks, restic init only when absent, backup of the dump, no 
   assert.deepEqual(x.restic.commands.map((c) => c.args[0]), ['cat', 'backup', 'snapshots']);
 });
 
-test('night: a copy that differs from GitHub fails the pass with the counts, and no repository name leaves', async () => {
+test('night: a copy that lacks what GitHub has fails the pass with what is missing, and no repository name leaves', async () => {
   const world = [repo('secret-project'), repo('fine')];
   const x = setup({ repos: [{ ...world[0], issues: 5 }, world[1]], restic: { repo: true }, copy: fakeCopy(template, world) }); // API says 5 issues, the copy has 2
   const summary = await x.backup.nightly();
   assert.equal(summary.ok, false);
   const id = `repo-${shortHash('org/secret-project')}`;
   assert.deepEqual(summary.failures.map((f) => f.repo), [id]);
-  assert.match(summary.failures[0].text, /issues 2 in the copy, 5 on GitHub/);
+  assert.match(summary.failures[0].text, /missing from the copy: 3 issues/);
   const fail = x.pings().find((p) => p.kind === 'fail');
   assert.equal(fail.slug, 'backup');
-  assert.match(fail.body, /issues 2 in the copy, 5 on GitHub/);
+  assert.match(fail.body, /missing from the copy: 3 issues/);
   for (const text of [...x.lines, ...x.pings().map((p) => p.body ?? ''), JSON.stringify(x.backup.status())]) {
     assert.doesNotMatch(text, /secret-project|fine/, 'no repository name in a log line, a ping body or the status');
   }
@@ -67,6 +67,64 @@ test('night: the installation token github-backup leaves in a mirror\'s remote i
   assert.equal((await x.backup.nightly()).ok, true);
   const config = git(join(x.outDir, 'repositories', 'a', 'repository'), 'config', 'remote.origin.url');
   assert.equal(config, 'https://github.com/org/a.git');
+});
+
+test('night: the token is removed from the remote also when github-backup fails after its clone, and left by no stopped run', async () => {
+  const world = [repo('a')];
+  const x = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world, { exit: { a: 1 } }) });
+  assert.equal((await x.backup.nightly()).ok, false);
+  assert.equal(git(join(x.outDir, 'repositories', 'a', 'repository'), 'config', 'remote.origin.url'), 'https://github.com/org/a.git');
+  // A run killed hard leaves it: the next start (tidy) removes it before anything else.
+  git(join(x.outDir, 'repositories', 'a', 'repository'), 'remote', 'set-url', 'origin', `https://x-access-token:ghs_${'K'.repeat(36)}@github.com/org/a.git`);
+  await x.backup.tidy();
+  assert.equal(git(join(x.outDir, 'repositories', 'a', 'repository'), 'config', 'remote.origin.url'), 'https://github.com/org/a.git');
+});
+
+test('night: an issue or a release gone from GitHub stays in the copy, counted, never a failure; issues turned off are not asked for', async () => {
+  const world = [repo('a', { issues: 2, releases: 2 })];
+  const x = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world) });
+  assert.equal((await x.backup.nightly()).ok, true);
+  // On GitHub, an issue is transferred and a release deleted; the copy keeps both (github-backup never removes a file).
+  world[0].issueNumbers = [2];
+  world[0].releases = 1;
+  const y = setup({ repos: world, restic: { repo: true }, copy: async () => ({ code: 0, out: '' }) });
+  cpSync(x.outDir, y.outDir, { recursive: true });
+  const s = await y.backup.nightly();
+  assert.equal(s.ok, true, JSON.stringify(s.failures));
+  assert.deepEqual(s.kept, { issues: 1, releases: 1 });
+  assert.match(y.pings().find((p) => p.slug === 'backup' && p.kind === 'ok').body, /kept in the copy, no longer on GitHub: 1 issues, 1 releases/);
+  // Issues disabled: GitHub answers 410 to the list; the listing's flag says so, and nothing is expected.
+  const off = [repo('b', { has_issues: false, issues: 0 })];
+  const z = setup({ repos: off, restic: { repo: true }, copy: fakeCopy(template, off) });
+  const t = await z.backup.nightly();
+  assert.equal(t.ok, true, JSON.stringify(t.failures));
+  assert.ok(!z.net.calls.some((c) => c.path === '/repos/org/b/issues'), 'not asked for');
+});
+
+test('night: release files checked by size; a file cut short is removed so that the next run fetches it whole', async () => {
+  const world = [repo('a', { releases: 1, assets: [{ release: 'v1', name: 'app.zip', size: 10 }] })];
+  const x = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world) });
+  assert.equal((await x.backup.nightly()).ok, true);
+  const cut = [repo('a', { releases: 1, assets: [{ release: 'v1', name: 'app.zip', size: 10, written: 4 }] })];
+  const y = setup({ repos: cut, restic: { repo: true }, copy: fakeCopy(template, cut) });
+  const s = await y.backup.nightly();
+  assert.equal(s.ok, false);
+  assert.match(s.failures[0].text, /1 release file\(s\) of the wrong size \(removed: fetched again by the next run\)/);
+  assert.ok(!existsSync(join(y.outDir, 'repositories', 'a', 'releases', 'v1', 'app.zip')));
+  const none = [repo('a', { releases: 1, assets: [{ release: 'v1', name: 'app.zip', size: 10 }] })];
+  const z = setup({ repos: none, restic: { repo: true }, copy: fakeCopy(template, [repo('a', { releases: 1 })]) });
+  assert.match((await z.backup.nightly()).failures[0].text, /1 release file\(s\) missing from the copy/);
+});
+
+test('night: data github-backup skips with only a warning, and a git fetch the shim saw fail, are failures without names', async () => {
+  const world = [repo('a')];
+  const out = { a: '2026-12-15T02:30:01.000: Unable to retrieve reviews for pull request org/a#1, skipping reviews: HTTP 502\n2026-12-15T02:30:02.000: Skipping download of asset https://api.github.com/repos/org/a/releases/assets/9 due to socker error: reset\n2026-12-15T02:30:03.000: Unable to retrieve discussions for org/a, skipping: boom' };
+  const x = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world, { out, gitFailures: { a: ['fetch 128 wiki', 'lfs-fetch 2 repository'] } }) });
+  const s = await x.backup.nightly();
+  assert.equal(s.ok, false);
+  const texts = s.failures.map((f) => f.text);
+  for (const t of ['git fetch of the wiki failed (exit 128)', 'git lfs fetch of the mirror failed (exit 2)', 'github-backup skipped data: pull request reviews not retrieved (1)', 'github-backup skipped data: release files not downloaded (1)', 'github-backup skipped data: discussions not retrieved (1)']) assert.ok(texts.includes(t), `${t} in ${JSON.stringify(texts)}`);
+  assert.ok(!texts.join(' ').includes('org/a'), 'the warnings themselves are not repeated');
 });
 
 test('night: branches and tags compared to the API (refs/pull/* ignored); a moved branch is a failure', async () => {
@@ -107,7 +165,8 @@ test('attachments: one failure signal per new missed attachment, a success after
   const first = x.pings().filter((p) => p.slug === 'backup-attachments');
   assert.deepEqual(first.map((p) => p.kind), ['fail']);
   assert.match(first[0].body, /^1 new attachment/);
-  assert.ok(!/x\.pdf|github\.com/.test(first[0].body), 'a count only: no URL, no name');
+  assert.match(first[0].body, /org\/a issues #1: https:\/\/github\.com\/user-attachments\/files\/1\/x\.pdf/, 'the private alert names the repository, the item and the file (owner\'s decision)');
+  assert.ok(!x.lines.some((l) => /x\.pdf|org\/a\b/.test(l)), 'the logs count them only');
   x.state.lastPassDay = null;
   await x.backup.nightly(); // second night, same attachment
   assert.deepEqual(x.pings().filter((p) => p.slug === 'backup-attachments').map((p) => p.kind), ['fail', 'ok'], 'no second alert');
@@ -117,6 +176,8 @@ test('attachments: one failure signal per new missed attachment, a success after
   await x.backup.nightly();
   assert.deepEqual(x.pings().filter((p) => p.slug === 'backup-attachments').map((p) => p.kind), ['fail', 'ok', 'fail']);
   assert.match(x.pings().filter((p) => p.slug === 'backup-attachments').at(-1).body, /^1 new attachment/);
+  assert.match(x.pings().filter((p) => p.slug === 'backup-attachments').at(-1).body, /y\.pdf/);
+  assert.doesNotMatch(x.pings().filter((p) => p.slug === 'backup-attachments').at(-1).body, /x\.pdf/, 'the one already reported is not named again');
 });
 
 test('no off-site repository: the dump is made and the signal is a failure with the cause; BACKUP_OFFSITE=external passes without restic', async () => {
@@ -151,7 +212,9 @@ test('the App is not installed: a failure with that cause, nothing copied', asyn
   const s = await x.backup.nightly();
   assert.equal(s.ok, false);
   assert.match(s.failures[0].text, /not installed/);
-  assert.equal(x.pings().filter((p) => p.slug === 'backup-attachments').length, 0);
+  const att = x.pings().filter((p) => p.slug === 'backup-attachments');
+  assert.deepEqual(att.map((p) => p.kind), ['ok'], 'no second, misleading alarm: the attachments check says the copy was not read');
+  assert.match(att[0].body, /not read tonight/);
 });
 
 test('logs, pings and status never hold the key, a token or the password, even when a tool prints them', async () => {
@@ -172,10 +235,7 @@ const snapshotOf = (world) => {
     const d = join(dir, 'repositories', r.name);
     mkdirSync(d, { recursive: true });
     cpSync(template, join(d, 'repository'), { recursive: true });
-    for (const [kind, n] of [['issues', r.issues], ['pulls', r.pulls], ['releases', r.releases]]) {
-      mkdirSync(join(d, kind), { recursive: true });
-      for (let i = 1; i <= n; i++) writeFileSync(join(d, kind, `${kind === 'releases' ? `v${i}` : i}.json`), '{}');
-    }
+    writeItems(d, r);
   }
   return dir;
 };
@@ -198,12 +258,12 @@ test('restore test: restores the latest snapshot of RESTIC_REPOSITORY, never the
   assert.ok(!x.restic.commands.some((c) => ['forget', 'prune'].includes(c.args[0])));
 });
 
-test('restore test: a restored copy that differs from GitHub fails, with the counts', async () => {
+test('restore test: a restored copy that lacks what GitHub has fails, with what is missing', async () => {
   const world = [repo('a')];
   const x = setup({ repos: [{ ...world[0], pulls: 4 }], restic: { repo: true, snapshot: snapshotOf(world) } });
   const s = await x.backup.restoreTest();
   assert.equal(s.ok, false);
-  assert.match(s.failures[0].text, /pulls 1 in the copy, 4 on GitHub/);
+  assert.match(s.failures[0].text, /missing from the copy: .*3 pulls/);
   assert.equal(x.pings().at(-1).kind, 'fail');
   assert.equal(x.pings().at(-1).slug, 'backup-restore');
 });
@@ -271,4 +331,22 @@ test('a failed night is tried again: only a log signal until the last attempt, t
   assert.equal(ok.attempt, 2);
   assert.deepEqual(kinds().slice(6), ['start', 'log', 'start', 'ok']);
   assert.equal(x.state.retryAt, null);
+});
+
+test('a retry past midnight belongs to the night it retries: three attempts in all, and the next night still runs at its time', async () => {
+  const world = [repo('a')];
+  let down = 2;
+  const copy = fakeCopy(template, world);
+  const flaky = async (a, s) => (down-- > 0 ? { code: 1, out: 'GitHub unavailable' } : copy(a, s));
+  let t = new Date('2026-12-11T23:40:00Z');
+  const x = setup({ repos: world, restic: { repo: true }, copy: flaky, attempts: 3, clock: () => t });
+  await x.backup.nightly();
+  assert.equal(x.state.retryAt, '2026-12-12T00:10:00.000Z');
+  t = new Date('2026-12-12T00:10:00Z');
+  const second = await x.backup.nightly();
+  assert.equal(second.attempt, 2, 'counted from the pending retry, not from the day');
+  assert.equal(x.state.lastPassDay, '2026-12-11', 'still the night of the 11th');
+  t = new Date('2026-12-12T00:40:00Z');
+  assert.equal((await x.backup.nightly()).ok, true);
+  assert.equal(nightlyDue(new Date('2026-12-12T23:40:00Z'), '23:40', x.state.lastPassDay, x.state.retryAt), true, 'the night of the 12th is not skipped');
 });

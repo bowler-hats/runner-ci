@@ -35,6 +35,7 @@ export function readConfig(env = process.env) {
   const slug = get('BACKUP_HC_SLUG') ?? 'backup';
   if (!/^[a-z0-9_-]{1,50}$/.test(slug)) fail('BACKUP_HC_SLUG', 'lowercase letters, digits, "_" and "-" only (Healthchecks slug)');
   const resticRepository = get('RESTIC_REPOSITORY');
+  if (offsite === 'external' && resticRepository) fail('RESTIC_REPOSITORY', 'leave it empty when BACKUP_OFFSITE=external: one off-site copy, either restic or the host\'s own backup software (the restore test reads the one chosen)');
   if (resticRepository && !get('RESTIC_PASSWORD')) fail('RESTIC_PASSWORD', 'to set (as a secret) when RESTIC_REPOSITORY is set: it encrypts the off-site copy');
   return {
     org,

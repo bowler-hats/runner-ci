@@ -25,6 +25,8 @@ RUN mkdir /data /dump && chmod 1777 /data /dump
 # Same layout as the repository (the backup's modules import the clock's by `../clock/`).
 COPY clock/github.mjs clock/redact.mjs clock/healthchecks.mjs clock/app.mjs clock/server.mjs /app/clock/
 COPY backup/*.mjs /app/backup/
+# The git that github-backup runs: records the fetches that fail (mirror.mjs, backupRun).
+COPY --chmod=0755 backup/git-shim.sh /app/backup/bin/git
 LABEL org.opencontainers.image.source="https://github.com/bowler-hats/runner-ci" \
       org.opencontainers.image.description="Backup of the runner-ci stack: nightly encrypted copy of every repository of an organization, with a monthly restore test" \
       org.opencontainers.image.licenses="MIT"
