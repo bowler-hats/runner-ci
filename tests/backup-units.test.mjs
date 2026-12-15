@@ -12,7 +12,7 @@ import { manifest } from '../images/clock/app.mjs';
 import { setupPage, statusPage } from '../images/backup/pages.mjs';
 import { OPTIONS, args, gitEnv, dumpItems, missedAttachments, skippedData, gitFailureText, missingLfs } from '../images/backup/mirror.mjs';
 import { compareRefs, compareItems, mirrorRefs, checkRepository } from '../images/backup/verify.mjs';
-import { writableProblem } from '../images/backup/folders.mjs';
+import { writableProblem, writeAdvice } from '../images/backup/folders.mjs';
 import { createScrubber, createBackupLogger, shortHash } from '../images/backup/scrub.mjs';
 import { createOffsite } from '../images/backup/offsite.mjs';
 import { pingUrl } from '../images/clock/healthchecks.mjs';
@@ -264,14 +264,22 @@ test('folders: a dump folder the container cannot write is said with both ids, s
   assert.equal(writableProblem(ok), null);
   assert.ok(!existsSync(join(ok, `.backup-write-test-${process.pid}`)), 'the probe is removed');
   const absent = join(ok, 'absent', 'deeper');
-  assert.match(writableProblem(absent, { uid: 1000, gid: 1000 }), /the folder .* cannot be written \(ENOENT\); its owner: unknown; the container's user: uid 1000, gid 1000; set BACKUP_UID and BACKUP_GID/);
+  assert.match(writableProblem(absent, { uid: 1000, gid: 1000 }), /the folder .* cannot be written \(ENOENT\); its owner: unknown; the container's user: uid 1000, gid 1000; create it, or mount it \(never 0\)/);
   if (process.getuid?.() !== 0) {
     const locked = join(ok, 'locked');
     mkdirSync(locked);
     chmodSync(locked, 0o555);
-    assert.match(writableProblem(locked), /EACCES\); its owner: uid \d+, gid \d+/);
+    assert.match(writableProblem(locked), /EACCES\); its owner: uid \d+, gid \d+; .*the container's user owns it already, which grants nothing on a NAS: give the user/);
   }
-  // Owned by root (a NAS shared folder with access lists, a folder Docker created): running as root is never the advice.
+  // Owned by root (a NAS shared folder with access lists, a folder Docker created): never 0, an entry for the user itself.
   const rootOwned = (await import('node:fs')).statSync('/').uid === 0;
-  if (rootOwned && process.getuid?.() !== 0) assert.match(writableProblem('/'), /owner: uid 0, gid \d+; .*give write access on it to the user BACKUP_UID and BACKUP_GID name, or set them to a user that has it \(never 0\)/);
+  if (rootOwned && process.getuid?.() !== 0) assert.match(writableProblem('/'), /owner: uid 0, gid \d+; .*give the user that BACKUP_UID and BACKUP_GID set .*never 0/);
+  // The four branches of the advice, as a NAS shows them: another owner (an administrator's account), the container's user
+  // owning it, root, absent.
+  const nas = writeAdvice({ code: 'EACCES', ownerUid: 1026, uid: 1033, gid: 100 });
+  assert.match(nas, /^give the user that BACKUP_UID and BACKUP_GID set \(its only group in the container is gid 100\) write access to it, never 0: on a NAS, a Read and Write entry for that user itself in the folder's permissions, applied to the folder, its subfolders and files \(a right it holds through a NAS group, such as administrators, does not reach the container, and a No access or Deny entry wins\); on another host, make it the owner$/);
+  assert.doesNotMatch(nas, /other access|owner's id/, 'no claim about what the owner\'s id would reach: the container sees its two volumes only');
+  assert.match(writeAdvice({ code: 'EACCES', ownerUid: 1033, uid: 1033, gid: 100 }), /^the container's user owns it already, which grants nothing on a NAS: give the user/);
+  assert.match(writeAdvice({ code: 'EACCES', ownerUid: 0, uid: 1000, gid: 1000 }), /^give the user .*never 0/);
+  assert.equal(writeAdvice({ code: 'ENOENT', uid: 1000, gid: 1000 }), 'create it, or mount it (never 0)');
 });
