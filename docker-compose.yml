@@ -24,7 +24,7 @@ x-settings: &settings                 # settings shared by every runner (GUIDE, 
   ALLOWED_ACTORS: ${ALLOWED_ACTORS:-}         # empty: any actor of the served repositories; otherwise comma-separated logins
 
 x-runner: &runner
-  image: ${IMAGE_RUNNER:-ghcr.io/bowler-hats/runner-ci:1.4.1@sha256:e1b1a33a90e63c5552662927985a8599e24dbbd3f8352b8f8d4155b2c06fff47}
+  image: ${IMAGE_RUNNER:-ghcr.io/bowler-hats/runner-ci:1.5.0@sha256:f5b8d96f98dbcf7ab1cb5e26f0c1f6105b66f605cd189f73d8efd8d9036770b7}
   restart: unless-stopped             # restarts after each job (ephemeral runner), unless deliberately stopped
   stop_grace_period: 30s              # time to stop the runner and unregister it (Docker's default, 10 s, cut it short)
   read_only: true
@@ -51,7 +51,7 @@ x-runner: &runner
 
 services:
   egress:                             # egress proxy of the runners: public Internet only (images/egress/squid.conf)
-    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.4.1@sha256:742d23063b34148e943dccac9a3c9e2d4cc338dfc872d829c9c999a91698589a}
+    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.5.0@sha256:41c0f52b3fb86010e51a4aedd769c58d2b182fdef1071c3283bbc7abf8ad481f}
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp, /run, /var/spool/squid, /var/log/squid]
