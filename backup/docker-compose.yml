@@ -15,7 +15,7 @@ services:
   backup:
     image: ${IMAGE_BACKUP:-ghcr.io/bowler-hats/runner-ci-backup:unreleased}
     restart: unless-stopped
-    user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"   # the image's "node" user; any other id works (the image needs no passwd entry), to own a host folder
+    user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"   # the image's "node" user; any other id works (the image needs no passwd entry), to write a host folder (never 0)
     read_only: true
     tmpfs:
       - /tmp                          # the only other place it could write, in memory
