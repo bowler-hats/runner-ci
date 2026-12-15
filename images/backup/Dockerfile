@@ -20,7 +20,7 @@ RUN cd /tmp \
  && install -m 0755 "restic_${RESTIC_VERSION}_linux_amd64" /usr/local/bin/restic \
  && rm -f restic* SHA256SUMS
 # State folder (the App's key, state, restic cache) and dump folder: volumes mounted here keep this mode on first use, so that the
-# container works under any user id (BACKUP_UID), the owner of a host folder for instance.
+# container works under any user id (BACKUP_UID), one given write access to a host folder for instance.
 RUN mkdir /data /dump && chmod 1777 /data /dump
 # Same layout as the repository (the backup's modules import the clock's by `../clock/`).
 COPY clock/github.mjs clock/redact.mjs clock/healthchecks.mjs clock/app.mjs clock/server.mjs /app/clock/
