@@ -25,7 +25,8 @@ services:
     pids_limit: 512                   # git, git-lfs and restic start many processes and threads (Go); one repository at a time
     mem_limit: 1g                     # restic holds an index of the repository in memory and git fsck reads packs: 1 GB for a few GB of dump; raise it for a very large one
     memswap_limit: 1g                 # same value as the memory limit: no swap
-    cpus: 1.0                         # a night's copy is network and disk bound; one CPU keeps the host's other stacks responsive
+    cpu_shares: 512                   # half the default weight (1024): when the CPU is busy, a container at the default weight gets twice its share; idle cores stay usable.
+                                      # No hard cap (cpus:): NAS kernels such as Synology's lack CFS bandwidth control, and Docker refuses the container
     healthcheck:
       test: [CMD, node, /app/backup/probe.mjs]   # /healthz: fails when the scheduler stopped ticking, or a run lasts over 24 hours
       interval: 30s

@@ -223,6 +223,8 @@ test('backup compose: hardened, any user id, read-only, bounded, data volume and
   assert.match(backupCompose, /secrets: set them as Dockhand secrets|set them as Dockhand secrets/, 'the comments say where the secrets go');
   assert.doesNotMatch(backupEnv + backupCompose, /RESTIC_PASSWORD=\S|BACKUP_HC_PING_KEY=\S|AWS_SECRET_ACCESS_KEY=\S/, 'no secret value in a file of the repository');
   assert.equal(backupCompose.includes('mem_limit: 1g'), true);
+  assert.doesNotMatch(backupCompose, /^(?!\s*#).*\b(cpus|cpu_quota|cpu_period)\s*:/im, 'no CPU cap: on a kernel without CFS bandwidth control (Synology NAS), Docker 24 refuses a container with cpus (NanoCPUs) and drops cpu_quota or cpu_period');
+  assert.match(backupCompose, /^ {4}cpu_shares: 512\b/m, 'a relative CPU weight instead, accepted (or dropped with a warning) by every kernel');
   for (const f of [compose, clockCompose]) assert.equal(f.includes('backup'), false, 'the other composes do not mention the backup: existing installations stay as they are');
 });
 
