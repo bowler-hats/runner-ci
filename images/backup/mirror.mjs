@@ -64,6 +64,13 @@ export function skippedData(out) {
   return [...found].map(([label, n]) => `${label} (${n})`);
 }
 
+// LFS objects the server answered 404 for, from a shim line `lfs-missing <exit code> <folder> <count>` (0 for any other line):
+// not a failure, nothing can fetch them; the pass counts them.
+export const missingLfs = (line) => {
+  const [cmd, , , count] = line.split(' ');
+  return cmd === 'lfs-missing' ? Number(count) || 0 : 0;
+};
+
 // A failed git command recorded by the shim, as a failure text: which part of the copy (mirror or wiki) and the exit code.
 export const gitFailureText = (line) => {
   const [cmd, code, dir] = line.split(' ');
@@ -72,10 +79,14 @@ export const gitFailureText = (line) => {
 };
 
 // github-backup writes the remote of a mirror with the installation token in it (`https://x-access-token:<token>@github.com/...`):
-// the token is good for an hour, but it would sit in the copy, locally and off-site. The remote is rewritten without it.
-export async function cleanRemotes(config, outDir, org, name, signal) {
+// the token is good for an hour, but it would sit in the copy, locally and off-site. The remote is rewritten without it, and the
+// error logs git-lfs writes in the mirror (`lfs/logs/`, which quote that URL when a batch fails) are removed: not data.
+// `stale`: also removes a `config.lock` left by a git killed while writing (only when no git of the stack runs: tidy).
+export async function cleanRemotes(config, outDir, org, name, signal, { stale = false } = {}) {
   for (const [dir, suffix] of [[mirrorDir(outDir, name), ''], [join(repoDir(outDir, name), 'wiki'), '.wiki']]) {
     if (!existsSync(dir)) continue;
+    rmSync(join(dir, 'lfs', 'logs'), { recursive: true, force: true });
+    if (stale) rmSync(join(dir, 'config.lock'), { force: true });
     const r = await run('git', ['-C', dir, 'remote', 'set-url', 'origin', `https://github.com/${org}/${name}${suffix}.git`], { env: gitEnv(config), signal });
     if (r.code !== 0) throw new Error(`git remote set-url failed (${tail(r.out, 1)})`);
   }

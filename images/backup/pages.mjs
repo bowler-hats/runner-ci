@@ -35,7 +35,7 @@ export function statusPage(status) {
   return `${HEAD('backup')}<h1>Backup</h1>
 <p>App: <code>${esc(status.app.slug ?? status.app.id)}</code> (id ${esc(status.app.id)}).${status.installUrl ? ` <a href="${esc(status.installUrl)}">Install it on the organization</a>.` : ''} ${offsite}${status.running ? ` <b>Running now: ${esc(status.running)}.</b>` : ''}</p>
 ${status.dumpProblem ? `<p><b>Problem: ${esc(status.dumpProblem)}.</b></p>` : ''}
-<h2>Last night's pass</h2><p>Started ${when(p?.at)}${p ? `: ${p.ok ? 'ok' : 'FAILED'}, ${esc(p.repositories)} repositories, ${esc(p.seconds)} s. ${esc(p.offsite)}. Attachments not fetched: ${esc(p.attachments.missed)} (${esc(p.attachments.newlyMissed)} new).${Object.keys(p.kept ?? {}).length ? ` Kept in the copy, no longer on GitHub: ${esc(Object.entries(p.kept).map(([k, n]) => `${n} ${k}`).join(', '))}.` : ''}` : ''}</p>${p ? failures(p.failures) : ''}
+<h2>Last night's pass</h2><p>Started ${when(p?.at)}${p ? `: ${p.ok ? 'ok' : 'FAILED'}, ${esc(p.repositories)} repositories, ${esc(p.seconds)} s. ${esc(p.offsite)}. Attachments not fetched: ${esc(p.attachments.missed)} (${esc(p.attachments.newlyMissed)} new).${p.lfsMissing ? ` LFS objects GitHub no longer has: ${esc(p.lfsMissing)}.` : ''}${Object.keys(p.kept ?? {}).length ? ` Kept in the copy, no longer on GitHub: ${esc(Object.entries(p.kept).map(([k, n]) => `${n} ${k}`).join(', '))}.` : ''}` : ''}</p>${p ? failures(p.failures) : ''}
 <h2>Last restore test</h2><p>Started ${when(t?.at)}${t ? `: ${t.ok ? 'ok' : 'FAILED'}, ${esc(t.checked)} repositories checked, from ${esc(t.source)}.` : ''}</p>${t ? failures(t.failures) : ''}
 <p>Repositories appear as short hashes (<code>repo-xxxxxx</code>): the names are not shown here nor logged.</p>
 </html>

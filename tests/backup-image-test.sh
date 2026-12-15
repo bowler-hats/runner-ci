@@ -58,6 +58,19 @@ verdict "restic init, backup and check work in the data folder" yes "$(inside 'R
 verdict "github-backup prints only warnings and errors with --quiet" yes "$(inside '/opt/gb/bin/github-backup --help | grep -q -- --quiet')"
 verdict "the git github-backup runs is the shim, and runs git" yes "$(inside 'test -x /app/backup/bin/git && PATH=/app/backup/bin:$PATH git --version | grep -q "^git version"')"
 verdict "the shim records a failed fetch, never its arguments" yes "$(inside 'mkdir -p /tmp/w/wiki && cd /tmp/w/wiki && BACKUP_GIT_FAILURES=/tmp/w/f /app/backup/bin/git fetch https://x-access-token:ghs_x@127.0.0.1:9/a.git; grep -q "^fetch 128 wiki$" /tmp/w/f && ! grep -q ghs_ /tmp/w/f')"
+# The image's own git-lfs against a small LFS server that answers 404 for each object (what GitHub says of an object it no longer
+# has): counted, not a failure; the line never holds the token of the remote.
+lfs_case='set -e; rm -rf /tmp/l; mkdir /tmp/l; cd /tmp/l
+cat > s.mjs <<"E"
+import http from "node:http";
+http.createServer((q, r) => { let b = ""; q.on("data", (c) => { b += c; }); q.on("end", () => { const o = (JSON.parse(b || "{}").objects || []).map((x) => ({ oid: x.oid, size: x.size, error: { code: 404, message: "Object does not exist on the server" } })); r.writeHead(200, { "content-type": "application/vnd.git-lfs+json" }); r.end(JSON.stringify({ transfer: "basic", objects: o })); }); }).listen(18999, "127.0.0.1");
+E
+node s.mjs & sleep 1
+git init -q src; cd src; git lfs install --local >/dev/null; git lfs track "*.bin" >/dev/null; echo one > a.bin; git add .; git -c user.name=t -c user.email=t@t commit -qm x; cd ..
+git clone -q --mirror src repository; cd repository; git remote set-url origin http://x-access-token:ghs_x@127.0.0.1:18999/o/r.git
+BACKUP_GIT_FAILURES=/tmp/l/f /app/backup/bin/git lfs fetch --all || true
+grep -q "^lfs-missing [0-9]* repository 1\$" /tmp/l/f && ! grep -q ghs_ /tmp/l/f'
+verdict "the shim counts LFS objects the server no longer has" yes "$(inside "$lfs_case")"
 docker exec "$name" git init -q --bare /dump/t.git >/dev/null 2>&1
 
 echo "== Any user id (no passwd entry, a folder owned by someone else)"

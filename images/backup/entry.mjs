@@ -1,7 +1,7 @@
 // Entry point of the backup container. Modes (first argument): `serve` (default: scheduler, status page, /healthz), `once` (one
 // nightly pass, then exit 1 on failure), `restore-test` (one restore test, same). Settings: GUIDE.md, section "Backup"; backup/.env.example.
 import { readConfig } from './settings.mjs';
-import { createScrubber, createBackupLogger } from './scrub.mjs';
+import { createScrubber, createBackupLogger, namedPinger } from './scrub.mjs';
 import { loadApp } from '../clock/app.mjs';
 import { createClient, createTokens } from '../clock/github.mjs';
 import { createPinger } from '../clock/healthchecks.mjs';
@@ -45,8 +45,7 @@ const wait = async (ms) => {
 const client = createClient({ sleep: wait, log, userAgent: 'runner-ci-backup' });
 const rawPinger = createPinger({ key: config.hcKey, sleep: wait, log });
 // Ping bodies are scrubbed like logs; the attachments alert alone keeps the repository names (a private e-mail, by decision).
-const scrubSecrets = createScrubber({ secrets: config.secrets });
-const pinger = { ...rawPinger, ping: (slug, ok, body = '', { names: keep = false } = {}) => rawPinger.ping(slug, ok, keep ? scrubSecrets(body) : scrub(body)) };
+const pinger = namedPinger(rawPinger, scrub, createScrubber({ secrets: config.secrets }));
 const dumpProblem = writableProblem(config.dumpDir);
 if (dumpProblem) log.error(dumpProblem);
 const state = loadState(config.dataDir);
@@ -101,8 +100,13 @@ async function tick() {
 }
 function start(a) {
   backup = build(a);
-  loop = setInterval(tick, TICK_MS);
-  backup.tidy().finally(tick); // a run stopped hard may have left a token in a remote: removed before anything else
+  // A run stopped hard may have left a token in a remote or a lock: tidied before anything else, the loop only after (never
+  // a pass on the same files at the same time).
+  backup.tidy().finally(() => {
+    if (stop.signal.aborted) return;
+    loop = setInterval(tick, TICK_MS);
+    tick();
+  });
   log.info(`backup started: App ${a.slug ?? a.id}, nightly at ${config.time} UTC, restore test on day ${config.restoreDay}, off-site ${config.offsite}${config.resticRepository ? ' (restic)' : ''}`);
 }
 const healthy = () => !backup || (Date.now() - lastTick < HEALTHY_MS && !(backup.running() && Date.now() - runStarted > MAX_RUN_MS));

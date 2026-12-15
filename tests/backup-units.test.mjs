@@ -2,13 +2,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execFile } from 'node:child_process';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
 import { join } from 'node:path';
 import { readConfig } from '../images/backup/settings.mjs';
 import { nightlyDue, restoreDue, nextNightly, nextRestore } from '../images/backup/schedule.mjs';
 import { manifest } from '../images/clock/app.mjs';
 import { setupPage, statusPage } from '../images/backup/pages.mjs';
-import { OPTIONS, args, gitEnv, dumpItems, missedAttachments, skippedData, gitFailureText } from '../images/backup/mirror.mjs';
+import { OPTIONS, args, gitEnv, dumpItems, missedAttachments, skippedData, gitFailureText, missingLfs } from '../images/backup/mirror.mjs';
 import { compareRefs, compareItems, mirrorRefs, checkRepository } from '../images/backup/verify.mjs';
 import { writableProblem } from '../images/backup/folders.mjs';
 import { createScrubber, createBackupLogger, shortHash } from '../images/backup/scrub.mjs';
@@ -200,6 +202,56 @@ test('git shim: a failed fetch, clone or LFS fetch is recorded without its argum
   const lines = readFileSync(log, 'utf8').trim().split('\n');
   assert.deepEqual(lines.map((l) => l.replace(/ \d+ /, ' N ')), ['fetch N wiki', 'clone N repository']);
   assert.ok(!readFileSync(log, 'utf8').includes('ghs_'), 'never the URL');
+});
+
+// An LFS server that answers the batch request: `404` (each object missing on the server, as GitHub says it of an object it does
+// not have), or `500` (the batch itself refused). The real git-lfs runs against it through the shim.
+async function lfsServer(mode) {
+  const server = createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => {
+      if (mode === '500') { res.writeHead(500); res.end('boom'); return; }
+      const objects = (JSON.parse(b || '{}').objects ?? []).map((o) => ({ oid: o.oid, size: o.size, error: { code: 404, message: 'Object does not exist on the server' } }));
+      res.writeHead(200, { 'content-type': 'application/vnd.git-lfs+json' });
+      res.end(JSON.stringify({ transfer: 'basic', objects }));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return server;
+}
+
+test('git shim: an LFS fetch whose only errors are objects the server does not have is "lfs-missing" with their count; any other error stays a failure', async () => {
+  const shim = new URL('../images/backup/git-shim.sh', import.meta.url).pathname;
+  const dir = tmp();
+  const src = join(dir, 'src');
+  mkdirSync(src);
+  const g = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: 'pipe' });
+  g(src, 'init', '-q');
+  g(src, 'lfs', 'install', '--local');
+  g(src, 'lfs', 'track', '*.bin');
+  writeFileSync(join(src, 'a.bin'), 'one');
+  writeFileSync(join(src, 'b.bin'), 'two');
+  g(src, 'add', '.');
+  g(src, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x');
+  const mirror = join(dir, 'repository');
+  g(dir, 'clone', '-q', '--mirror', src, mirror);
+  const run = promisify(execFile);
+  for (const [mode, expected] of [['404', /^lfs-missing \d+ repository 2$/], ['500', /^lfs-fetch \d+ repository$/]]) {
+    const server = await lfsServer(mode);
+    const log = join(dir, `failures-${mode}`);
+    // The remote holds a token, as github-backup leaves it: never in the line.
+    g(mirror, 'remote', 'set-url', 'origin', `http://x-access-token:ghs_SECRET@127.0.0.1:${server.address().port}/org/r.git`);
+    const code = await run('sh', [shim, 'lfs', 'fetch', '--all'], { cwd: mirror, env: { ...process.env, BACKUP_GIT_FAILURES: log } }).then(() => 0, (e) => e.code);
+    server.close();
+    assert.notEqual(code, 0, `${mode}: git-lfs fails, and its exit code is passed on`);
+    const line = readFileSync(log, 'utf8').trim();
+    assert.match(line, expected, mode);
+    assert.ok(!line.includes('ghs_'), 'never the URL');
+  }
+  assert.equal(missingLfs('lfs-missing 2 repository 2'), 2);
+  assert.equal(missingLfs('lfs-fetch 2 repository'), 0);
+  assert.equal(missingLfs('fetch 128 wiki'), 0);
 });
 
 test('folders: a dump folder the container cannot write is said with both ids, so that BACKUP_UID and BACKUP_GID are read, not guessed', async () => {

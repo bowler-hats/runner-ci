@@ -4,7 +4,7 @@ import { writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { listRepositories, apiRefs, apiItems } from './repos.mjs';
-import { backupRun, cleanRemotes, copiedNames, missedAttachments, skippedData, gitFailureText } from './mirror.mjs';
+import { backupRun, cleanRemotes, copiedNames, missedAttachments, skippedData, gitFailureText, missingLfs } from './mirror.mjs';
 import { writableProblem } from './folders.mjs';
 import { checkRepository } from './verify.mjs';
 import { tail } from './proc.mjs';
@@ -12,6 +12,8 @@ import { tag } from './scrub.mjs';
 import { dayOf, monthOf, ATTEMPTS, RETRY_MS } from './schedule.mjs';
 
 export const NO_OFFSITE = 'no off-site repository set';
+// Room for the names in the attachments alert: below the body Healthchecks keeps (clock/healthchecks.mjs, MAX_BODY 90 000).
+export const ATTACHMENT_BODY = 80_000;
 const sha = (s) => createHash('sha256').update(s).digest('hex').slice(0, 12);
 
 // deps: config, app, client, tokens, state, persist(state), pinger, log, scrub (applied to every failure text), offsite, now,
@@ -32,7 +34,10 @@ export function createBackup(deps) {
     if (!existsSync(path) || readFileSync(path, 'utf8') !== app.pem) writeFileSync(path, app.pem, { mode: 0o600 });
     return path;
   }
-  const knowNames = (repos) => { names = repos.flatMap((r) => [r.full_name, r.name]); };
+  // The names listed, and those the copy holds (a repository removed or renamed since keeps its folder): known before any list.
+  const knowNames = (repos) => {
+    names = [...new Set([...repos.flatMap((r) => [r.full_name, r.name]), ...copiedNames(outDir).flatMap((n) => [`${config.org}/${n}`, n])])];
+  };
 
   // Check of a repository against the API: refs and items, read now, with the installation token.
   async function apiView(token, r) {
@@ -44,13 +49,16 @@ export function createBackup(deps) {
     return { heads, tags, items };
   }
 
-  // The remotes of every mirror of the copy, without a token: after a run stopped hard (container killed), before the next one.
+  // The remotes of every mirror of the copy, without a token, and the locks a killed git left: after a run stopped hard
+  // (container killed), before the next one. Runs when no git of the stack does: at start, before the loop, and at a pass's head.
   async function tidy() {
+    knowNames([]);
     for (const name of copiedNames(outDir)) {
-      try { await cleanRemotes(config, outDir, config.org, name); } catch (e) { log.warn(`tidy: ${scrub(e.message)}`); }
+      try { await cleanRemotes(config, outDir, config.org, name, undefined, { stale: true }); } catch (e) { log.warn(`tidy: ${scrub(e.message)}`); }
     }
   }
   const addKept = (total, kept) => { for (const [k, n] of Object.entries(kept ?? {})) total[k] = (total[k] ?? 0) + n; };
+  const lfsLine = (n) => (n ? `LFS objects GitHub no longer has (not in the copy either): ${n}` : '');
   const keptLine = (kept) => (Object.keys(kept).length ? `kept in the copy, no longer on GitHub: ${Object.entries(kept).map(([k, n]) => `${n} ${k}`).join(', ')}` : '');
 
   async function nightly(signal) {
@@ -64,6 +72,7 @@ export function createBackup(deps) {
     let scanned = null; // the missed attachments not reported yet ({ hash, label }), once the copy was read
     let missedTotal = 0;
     const kept = {};
+    let lfsMissing = 0;
     await pinger.ping(config.hcSlug, 'start');
     try {
       const unwritable = writableProblem(config.dumpDir);
@@ -84,7 +93,10 @@ export function createBackup(deps) {
           // The token github-backup writes in the remotes goes, whatever happened to the run (failed, stopped): never in the copy.
           try { await cleanRemotes(config, outDir, config.org, r.name); } catch (e) { fail(id, e.message); }
         }
-        for (const g of done.gitFailures ?? []) fail(id, gitFailureText(g));
+        for (const g of done.gitFailures ?? []) {
+          if (missingLfs(g)) lfsMissing += missingLfs(g);
+          else fail(id, gitFailureText(g));
+        }
         for (const k of skippedData(done.out)) fail(id, `github-backup skipped data: ${k}`);
         if (done.code !== 0) { fail(id, `github-backup exit ${done.code}: ${tail(done.out)}`); continue; }
         try {
@@ -98,6 +110,7 @@ export function createBackup(deps) {
         }
         log.info(`copied ${i + 1}/${repos.length}`);
       }
+      if (signal?.aborted) throw new Error('stopping');
       // Attachments the tool could not fetch: each one reported once (a hash of repository, item and URL is remembered).
       const missed = new Map(repos.flatMap((r) => missedAttachments(outDir, r.name).map((m) => {
         const [kind, number, ...url] = m.split('/');
@@ -132,14 +145,13 @@ export function createBackup(deps) {
     const retry = Boolean(state.retryAt);
     const attempt = retry ? (state.attempt ?? 1) + 1 : 1;
     const final = ok || attempt >= attempts;
-    const summary = { at: started.toISOString(), seconds: Math.round((now() - started) / 1000), ok, attempt, repositories: repos.length, failures, offsite: offsiteLine, kept, attachments: { newlyMissed, missed: missedTotal } };
+    const summary = { at: started.toISOString(), seconds: Math.round((now() - started) / 1000), ok, attempt, repositories: repos.length, failures, offsite: offsiteLine, kept, lfsMissing, attachments: { newlyMissed, missed: missedTotal } };
     if (!retry || !state.lastPassDay) state.lastPassDay = dayOf(started);
     state.lastPass = summary;
     state.attempt = attempt;
     state.retryAt = final ? null : new Date(now().getTime() + RETRY_MS).toISOString();
-    if (final && scanned) state.reported = [...new Set([...state.reported, ...scanned.map((m) => m.hash)])];
     persist(state);
-    const body = `repositories: ${repos.length}, failed: ${new Set(failures.map((f) => f.repo ?? 'pass')).size}\n${offsiteLine}\n${keptLine(kept)}\n${failures.map((f) => `${f.repo ?? 'pass'}: ${f.text}`).join('\n')}`.replace(/\n+/g, '\n').trim();
+    const body = `repositories: ${repos.length}, failed: ${new Set(failures.map((f) => f.repo ?? 'pass')).size}\n${offsiteLine}\n${keptLine(kept)}\n${lfsLine(lfsMissing)}\n${failures.map((f) => `${f.repo ?? 'pass'}: ${f.text}`).join('\n')}`.replace(/\n+/g, '\n').trim();
     for (const f of failures) log.error(`${f.repo ?? 'pass'}: ${f.text}`);
     if (!final) {
       log.warn(`pass failed (attempt ${attempt} of ${attempts}): tried again at ${state.retryAt}`);
@@ -151,11 +163,25 @@ export function createBackup(deps) {
     await pinger.ping(config.hcSlug, ok, ok ? body : `${failures[0].text}\n${body}`);
     // One failure signal per new missed attachment, naming the repository, the item and the link (a private Healthchecks
     // e-mail: keep a copy of each file elsewhere); then a success once nothing new is missing. The logs only count them.
+    // An attachment is remembered as reported only once Healthchecks recorded the alert that names it, and an alert names as
+    // many as its body holds (ATTACHMENT_BODY): the others are named by the next night's alert.
     const att = `${config.hcSlug}-attachments`;
     if (!scanned) await pinger.ping(att, true, 'the copy was not read tonight (the pass failed before): a missed attachment is reported after the next good pass');
     else if (newlyMissed) {
-      log.warn(`${newlyMissed} new attachment(s) not fetched: named in the ${att} alert`);
-      await pinger.ping(att, false, `${newlyMissed} new attachment(s) not fetched, ${missedTotal} in all. An App token cannot fetch documents and videos attached in a private repository: keep a copy of each one elsewhere (GUIDE.md, section Backup).\n${scanned.map((m) => m.label).join('\n')}`, { names: true });
+      const named = [];
+      let size = 0;
+      for (const m of scanned) {
+        if (size + m.label.length + 1 > ATTACHMENT_BODY) break;
+        named.push(m);
+        size += m.label.length + 1;
+      }
+      const later = newlyMissed - named.length;
+      log.warn(`${newlyMissed} new attachment(s) not fetched: ${named.length} named in the ${att} alert${later ? `, ${later} in a later one` : ''}`);
+      const delivered = await pinger.ping(att, false, `${newlyMissed} new attachment(s) not fetched, ${missedTotal} in all${later ? `; ${named.length} named below, the ${later} others in the next alert` : ''}. An App token cannot fetch documents and videos attached in a private repository: keep a copy of each one elsewhere (GUIDE.md, section Backup).\n${named.map((m) => m.label).join('\n')}`, { names: true });
+      if (delivered) {
+        state.reported = [...new Set([...state.reported, ...named.map((m) => m.hash)])];
+        persist(state);
+      } else log.warn(`the ${att} alert was not delivered: its attachments are named again after the next pass`);
     } else await pinger.ping(att, true, `no new attachment missed, ${missedTotal} known`);
     running = null;
     return summary;
@@ -218,7 +244,7 @@ export function createBackup(deps) {
     persist(state);
     for (const f of failures) log.error(`restore test ${f.repo ?? ''}: ${f.text}`);
     log.info(`restore test ${ok ? 'ok' : 'failed'}: ${checked} repositories checked`);
-    const body = `source: ${source}\nrepositories checked (git fsck --full, branches and tags, counts): ${checked}\n${failures.map((f) => `${f.repo ?? 'test'}: ${f.text}`).join('\n')}`.trim();
+    const body = `source: ${source}\nrepositories checked (git fsck --full, branches and tags, issues, pull requests, releases and their files): ${checked}\n${failures.map((f) => `${f.repo ?? 'test'}: ${f.text}`).join('\n')}`.trim();
     await pinger.ping(slug, ok, ok ? body : `${failures[0].text}\n${body}`);
     running = null;
     return summary;

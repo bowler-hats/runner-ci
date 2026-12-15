@@ -180,6 +180,66 @@ test('attachments: one failure signal per new missed attachment, a success after
   assert.doesNotMatch(x.pings().filter((p) => p.slug === 'backup-attachments').at(-1).body, /x\.pdf/, 'the one already reported is not named again');
 });
 
+test('attachments: an alert Healthchecks did not record names them again next night; a long list is named over several alerts', async () => {
+  const world = [repo('a')];
+  const attachments = { a: ['https://github.com/user-attachments/files/1/x.pdf'] };
+  let down = true;
+  const x = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world, { attachments }), hcFail: (path) => (down && path.endsWith('/backup-attachments/fail') ? new Response('', { status: 400 }) : undefined) });
+  const alerts = () => x.pings().filter((p) => p.slug === 'backup-attachments');
+  await x.backup.nightly();
+  assert.equal(x.state.reported.length, 0, 'not recorded: not remembered as reported');
+  assert.ok(x.lines.some((l) => /alert was not delivered/.test(l)));
+  down = false;
+  x.state.lastPassDay = null;
+  await x.backup.nightly();
+  assert.deepEqual(alerts().map((p) => p.kind), ['fail', 'fail'], 'named again');
+  assert.match(alerts().at(-1).body, /x\.pdf/);
+  x.state.lastPassDay = null;
+  await x.backup.nightly();
+  assert.equal(alerts().at(-1).kind, 'ok', 'once recorded, never again');
+  // More names than an alert holds: the first names what fits, the next night the rest, then a success.
+  attachments.a = Array.from({ length: 1500 }, (_, i) => `https://github.com/user-attachments/files/${1000 + i}/${'d'.repeat(60)}.pdf`);
+  const before = alerts().length;
+  for (let n = 0; n < 4; n++) { x.state.lastPassDay = null; await x.backup.nightly(); }
+  const later = alerts().slice(before);
+  assert.match(later[0].body, /^1500 new attachment\(s\) not fetched, 1500 in all; \d+ named below, the \d+ others in the next alert/);
+  assert.ok(later.every((p) => (p.body ?? '').length < 90_000), 'within what Healthchecks keeps');
+  const names = later.filter((p) => p.kind === 'fail').flatMap((p) => p.body.split('\n').filter((l) => l.startsWith('org/a ')));
+  assert.equal(names.length, 1500, 'every one named');
+  assert.equal(new Set(names).size, 1500, 'none twice');
+  assert.deepEqual(later.map((p) => p.kind), ['fail', 'fail', 'fail', 'ok'], 'then a success');
+});
+
+test('LFS objects GitHub no longer has: counted in the success, not a failure; any other LFS error fails the night', async () => {
+  const world = [repo('a'), repo('b')];
+  const gone = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world, { gitFailures: { a: ['lfs-missing 2 repository 3'] } }) });
+  const s = await gone.backup.nightly();
+  assert.equal(s.ok, true, JSON.stringify(s.failures));
+  assert.equal(s.lfsMissing, 3);
+  assert.match(gone.pings().find((p) => p.slug === 'backup' && p.kind === 'ok').body, /LFS objects GitHub no longer has \(not in the copy either\): 3/);
+  const broken = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world, { gitFailures: { a: ['lfs-fetch 2 repository'] } }) });
+  const t = await broken.backup.nightly();
+  assert.equal(t.ok, false);
+  assert.match(t.failures[0].text, /git lfs fetch of the mirror failed \(exit 2\)/);
+});
+
+test('tidy: the names of the copied folders are known before any list, a lock and git-lfs logs a killed run left are removed', async () => {
+  const x = setup({ repos: [], restic: { repo: true } });
+  const mirror = join(x.outDir, 'repositories', 'secret-project', 'repository');
+  mkdirSync(join(x.outDir, 'repositories', 'secret-project'), { recursive: true });
+  cpSync(template, mirror, { recursive: true });
+  git(mirror, 'remote', 'set-url', 'origin', `https://x-access-token:ghs_${'T'.repeat(36)}@github.com/org/secret-project.git`);
+  writeFileSync(join(mirror, 'config.lock'), '');
+  mkdirSync(join(mirror, 'lfs', 'logs'), { recursive: true });
+  writeFileSync(join(mirror, 'lfs', 'logs', 'x.log'), `https://x-access-token:ghs_${'T'.repeat(36)}@github.com/org/secret-project.git/info/lfs`);
+  await x.backup.tidy();
+  assert.ok(x.backup.knownNames().includes('org/secret-project'), 'scrubbed from any tidy message, though nothing was listed yet');
+  assert.ok(!existsSync(join(mirror, 'config.lock')));
+  assert.ok(!existsSync(join(mirror, 'lfs', 'logs')));
+  assert.equal(git(mirror, 'remote', 'get-url', 'origin').trim(), 'https://github.com/org/secret-project.git');
+  assert.ok(!x.lines.some((l) => /secret-project/.test(l)));
+});
+
 test('no off-site repository: the dump is made and the signal is a failure with the cause; BACKUP_OFFSITE=external passes without restic', async () => {
   const world = [repo('a')];
   const none = setup({ repos: world, env: { RESTIC_REPOSITORY: '' }, copy: fakeCopy(template, world) });

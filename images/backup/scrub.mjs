@@ -22,6 +22,12 @@ export function createScrubber({ secrets = [], names = () => [] } = {}) {
   };
 }
 
+// The pinger of the stack: every body scrubbed like a log line, except the attachments alert (`names: true`), which keeps the
+// repository names (a private e-mail, by decision) and loses only the secrets.
+export function namedPinger(pinger, scrub, scrubSecrets) {
+  return { ...pinger, ping: (slug, ok, body = '', { names = false } = {}) => pinger.ping(slug, ok, names ? scrubSecrets(body) : scrub(body)) };
+}
+
 export function createBackupLogger(scrub, write = (line) => process.stdout.write(line + '\n')) {
   return createLogger((line) => write(scrub(line)));
 }

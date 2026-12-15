@@ -10,7 +10,7 @@ import { createPinger } from '../images/clock/healthchecks.mjs';
 import { createBackup } from '../images/backup/pass.mjs';
 import { createOffsite } from '../images/backup/offsite.mjs';
 import { readConfig } from '../images/backup/settings.mjs';
-import { createScrubber } from '../images/backup/scrub.mjs';
+import { createScrubber, namedPinger } from '../images/backup/scrub.mjs';
 import { loadState } from '../images/backup/store.mjs';
 
 export { KEYS };
@@ -45,7 +45,8 @@ const page = (u, list) => {
 
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 
-// world: { repos: [{ name, issues, pulls, releases, refs, has_issues?, assets? }], installed: true, fail?: (path) => Response|undefined }
+// world: { repos: [{ name, issues, pulls, releases, refs, has_issues?, assets? }], installed: true, fail?: (path) => Response|undefined,
+// hcFail?: (path) => Response|undefined (a Healthchecks answer other than 200) }
 // The repository list is paged by the page and per_page the caller asks for.
 export function fakeFetch(world) {
   const calls = [];
@@ -53,7 +54,7 @@ export function fakeFetch(world) {
     const u = new URL(url);
     const path = u.pathname;
     calls.push({ method: init.method ?? 'GET', host: u.host, path, query: u.search, body: init.body, auth: init.headers?.authorization ?? '' });
-    if (u.host === 'hc-ping.com') return new Response('OK', { status: 200 });
+    if (u.host === 'hc-ping.com') return world.hcFail?.(path) ?? new Response('OK', { status: 200 });
     const forced = world.fail?.(path);
     if (forced) return forced;
     if (path === '/app/installations') return json(200, world.installed === false ? [] : [{ id: 7, account: { login: world.org ?? 'org' } }]);
@@ -100,11 +101,11 @@ export function fakeRestic(state) {
 
 // Everything a test needs: a backup instance on temporary data and dump folders.
 // attempts: 1 by default, so that a failing pass reports at once; the retry has its own test.
-export function setup({ env = {}, repos, restic = {}, copy, installed = true, fail, attempts = 1, clock } = {}) {
+export function setup({ env = {}, repos, restic = {}, copy, installed = true, fail, hcFail, attempts = 1, clock } = {}) {
   const data = tmp('backup-data-');
   const dump = tmp('backup-dump-');
   const config = readConfig({ BACKUP_ORG: 'org', RESTIC_REPOSITORY: '/restic', RESTIC_PASSWORD: 'correct horse battery', BACKUP_HC_PING_KEY: 'ping-ping-ping', ...env, BACKUP_DATA_DIR: data, BACKUP_DUMP_PATH: dump });
-  const world = { repos, installed, fail };
+  const world = { repos, installed, fail, hcFail };
   const net = fakeFetch(world);
   const sleep = async () => {};
   const lines = [];
@@ -117,8 +118,7 @@ export function setup({ env = {}, repos, restic = {}, copy, installed = true, fa
   let backup;
   const scrub = createScrubber({ secrets: config.secrets, names: () => backup?.knownNames() ?? [] });
   const pinger = createPinger({ key: config.hcKey, fetch: net.fetch, sleep, log });
-  const scrubSecrets = createScrubber({ secrets: config.secrets });
-  const scrubbed = { ...pinger, ping: (slug, ok, body = '', { names = false } = {}) => pinger.ping(slug, ok, names ? scrubSecrets(body) : scrub(body)) };
+  const scrubbed = namedPinger(pinger, scrub, createScrubber({ secrets: config.secrets })); // the stack's own (entry.mjs)
   backup = createBackup({ config, app, client, tokens: createTokens({ client, app }), state, persist: () => {}, pinger: scrubbed, log, scrub, offsite, copy, attempts, ...(clock ? { now: clock } : {}) });
   const pings = () => net.calls.filter((c) => c.host === 'hc-ping.com').map((c) => ({ slug: c.path.split('/')[2], kind: c.path.match(/\/(fail|start|log)$/)?.[1] ?? 'ok', body: c.body }));
   return { config, data, dump, state, backup, net, lines, pings, restic: fr, outDir: join(dump, 'github') };
