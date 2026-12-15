@@ -55,6 +55,14 @@ export async function mirrorRefs(config, dir, signal) {
   return new Map(r.out.split('\n').filter(Boolean).map((l) => l.split(' ').reverse()));
 }
 
+// The mirror alone is sound (git fsck): for a copy that no pass checked against GitHub (its copy failed that night).
+export async function checkMirror({ config, outDir, name, signal }) {
+  const dir = mirrorDir(outDir, name);
+  if (!existsSync(dir)) return [];
+  const fsck = await run('git', ['-C', dir, 'fsck', '--full', '--no-dangling'], { env: gitEnv(config), signal });
+  return fsck.code !== 0 ? [`git fsck failed (${tail(fsck.out, 2)})`] : [];
+}
+
 // Verdict for one repository: { ok, problems: [short texts without any name], kept }. `api`: { heads, tags (Maps), items
 // (apiItems) }. An empty repository (nothing on GitHub) has no mirror, and that is right. `repair`: see checkAssets.
 export async function checkRepository({ config, outDir, name, api, signal, repair = false }) {

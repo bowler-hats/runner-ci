@@ -1,12 +1,12 @@
 // The two jobs of the backup: the nightly pass (copy, check, off-site, signals) and the monthly restore test. Each returns a
 // summary without any repository name (a short hash stands for one) and sends its signals to Healthchecks.
-import { writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, rmSync, renameSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { listRepositories, apiRefs, apiItems } from './repos.mjs';
 import { backupRun, cleanRemotes, copiedNames, missedAttachments, skippedData, gitFailureText, missingLfs } from './mirror.mjs';
 import { writableProblem } from './folders.mjs';
-import { checkRepository } from './verify.mjs';
+import { checkRepository, checkMirror } from './verify.mjs';
 import { tail } from './proc.mjs';
 import { tag } from './scrub.mjs';
 import { dayOf, ATTEMPTS, RETRY_MS } from './schedule.mjs';
@@ -15,6 +15,19 @@ export const NO_OFFSITE = 'no off-site repository set';
 // Room for the names in the attachments alert: below the body Healthchecks keeps (clock/healthchecks.mjs, MAX_BODY 90 000).
 export const ATTACHMENT_BODY = 80_000;
 const sha = (s) => createHash('sha256').update(s).digest('hex').slice(0, 12);
+// What the pass checked each repository's copy against (GitHub's branches, tags and items at that moment), kept in the copy
+// itself: the restore test compares a restored copy with it, not with GitHub as it is later, where a branch merged or deleted
+// since the copy would read as a difference. Removed when a pass starts and written once it has gone through every
+// repository, before the off-site copy: a pass stopped half-way leaves none, and a snapshot holds the record of its own copy.
+export const RECORD = 'checked.json';
+export const toRecord = (r, view) => ({ fullName: r.full_name, heads: [...view.heads], tags: [...view.tags], issues: [...view.items.issues], pulls: [...view.items.pulls], releases: [...view.items.releases], assets: view.items.assets });
+export const fromRecord = (r) => ({ heads: new Map(r.heads), tags: new Map(r.tags), items: { issues: new Set(r.issues), pulls: new Set(r.pulls), releases: new Set(r.releases), assets: r.assets } });
+export function readRecord(root) {
+  try {
+    const r = JSON.parse(readFileSync(join(root, RECORD), 'utf8'));
+    return r && typeof r.repositories === 'object' && r.repositories ? r : null;
+  } catch { return null; }
+}
 
 // deps: config, app, client, tokens, state, persist(state), pinger, log, scrub (applied to every failure text), offsite, now,
 // attempts (of a failing pass, ATTEMPTS by default),
@@ -73,6 +86,7 @@ export function createBackup(deps) {
     let missedTotal = 0;
     const kept = {};
     let lfsMissing = 0;
+    const record = {}; // name -> what its copy was checked against (RECORD)
     await pinger.ping(config.hcSlug, 'start');
     try {
       const unwritable = writableProblem(config.dumpDir);
@@ -82,6 +96,9 @@ export function createBackup(deps) {
       repos = listed.repos;
       knowNames(repos);
       if (!repos.length) fail(null, 'the installation sees no repository');
+      // The copy is about to change: the record of the last pass no longer describes it (a pass that fails before, such as
+      // GitHub out of reach, leaves the copy and its record as they were).
+      else try { rmSync(join(outDir, RECORD), { force: true }); } catch (e) { fail(null, `the record of the checks (${RECORD}) could not be removed: ${e.message}`); }
       const keyPath = keyFile();
       for (const [i, r] of repos.entries()) {
         if (signal?.aborted) throw new Error('stopping');
@@ -101,7 +118,9 @@ export function createBackup(deps) {
         if (done.code !== 0) { fail(id, `github-backup exit ${done.code}: ${tail(done.out)}`); continue; }
         try {
           const token = await tokens.get(listed.installationId);
-          const verdict = await checkRepository({ config, outDir, name: r.name, api: await apiView(token, r), signal, repair: true });
+          const view = await apiView(token, r);
+          const verdict = await checkRepository({ config, outDir, name: r.name, api: view, signal, repair: true });
+          record[r.name] = toRecord(r, view);
           for (const p of verdict.problems) fail(id, p);
           addKept(kept, verdict.kept);
         } catch (e) {
@@ -111,6 +130,16 @@ export function createBackup(deps) {
         log.info(`copied ${i + 1}/${repos.length}`);
       }
       if (signal?.aborted) throw new Error('stopping');
+      // The record goes in the copy before the off-site copy is made (RECORD). A record that cannot be written fails the pass,
+      // never the off-site copy.
+      try {
+        mkdirSync(outDir, { recursive: true });
+        const tmp = join(outDir, `${RECORD}.tmp`);
+        writeFileSync(tmp, `${JSON.stringify({ at: started.toISOString(), repositories: record })}\n`);
+        renameSync(tmp, join(outDir, RECORD));
+      } catch (e) {
+        fail(null, `the record of the checks (${RECORD}) was not written: ${e.message}`);
+      }
       // Attachments the tool could not fetch: each one reported once (a hash of repository, item and URL is remembered).
       const missed = new Map(repos.flatMap((r) => missedAttachments(outDir, r.name).map((m) => {
         const [kind, number, ...url] = m.split('/');
@@ -189,7 +218,7 @@ export function createBackup(deps) {
   }
 
   // Restore test: the latest snapshot of the restic repository (never the local dump), or, when the off-site copy is external,
-  // the local dump (said so in the signal). Same checks as the pass, against the API as it is now.
+  // the local dump (said so in the signal). Same checks as the pass, against what that pass checked the copy against (RECORD).
   async function restoreTest(signal) {
     running = 'restore-test';
     const slug = `${config.hcSlug}-restore`;
@@ -197,6 +226,8 @@ export function createBackup(deps) {
     const failures = [];
     let source = '';
     let checked = 0;
+    let fsckOnly = 0;
+    const failed = (repo, text) => failures.push({ repo, text: scrub(text) });
     await pinger.ping(slug, 'start');
     try {
       const listed = await listRepositories({ client, tokens, org: config.org });
@@ -216,21 +247,47 @@ export function createBackup(deps) {
         source = `restic snapshot ${snap.id} of ${snap.time.toISOString()}`;
         root = join(restoreDir, config.dumpDir, 'github');
       }
-      const byName = new Map(listed.repos.map((r) => [r.name, r]));
-      for (const r of listed.repos) {
-        // A repository created after the snapshot cannot be in it.
-        if (snapshotTime && new Date(r.created_at) > snapshotTime) continue;
-        if (!copiedNames(root).includes(r.name) && (await apiRefs({ client, token: await tokens.get(listed.installationId), fullName: r.full_name, kind: 'heads' })).size) {
-          failures.push({ repo: tag(r.full_name), text: 'not in the restored copy' });
+      const rec = readRecord(root);
+      if (rec) {
+        // Compared with what the pass that made this copy checked it against (RECORD): a restore test of the copy, whatever
+        // GitHub became since. A repository in the copy that pass did not check (its copy failed that night, or it was removed
+        // from the organization) has its mirror checked by git fsck alone.
+        source += `, compared with what the pass of ${rec.at} checked`;
+        const present = copiedNames(root);
+        for (const [name, r] of Object.entries(rec.repositories)) {
+          const view = fromRecord(r);
+          const id = tag(r.fullName ?? `${config.org}/${name}`);
+          if (!present.includes(name)) {
+            if (view.heads.size) failed(id, 'not in the restored copy');
+            continue;
+          }
+          const verdict = await checkRepository({ config, outDir: root, name, api: view, signal });
+          checked++;
+          for (const p of verdict.problems) failed(id, p);
         }
-      }
-      for (const name of copiedNames(root)) {
-        const r = byName.get(name);
-        if (!r) continue; // deleted, renamed or no longer visible since: nothing to compare with
-        const token = await tokens.get(listed.installationId);
-        const verdict = await checkRepository({ config, outDir: root, name, api: await apiView(token, r), signal });
-        checked++;
-        for (const p of verdict.problems) failures.push({ repo: tag(r.full_name), text: p });
+        const listedName = new Map(listed.repos.map((r) => [r.name, r.full_name]));
+        for (const name of present.filter((n) => !Object.hasOwn(rec.repositories, n))) {
+          for (const p of await checkMirror({ config, outDir: root, name, signal })) failed(tag(listedName.get(name) ?? `${config.org}/${name}`), p);
+          fsckOnly++;
+        }
+      } else {
+        // A copy made before the record existed: compared with GitHub as it is now.
+        const byName = new Map(listed.repos.map((r) => [r.name, r]));
+        for (const r of listed.repos) {
+          // A repository created after the snapshot cannot be in it.
+          if (snapshotTime && new Date(r.created_at) > snapshotTime) continue;
+          if (!copiedNames(root).includes(r.name) && (await apiRefs({ client, token: await tokens.get(listed.installationId), fullName: r.full_name, kind: 'heads' })).size) {
+            failed(tag(r.full_name), 'not in the restored copy');
+          }
+        }
+        for (const name of copiedNames(root)) {
+          const r = byName.get(name);
+          if (!r) continue; // deleted, renamed or no longer visible since: nothing to compare with
+          const token = await tokens.get(listed.installationId);
+          const verdict = await checkRepository({ config, outDir: root, name, api: await apiView(token, r), signal });
+          checked++;
+          for (const p of verdict.problems) failed(tag(r.full_name), p);
+        }
       }
     } catch (e) {
       if (signal?.aborted) { running = null; log.warn('restore test interrupted: stopping'); return null; }
@@ -239,13 +296,16 @@ export function createBackup(deps) {
       if (config.resticRepository) rmSync(restoreDir, { recursive: true, force: true }); // emptied after, like before (the folder stays a mount point if it is one)
     }
     const ok = failures.length === 0;
-    const summary = { at: started.toISOString(), seconds: Math.round((now() - started) / 1000), ok, source, checked, failures };
-    state.lastRestoreMonth = (state.lastPassDay ?? dayOf(started, config.tz)).slice(0, 7); // the month of the night it tested
+    const summary = { at: started.toISOString(), seconds: Math.round((now() - started) / 1000), ok, source, checked, fsckOnly, failures };
+    // The month is done only by a test on or after its BACKUP_RESTORE_DAY: a failed test run again earlier in the month does
+    // not stand for it.
+    const night = state.lastPassDay ?? dayOf(started, config.tz);
+    if (Number(night.slice(8, 10)) >= config.restoreDay) state.lastRestoreMonth = night.slice(0, 7);
     state.lastRestore = summary;
     persist(state);
     for (const f of failures) log.error(`restore test ${f.repo ?? ''}: ${f.text}`);
-    log.info(`restore test ${ok ? 'ok' : 'failed'}: ${checked} repositories checked`);
-    const body = `source: ${source}\nrepositories checked (git fsck --full, branches and tags, issues, pull requests, releases and their files): ${checked}\n${failures.map((f) => `${f.repo ?? 'test'}: ${f.text}`).join('\n')}`.trim();
+    log.info(`restore test ${ok ? 'ok' : 'failed'}: ${checked} repositories checked${fsckOnly ? `, ${fsckOnly} by git fsck alone` : ''}`);
+    const body = `source: ${source}\nrepositories checked (git fsck --full, branches and tags, issues, pull requests, releases and their files): ${checked}${fsckOnly ? `\nchecked by git fsck alone (not checked by that pass): ${fsckOnly}` : ''}\n${failures.map((f) => `${f.repo ?? 'test'}: ${f.text}`).join('\n')}`.trim();
     await pinger.ping(slug, ok, ok ? body : `${failures[0].text}\n${body}`);
     running = null;
     return summary;
@@ -257,6 +317,8 @@ export function createBackup(deps) {
     tidy,
     running: () => running,
     knownNames: () => names,
+    // Short hash -> owner/name of the repositories known, for the status page alone (never the log, a signal or /status.json).
+    nameMap: () => new Map(names.filter((n) => n.includes('/')).map((n) => [tag(n), n])),
     status: () => ({ app: { id: app.id, slug: app.slug }, offsite: config.offsite, dumpProblem: writableProblem(config.dumpDir), lastPass: state.lastPass, lastRestore: state.lastRestore, running, reported: state.reported.length }),
   };
 }

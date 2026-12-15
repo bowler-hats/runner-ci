@@ -1,5 +1,6 @@
-// The pages of the backup stack: the creation of the GitHub App (same flow as the clock's) and the status, which holds counts
-// and short hashes only: it is served to anyone on the network, without authentication, so no repository name is on it.
+// The pages of the backup stack: the creation of the GitHub App (same flow as the clock's) and the status. The status page names
+// the repositories, with a link to each one on GitHub (decision of the maintainer, 15/12/2026: it is served on the home network,
+// where the names are wanted); the log, /status.json and the Healthchecks signals keep the short hashes (repo-xxxxxx).
 import { esc, manifest } from '../clock/app.mjs';
 import { PERMISSIONS } from './settings.mjs';
 
@@ -24,9 +25,17 @@ Check that this address is the one you opened.</p>
 }
 
 const when = (t) => (t ? esc(t) : 'not yet');
-const failures = (list) => (list.length ? `<ul>${list.map((f) => `<li>${esc(f.repo ?? 'pass')}: ${esc(f.text)}</li>`).join('')}</ul>` : '<p>none</p>');
+// A short hash, named when its repository is known: link to the repository, or to its branches for a difference of branches.
+const who = (repo, text, names) => {
+  const full = repo && names.get(repo);
+  if (!full) return esc(repo ?? 'pass');
+  const page = /^branches and tags differ/.test(text) ? '/branches/all' : '';
+  return `<a href="https://github.com/${esc(full)}${page}" rel="noreferrer">${esc(full)}</a> (<code>${esc(repo)}</code>)`;
+};
+const failures = (list, names) => (list.length ? `<ul>${list.map((f) => `<li>${who(f.repo, f.text, names)}: ${esc(f.text)}</li>`).join('')}</ul>` : '<p>none</p>');
 
-export function statusPage(status) {
+// names: Map short hash -> owner/name, of the repositories the stack knows (listed, or in the copy).
+export function statusPage(status, names = new Map()) {
   const p = status.lastPass;
   const t = status.lastRestore;
   const offsite = status.offsite === 'external'
@@ -35,9 +44,9 @@ export function statusPage(status) {
   return `${HEAD('backup')}<h1>Backup</h1>
 <p>App: <code>${esc(status.app.slug ?? status.app.id)}</code> (id ${esc(status.app.id)}).${status.installUrl ? ` <a href="${esc(status.installUrl)}">Install it on the organization</a>.` : ''} ${offsite}${status.running ? ` <b>Running now: ${esc(status.running)}.</b>` : ''}</p>
 ${status.dumpProblem ? `<p><b>Problem: ${esc(status.dumpProblem)}.</b></p>` : ''}
-${status.next ? `<p>Next pass: ${esc(status.next.passLocal ?? status.next.pass)}; next restore test: ${esc(status.next.restoreTest)}.</p>\n` : ''}<h2>Last night's pass</h2><p>Started ${when(p?.at)}${p ? `: ${p.ok ? 'ok' : 'FAILED'}, ${esc(p.repositories)} repositories, ${esc(p.seconds)} s. ${esc(p.offsite)}. Attachments not fetched: ${esc(p.attachments.missed)} (${esc(p.attachments.newlyMissed)} new).${p.lfsMissing ? ` LFS objects GitHub no longer has: ${esc(p.lfsMissing)}.` : ''}${Object.keys(p.kept ?? {}).length ? ` Kept in the copy, no longer on GitHub: ${esc(Object.entries(p.kept).map(([k, n]) => `${n} ${k}`).join(', '))}.` : ''}` : ''}</p>${p ? failures(p.failures) : ''}
-<h2>Last restore test</h2><p>Started ${when(t?.at)}${t ? `: ${t.ok ? 'ok' : 'FAILED'}, ${esc(t.checked)} repositories checked, from ${esc(t.source)}.` : ''}</p>${t ? failures(t.failures) : ''}
-<p>Repositories appear as short hashes (<code>repo-xxxxxx</code>): the names are not shown here nor logged.</p>
+${status.next ? `<p>Next pass: ${esc(status.next.passLocal ?? status.next.pass)}; next restore test: ${esc(status.next.restoreTest)}.</p>\n` : ''}<h2>Last night's pass</h2><p>Started ${when(p?.at)}${p ? `: ${p.ok ? 'ok' : 'FAILED'}, ${esc(p.repositories)} repositories, ${esc(p.seconds)} s. ${esc(p.offsite)}. Attachments not fetched: ${esc(p.attachments.missed)} (${esc(p.attachments.newlyMissed)} new).${p.lfsMissing ? ` LFS objects GitHub no longer has: ${esc(p.lfsMissing)}.` : ''}${Object.keys(p.kept ?? {}).length ? ` Kept in the copy, no longer on GitHub: ${esc(Object.entries(p.kept).map(([k, n]) => `${n} ${k}`).join(', '))}.` : ''}` : ''}</p>${p ? failures(p.failures, names) : ''}
+<h2>Last restore test</h2><p>Started ${when(t?.at)}${t ? `: ${t.ok ? 'ok' : 'FAILED'}, ${esc(t.checked)} repositories checked${t.fsckOnly ? `, ${esc(t.fsckOnly)} by git fsck alone` : ''}, from ${esc(t.source)}.` : ''}</p>${t ? failures(t.failures, names) : ''}
+<p>Repositories are named on this page; the log, <code>/status.json</code> and the <code>backup</code> and <code>backup-restore</code> signals give their short hash (<code>repo-xxxxxx</code>), shown here in brackets.</p>
 </html>
 `;
 }
