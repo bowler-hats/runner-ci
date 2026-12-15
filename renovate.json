@@ -15,7 +15,8 @@
       "matchPackageNames": [
         "ghcr.io/bowler-hats/runner-ci",
         "ghcr.io/bowler-hats/runner-ci-egress",
-        "ghcr.io/bowler-hats/runner-ci-clock"
+        "ghcr.io/bowler-hats/runner-ci-clock",
+        "ghcr.io/bowler-hats/runner-ci-backup"
       ],
       "enabled": false
     },

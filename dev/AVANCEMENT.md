@@ -2,7 +2,7 @@
 
 # Registre d'avancement — runner-ci
 
-À jour de l'étiquette **v1.4.1** (11/12/2026).
+À jour de l'étiquette **v1.5.0** (11/12/2026).
 
 Seule liste de ce qui reste à faire, à vérifier, à décider ou à surveiller (skill `passation`). Une ligne ne disparaît jamais : `fait vX.Y.Z`, `abandonné : raison` ou `fusionné → ID`, et la demande qui la ferme la déplace en tête de `dev/AVANCEMENT-clos.md` (contrôlé par `tests/handover.test.mjs`). Priorités : P0 sécurité, P1 casse, P2 fiabilité, P3 confort.
 
@@ -18,12 +18,14 @@ Seule liste de ce qui reste à faire, à vérifier, à décider ou à surveiller
 | `README.md`, `SECURITY.md`, `CLAUDE.md`, `LICENSE` | source : présentation, signalement, consignes de session, licence MIT |
 | `docker-compose.yml`, `.env.example`, `images/` | source : la pile des runners publiée |
 | `clock/` | source : la pile de l'horloge (compose et modèle d'environnement ; image dans `images/clock/`) |
+| `backup/` | source : la pile de la sauvegarde (compose et modèle d'environnement ; image dans `images/backup/`, qui reprend les modules de l'horloge) |
 | `tools/`, `tests/`, `.github/`, `site/`, `docs/`, `renovate.json`, `package.json`, `package-lock.json`, `.npmrc`, `passation.conf`, `.gitignore` | source : outillage, contrôles, page web |
 
 ## Lignes
 
 | ID | P | Quoi | Statut |
 |---|---|---|---|
+| RC-53 | P2 | Sauvegarde (`backup`) : copie nocturne complète, contrôlée et chiffrée hors de l'hôte de tous les dépôts que voit une appli d'organisation en lecture seule, essai de restauration mensuel (décision du mainteneur du 11/12) | ouverte : livrée par la PR (v1.5.0), reste : pose de la pile par le mainteneur (choix du 11/12 : sur un hôte dont le logiciel de sauvegarde emporte le dossier de la copie, `BACKUP_OFFSITE=external` et `BACKUP_DUMP_DIR`), appli en deux clics, périodes des checks, première nuit réelle, premier essai de restauration réel, procédure de panne essayée ; non vérifié ici (ni GitHub ni restic distant) : flux `github-backup` en appli, clé `discussions` du manifeste, `matching-refs` d'un dépôt vide, 410 des tickets coupés, avertissements de l'outil tels qu'il les écrit en vrai, `git` intermédiaire suivi par l'outil, réponse 404 de GitHub à un objet LFS absent, code 10 de restic, ajout seul, mémoire 1 Go, Renovate (restic, somme pip), Trivy, `sftp:` absent, `--issue-timeline` non pris |
 | RC-52 | P2 | Horloge (`clock`) : l'ordonnanceur `schedule` de GitHub perd la plupart des passages planifiés depuis août 2026 ; une appli GitHub d'organisation et un conteneur géré par Dockhand lancent par `workflow_dispatch` les workflows planifiés de tous les dépôts qu'elle voit (décision du mainteneur du 11/12) | ouverte : publiée en v1.4.1 (v1.4.0 jamais publiée : incident Sigstore, puis compose non-YAML corrigé en v1.4.1) ; reste : pose de la pile (`CLOCK_ORG`, `CLOCK_HC_PING_KEY`) et création de l'appli par le mainteneur (deux clics), puis fermeture de la page (`CLOCK_LISTEN=127.0.0.1` et redéploiement, étape 3 du guide, choix du mainteneur du 11/12), réglage unique période/délai du check `clock` (étape 4 du guide, après le premier tour), puis constat des passages (créneau rattrapé, doublon annulé, `timezone:`) ; jamais vérifié, faute de Docker ni de GitHub réel : `redirect_url` en `http://<ip>` accepté, plusieurs piles Dockhand d'un dépôt, `app.pem` déposé dans le volume (repli), image et fuseaux `Intl` complets d'alpine (`tests/clock-image-test.sh`, CI), premier tour réel, heure doublée de `timezone:` (choix ; limite connue écrite au guide : les passages `schedule` que GitHub créerait à la seconde occurrence sont annulés, comportement de GitHub non documenté), mémoire réelle du cache ETag sous 128m (borné à 6 M de caractères, mesuré 11,5 Mo au pire, jamais observé en vrai), appels de lecture des fichiers sans `schedule` refaits en entier à chaque découverte (plus de 304 pour eux ; à surveiller si l'organisation a des centaines de dépôts) |
 | RC-50 | P3 | Quand la garde de l'organisation (`garde`, `juge`, `verrou`) tournera sur ce dépôt : `PRET_REQUIRED='check garde juge verrou'` dans `tools/pret.conf` (aujourd'hui `check` seul, sinon `tools/pret.sh` attendrait des contrôles absents) | ouverte : avec la pose de la garde (lots 5 et 6 du plan) |
 | RC-48 | P4 | Jobs qui construisent des images Docker : restent chez GitHub (le runner n'a pas accès au Docker de l'hôte, par conception). Piste, si le gain le justifie : une variante dédiée du runner avec un BuildKit sans root en conteneur à part (pilote `remote` de buildx), pour ne pas toucher l'isolement des autres runners ; gain estimé au 10/12 très faible (≈ 0,1 $ par mois sur les dépôts privés servis), à remesurer si ces builds grossissent | ouverte |

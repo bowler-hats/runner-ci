@@ -10,9 +10,10 @@ const HEADERS = {
   'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'", // no script, no form but the one to GitHub
 };
 
-// ctx: { config, log, now, getClock() -> clock|null, startClock(app), client, healthy() -> bool }
+// ctx: { config, log, now, getClock() -> clock|null, startClock(app), client, healthy() -> bool, pages? -> { setupPage, statusPage } (the backup stack brings its own) }
 export function createHttpServer(ctx) {
   const states = createStates(ctx.now);
+  const pages = ctx.pages ?? { setupPage, statusPage };
   let creating = false; // one callback at a time may create the App
   const send = (res, status, body, type = 'text/html; charset=utf-8', extra = {}) => {
     res.writeHead(status, { ...HEADERS, 'content-type': type, ...extra });
@@ -71,9 +72,9 @@ export function createHttpServer(ctx) {
         if (!clock) {
           const base = baseFor(ctx.config, req.headers.host);
           if (!base) return send(res, 400, 'The Host header of the request is not a host name or an IP address with an optional port.\n', 'text/plain; charset=utf-8');
-          return send(res, 200, setupPage(ctx.config, states.issue(`${base}/callback`), base));
+          return send(res, 200, pages.setupPage(ctx.config, states.issue(`${base}/callback`), base));
         }
-        return send(res, 200, statusPage({ ...clock.status(), installUrl: clock.status().app.slug ? installUrl(clock.status().app.slug) : null }));
+        return send(res, 200, pages.statusPage({ ...clock.status(), installUrl: clock.status().app.slug ? installUrl(clock.status().app.slug) : null }));
       }
       return send(res, 404, 'not found\n', 'text/plain; charset=utf-8');
     } catch (e) {

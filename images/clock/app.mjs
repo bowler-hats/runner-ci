@@ -6,7 +6,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 
 const HOMEPAGE = 'https://github.com/bowler-hats/runner-ci';
 export const PERMISSIONS = { actions: 'write', contents: 'read', metadata: 'read' };
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 // Credentials: CLOCK_APP_ID with /data/app.pem (an App made by hand, key put there by hand: the explicit choice wins), else
 // /data/app.json (id, slug, key; written by the manifest flow). null when neither exists yet.
@@ -40,7 +40,7 @@ export function hostBase(host) {
 // The base address the creation flow uses for a request: CLOCK_PUBLIC_URL when set (an override), else the Host header.
 export const baseFor = (config, host) => config.publicUrl ?? hostBase(host);
 
-// The manifest posted to GitHub: no webhook, no event, three permissions, private to the organization. `base` is the address
+// The manifest posted to GitHub: no webhook, no event, three permissions (`config.permissions` for another stack's App), private to the organization. `base` is the address
 // GitHub sends the browser back to (and names in the unused webhook url).
 export function manifest(config, base = config.publicUrl) {
   return {
@@ -49,7 +49,7 @@ export function manifest(config, base = config.publicUrl) {
     hook_attributes: { url: `${base}/unused`, active: false },
     redirect_url: `${base}/callback`,
     public: false,
-    default_permissions: PERMISSIONS,
+    default_permissions: config.permissions ?? PERMISSIONS,
     default_events: [],
   };
 }

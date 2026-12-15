@@ -1,0 +1,4 @@
+# github-backup 0.69.1 (no runtime dependency), installed with pip --require-hashes in the image. The hash is the one PyPI lists
+# for the wheel (https://pypi.org/pypi/github-backup/0.69.1/json). Renovate updates the version and the hash together.
+github-backup==0.69.1 \
+    --hash=sha256:bdb47b6055c98b26c6ef9412c2e585d9cf08ce9e2d538e76d7314820cc7f190b

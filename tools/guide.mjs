@@ -2,7 +2,7 @@
 // Generated blocks of GUIDE.md: what the guide says about the files of the stack is written from those files, so that it
 // cannot drift. Each block sits between "<!-- BEGIN GENERATED: name -->" and "<!-- END GENERATED: name -->" and is
 // rewritten whole, except the Description column of the variables, which is kept by variable name (a new variable gets
-// "TODO", which the check refuses; one table for the runners' stack, one for the clock's). The prose around the blocks is written by hand, in the pull request that changes
+// "TODO", which the check refuses; one table for the runners' stack, one for the clock's, one for the backup's). The prose around the blocks is written by hand, in the pull request that changes
 // the stack.
 // Usage: node tools/guide.mjs          rewrite the blocks of GUIDE.md
 //        node tools/guide.mjs --check  exit 1 when a block is stale or a description is missing (CI, job checks)
@@ -64,7 +64,12 @@ const base = (from) => from.split(/\s+/)[0].replace(/@sha256:[0-9a-f]{64}$/, '')
 // nothing. Any other command (curl, pipx, npm, uv, a script piped to a shell...) fails the check, so that the guide never
 // leaves out part of an image; to add one, list what it installs here first.
 const QUIET = new Set(['rm', 'echo', 'test', '[', 'groupadd', 'useradd', 'usermod', 'chmod', 'chown', 'mkdir', 'ln', 'cp',
-  'mv', 'install', 'cd', 'ls', 'true', 'for', 'done', 'continue', 'set']);
+  'mv', 'install', 'cd', 'ls', 'true', 'for', 'done', 'continue', 'set', 'grep', 'sha256sum', 'bunzip2']);
+// The backup image's downloads, each listed by what it installs: restic's release binary (the version is an ARG; the file is checked
+// against the release's SHA256SUMS in the same RUN), and github-backup's virtual environment from a hashed requirements file.
+const RESTIC_DOWNLOAD = /^wget -q "https:\/\/github\.com\/restic\/restic\/releases\/download\/v([0-9.]+)\/restic_\1_linux_amd64\.bz2" "https:\/\/github\.com\/restic\/restic\/releases\/download\/v\1\/SHA256SUMS"$/;
+const PIP_INSTALL = /^(\/opt\/gb\/bin\/)?pip install (?:--[a-z-]+(?: :all:)? )*--require-hashes (?:--[a-z-]+(?: :all:)? )*-r (\/tmp\/requirements\.txt)$/;
+const VENV = /^python3 -m venv \/opt\/gb$/;
 // An apt signing key fetched into a keyring folder: it installs nothing by itself (the packages of its source are listed).
 const READ_ONLY = new Set(['ls', 'grep', 'sort', 'head', 'tail', 'basename', 'dirname']);
 const APT_KEY = /^curl\s[^|]*https:\/\/\S+(?:\s*\|\s*gpg --dearmor)?\s+-o\s+\/(?:usr\/share|etc\/apt)\/keyrings\/\S+$/;
@@ -88,7 +93,7 @@ function command(segment) {
 // What each image is made of, read from its Dockerfile: base image of the final stage, what every RUN of that stage
 // installs (apt packages, Playwright system dependencies, Rust toolchains), and what it copies, from the build context or
 // from an earlier stage (named by its base image). Throws on a command it cannot account for.
-export function imageRows(dockerfile) {
+export function imageRows(dockerfile, requirements = '') {
   const all = instructions(dockerfile);
   const vars = args(all);
   const stages = new Map();
@@ -132,6 +137,19 @@ export function imageRows(dockerfile) {
       if (!cmd) continue;
       const words = cmd.split(/\s+/);
       if (cmd === MINT_ONLY) continue; // read-only check of where the packages came from
+      if (/^apk add\b/.test(cmd)) {
+        parts.push(words.slice(2).filter((w) => !w.startsWith('-')).map(code).join(', '));
+      } else if (RESTIC_DOWNLOAD.test(cmd)) {
+        const version = RESTIC_DOWNLOAD.exec(cmd)[1];
+        if (version !== vars.RESTIC_VERSION || !/(^|\s)sha256sum -c /.test(text)) refuse(cmd); // a download that is not checked is refused
+        parts.push(`${code('restic ' + version)} (release binary, checked against the release SHA256SUMS)`);
+      } else if (VENV.test(cmd)) {
+        continue; // the environment is described by the packages installed in it, below
+      } else if (PIP_INSTALL.test(cmd)) {
+        const packages = [...requirements.matchAll(/^([A-Za-z0-9_.-]+)==(\S+)/gm)].map((m) => code(`${m[1]} ${m[2]}`));
+        if (!packages.length) refuse(cmd);
+        parts.push(`Python packages ${packages.join(', ')} (pip, hashes required)`);
+      } else
       if (/^apt(-get)?$/.test(words[0])) {
         const sub = words.slice(1).find((w) => !w.startsWith('-'));
         if (sub === 'install') parts.push(words.slice(words.indexOf('install') + 1).filter((w) => !w.startsWith('-')).map(code).join(', '));
@@ -175,8 +193,8 @@ export function imageRows(dockerfile) {
 
 function imagesBlock(files) {
   const lines = ['| Image | Part | Content |', '|---|---|---|'];
-  for (const [name, path] of [['runner-ci', 'images/runner/Dockerfile'], ['runner-ci-egress', 'images/egress/Dockerfile'], ['runner-ci-clock', 'images/clock/Dockerfile']]) {
-    for (const [part, content] of imageRows(files[path])) lines.push(`| ${code(name)} | ${cell(part)} | ${cell(content)} |`);
+  for (const [name, path] of [['runner-ci', 'images/runner/Dockerfile'], ['runner-ci-egress', 'images/egress/Dockerfile'], ['runner-ci-clock', 'images/clock/Dockerfile'], ['runner-ci-backup', 'images/backup/Dockerfile']]) {
+    for (const [part, content] of imageRows(files[path], files['images/backup/requirements.txt'])) lines.push(`| ${code(name)} | ${cell(part)} | ${cell(content)} |`);
   }
   return lines.join('\n');
 }
@@ -201,6 +219,7 @@ function descriptions(block) {
 
 const variablesBlock = (files, previous) => variablesTable(files['docker-compose.yml'], files['.env.example'], previous);
 const clockVariablesBlock = (files, previous) => variablesTable(files['clock/docker-compose.yml'], files['clock/.env.example'], previous);
+const backupVariablesBlock = (files, previous) => variablesTable(files['backup/docker-compose.yml'], files['backup/.env.example'], previous);
 
 function variablesTable(compose, env, previous) {
   const kept = descriptions(previous);
@@ -265,13 +284,14 @@ function versionBlock(files) {
   const named = (text) => [...text.matchAll(/:-(ghcr\.io\/[^}:]+):[\w.-]+\}/g)].map((m) => code(m[1]));
   const runners = named(files['docker-compose.yml']);
   const clock = named(files['clock/docker-compose.yml']);
-  return `This guide describes the stacks of the [latest release](https://github.com/bowler-hats/runner-ci/releases/latest): images ${runners.join(' and ')} for the runners, and ${clock.join(' and ')} for the clock (section "Clock"), ` +
+  const backup = named(files['backup/docker-compose.yml']);
+  return `This guide describes the stacks of the [latest release](https://github.com/bowler-hats/runner-ci/releases/latest): images ${runners.join(' and ')} for the runners, ${clock.join(' and ')} for the clock (section "Clock") and ${backup.join(' and ')} for the backup (section "Backup"), ` +
     'pinned by version and digest in the composes attached to each release and on the `deploy` branch (the sources tag them `unreleased`).';
 }
 
-const GENERATORS = { version: versionBlock, images: imagesBlock, variables: variablesBlock, 'clock-variables': clockVariablesBlock, egress: egressBlock };
-export const SOURCES = ['docker-compose.yml', '.env.example', 'clock/docker-compose.yml', 'clock/.env.example', 'images/runner/Dockerfile', 'images/egress/Dockerfile',
-  'images/clock/Dockerfile', 'images/egress/squid.conf'];
+const GENERATORS = { version: versionBlock, images: imagesBlock, variables: variablesBlock, 'clock-variables': clockVariablesBlock, 'backup-variables': backupVariablesBlock, egress: egressBlock };
+export const SOURCES = ['docker-compose.yml', '.env.example', 'clock/docker-compose.yml', 'clock/.env.example', 'backup/docker-compose.yml', 'backup/.env.example', 'images/runner/Dockerfile', 'images/egress/Dockerfile',
+  'images/clock/Dockerfile', 'images/backup/Dockerfile', 'images/backup/requirements.txt', 'images/egress/squid.conf'];
 
 export function renderGuide(guide, files) {
   const seen = new Set();
