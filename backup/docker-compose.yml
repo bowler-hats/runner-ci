@@ -13,7 +13,7 @@ x-logging: &logging                   # Docker's "local" driver: rotated and com
 
 services:
   backup:
-    image: ${IMAGE_BACKUP:-ghcr.io/bowler-hats/runner-ci-backup:1.5.2@sha256:2ec5d8002c07a3baf414afcf34d82923ba4f9d912732923b3809a3f66fe9b94f}
+    image: ${IMAGE_BACKUP:-ghcr.io/bowler-hats/runner-ci-backup:1.6.0@sha256:7e275051b222a2782786dbcb561f11487533fad252d0178dc533bbe473a9b3a5}
     restart: unless-stopped
     user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"   # the image's "node" user; any other id works (the image needs no passwd entry), to write a host folder (never 0)
     read_only: true
@@ -40,7 +40,8 @@ services:
       BACKUP_PORT: ${BACKUP_PORT:-8788}
       BACKUP_APP_NAME: ${BACKUP_APP_NAME:-}        # empty: <BACKUP_ORG>-backup
       BACKUP_APP_ID: ${BACKUP_APP_ID:-}            # fallback only: App ID of an App created by hand, with its key in /data/app.pem
-      BACKUP_TIME: ${BACKUP_TIME:-02:30}           # nightly pass, UTC (HH:MM)
+      TZ: ${TZ:-UTC}                               # time zone of BACKUP_TIME and BACKUP_RESTORE_DAY, summer time included (such as Europe/Paris)
+      BACKUP_TIME: ${BACKUP_TIME:-02:30}           # nightly pass, HH:MM on the clock of TZ
       BACKUP_RESTORE_DAY: ${BACKUP_RESTORE_DAY:-1} # monthly restore test: day of the month (1 to 28), after that night's pass
       BACKUP_OFFSITE: ${BACKUP_OFFSITE:-}          # empty: restic; "external": the host's own backup software carries /dump off-site
       RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:-}    # any restic backend (folder, rest:, s3:...); empty: no off-site copy by this stack
