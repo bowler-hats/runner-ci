@@ -132,7 +132,7 @@ test('public repository: no served repository name or token in the stack files',
   const clockCode = ['clock', 'backup'].flatMap((d) => fs.readdirSync(new URL(`images/${d}/`, root)).filter((f) => f.endsWith('.mjs')).map((f) => [`images/${d}/${f}`, read(`images/${d}/${f}`)]));
   for (const [f, t] of clockCode) assert.doesNotMatch(t, /bowler-hats\/(?!runner-ci)/, `${f}: another repository's name`);
   for (const [f, t] of [['docker-compose.yml', compose], ['.env.example', env], ['clock/docker-compose.yml', clockCompose], ['clock/.env.example', clockEnv], ['backup/docker-compose.yml', backupCompose], ['backup/.env.example', backupEnv]]) {
-    assert.doesNotMatch(t, /bowler-hats\/(?!runner-ci)/, `${f}: served repository name (it goes in the installation's .env)`);
+    assert.doesNotMatch(t, /bowler-hats\/(?!runner-ci)/, `${f}: served repository name (it goes in the stack's variables in Dockhand)`);
     assert.doesNotMatch(t, /github_pat_|ghp_/, `${f}: token`);
   }
 });
@@ -270,7 +270,8 @@ test('ci: the clock and backup images are built, tested, scanned, exported, push
   assert.match(jobs.publish, /push release\/runner-ci-clock\.tar ghcr\.io\/bowler-hats\/runner-ci-clock "\$DIGEST_CLOCK"/, 'pushed');
   assert.match(jobs.publish, /subject-name: ghcr\.io\/bowler-hats\/runner-ci-clock\n {10}subject-digest: \$\{\{ needs\.images\.outputs\.digest-clock \}\}/, 'attested');
   assert.match(jobs['deploy-files'], /--pattern clock-docker-compose\.yml --pattern clock-env\.example/, 'clock files of the release read');
-  assert.match(jobs.deploy, /path: "clock\/docker-compose\.yml"[^\n]*\n[^\n]*path: "clock\/\.env"/, 'clock files written to the deploy branch');
+  assert.match(jobs.deploy, /path: "clock\/docker-compose\.yml"[^\n]*\n[^\n]*path: "clock\/\.env\.example"/, 'clock files written to the deploy branch');
+  assert.doesNotMatch(jobs.deploy, /path: "(?:[^"]*\/)?\.env"/, 'no file named .env on the deploy branch (refused by the private-push rules, reads as a leaked secret)');
   assert.match(jobs.images, /context: images\n {10}file: images\/backup\/Dockerfile\n {10}load: true\n {10}tags: runner-ci-backup:test/, 'built (context images/, the clock\'s modules are reused)');
   assert.match(jobs.images, /tests\/backup-image-test\.sh runner-ci-backup:test/, 'started and tested');
   assert.match(jobs.images, /tools\/trivy\.sh runner-ci-runner:test runner-ci-egress:test runner-ci-clock:test runner-ci-backup:test/, 'scanned');
@@ -280,7 +281,7 @@ test('ci: the clock and backup images are built, tested, scanned, exported, push
   assert.match(jobs.publish, /push release\/runner-ci-backup\.tar ghcr\.io\/bowler-hats\/runner-ci-backup "\$DIGEST_BACKUP"/, 'pushed');
   assert.match(jobs.publish, /subject-name: ghcr\.io\/bowler-hats\/runner-ci-backup\n {10}subject-digest: \$\{\{ needs\.images\.outputs\.digest-backup \}\}/, 'attested');
   assert.match(jobs['deploy-files'], /--pattern backup-docker-compose\.yml --pattern backup-env\.example/, 'backup files of the release read');
-  assert.match(jobs.deploy, /path: "backup\/docker-compose\.yml"[^\n]*\n[^\n]*path: "backup\/\.env"/, 'backup files written to the deploy branch');
+  assert.match(jobs.deploy, /path: "backup\/docker-compose\.yml"[^\n]*\n[^\n]*path: "backup\/\.env\.example"/, 'backup files written to the deploy branch');
   // Nothing that makes the workflow riskier: same triggers, same rights as before the clock.
   assert.deepEqual([...ci.split('\npermissions:')[0].matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]), ['pull_request', 'push', 'schedule', 'workflow_dispatch']);
   assert.deepEqual(Object.fromEntries(Object.entries(jobs).map(([n, j]) => [n, capabilities(j)])),

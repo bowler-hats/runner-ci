@@ -82,7 +82,7 @@ function run(branch, blob = 'ok') {
   return { out, status, calls };
 }
 
-test('deploy files: release composes (runners at the root, clock in clock/), .env made by tools/dotenv.mjs, README of the version', () => {
+test('deploy files: release composes (runners at the root, clock in clock/), .env.example made by tools/dotenv.mjs, README of the version', () => {
   const out = path.join(prepare(), 'out');
   assert.deepEqual(fs.readdirSync(out).sort(), ['README.md', 'backup', 'clock', 'docker-compose.yml', 'env']);
   assert.deepEqual(fs.readdirSync(path.join(out, 'clock')).sort(), ['docker-compose.yml', 'env']);
@@ -124,11 +124,11 @@ test('deploy job: runs no file of the repository (no checkout), names the step t
 test('deploy branch: created on the first release, with the seven files', () => {
   const { out, calls } = run('missing');
   const tree = JSON.parse(calls.find(([a]) => a.includes('git/trees'))[1]);
-  assert.deepEqual(tree.tree.map((t) => t.path), ['docker-compose.yml', '.env', 'README.md', 'clock/docker-compose.yml', 'clock/.env', 'backup/docker-compose.yml', 'backup/.env'], 'the runners\' stack stays at the root, the clock\'s is in clock/, the backup\'s in backup/');
+  assert.deepEqual(tree.tree.map((t) => t.path), ['docker-compose.yml', '.env.example', 'README.md', 'clock/docker-compose.yml', 'clock/.env.example', 'backup/docker-compose.yml', 'backup/.env.example'], 'the runners\' stack stays at the root, the clock\'s is in clock/, the backup\'s in backup/');
   const blobs = calls.filter(([a]) => a.includes('git/blobs')).map(([, b]) => JSON.parse(b).content);
-  assert.ok(blobs.find((c) => c.includes('read by Dockhand') && c.includes('PAT_1')), '.env blob made by tools/dotenv.mjs');
-  assert.ok(blobs.find((c) => c.includes('clock stack, read by Dockhand') && c.includes('CLOCK_ORG=')), 'clock/.env blob');
-  assert.ok(blobs.find((c) => c.includes('backup stack, read by Dockhand') && c.includes('BACKUP_ORG=')), 'backup/.env blob');
+  assert.ok(blobs.find((c) => c.includes('read by Dockhand') && c.includes('PAT_1')), '.env.example blob made by tools/dotenv.mjs');
+  assert.ok(blobs.find((c) => c.includes('clock stack, read by Dockhand') && c.includes('CLOCK_ORG=')), 'clock/.env.example blob');
+  assert.ok(blobs.find((c) => c.includes('backup stack, read by Dockhand') && c.includes('BACKUP_ORG=')), 'backup/.env.example blob');
   assert.equal(blobs.length, 7);
   const commit = JSON.parse(calls.find(([a]) => /git\/commits --input/.test(a))[1]);
   assert.deepEqual(commit, { message: 'runner-ci v1.2.3', tree: 'tree-new', parents: [] });

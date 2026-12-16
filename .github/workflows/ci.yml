@@ -16,7 +16,7 @@
 # - release (main, new version): the organization's shared version workflow tags the version and publishes its immutable
 #   GitHub release, notes from .changes/, with the rendered files attached;
 # - deploy-files (no right) then deploy: on every push to main, the release composes of that version (runners at the root,
-#   clock in clock/, backup in backup/) and a `.env` made from each env.example (tools/deploy-files.sh) written on the `deploy` branch, which
+#   clock in clock/, backup in backup/) and a `.env.example` made from each env.example (tools/deploy-files.sh) written on the `deploy` branch, which
 #   the Dockhand stacks follow;
 # - site-build (no right) then site: the web page of the guide (GUIDE.md, tools/site.mjs) deployed to GitHub Pages;
 # - common: the organization's common check (gitleaks on the whole history, actionlint, zizmor), a reusable workflow of
@@ -396,7 +396,7 @@ jobs:
 
   deploy-files:
     # No right. On every push to main, so that a failed write is repaired by the next one: the composes attached to the release
-    # of the version, a `.env` made from each env.example and the branch's README (tools/deploy-files.sh); for deploy to write.
+    # of the version, a `.env.example` made from each env.example and the branch's README (tools/deploy-files.sh); for deploy to write.
     if: >-
       ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
       && needs.checks.result == 'success' && needs.images.result == 'success'
@@ -470,12 +470,12 @@ jobs:
           for sha in "$c" "$e" "$r" "$cc" "$ce" "$bc" "$be"; do [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "blob not written: '$sha'" >&2; exit 1; }; done
           tree=$(jq -n --arg c "$c" --arg e "$e" --arg r "$r" --arg cc "$cc" --arg ce "$ce" --arg bc "$bc" --arg be "$be" \
             '{tree: [{path: "docker-compose.yml", mode: "100644", type: "blob", sha: $c},
-                     {path: ".env", mode: "100644", type: "blob", sha: $e},
+                     {path: ".env.example", mode: "100644", type: "blob", sha: $e},
                      {path: "README.md", mode: "100644", type: "blob", sha: $r},
                      {path: "clock/docker-compose.yml", mode: "100644", type: "blob", sha: $cc},
-                     {path: "clock/.env", mode: "100644", type: "blob", sha: $ce},
+                     {path: "clock/.env.example", mode: "100644", type: "blob", sha: $ce},
                      {path: "backup/docker-compose.yml", mode: "100644", type: "blob", sha: $bc},
-                     {path: "backup/.env", mode: "100644", type: "blob", sha: $be}]}' |
+                     {path: "backup/.env.example", mode: "100644", type: "blob", sha: $be}]}' |
             gh api "repos/$GITHUB_REPOSITORY/git/trees" --input - --jq .sha)
           if parent=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha 2>/dev/null); then
             if [ "$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$parent" --jq .tree.sha)" = "$tree" ]; then
