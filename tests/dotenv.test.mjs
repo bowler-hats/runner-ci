@@ -1,4 +1,4 @@
-// tools/dotenv.mjs: the `.env` of the deploy branch keeps every variable of .env.example, with its recommended value
+// tools/dotenv.mjs: the `.env.example` of the deploy branch keeps every variable of .env.example, with its recommended value
 // active, leaves the image overrides commented and holds no secret.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

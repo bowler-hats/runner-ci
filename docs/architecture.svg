@@ -41,7 +41,7 @@ text{fill:#e9f2fb}text.f{fill:#93b4d2}text.r{fill:#ff8f8f}text.a{fill:#7fd4ff}.l
 <rect class="box a" x="712" y="62" width="254" height="96" rx="9"/>
 <text x="726" y="86" font-size="15" font-weight="700">runner repo-1</text>
 <text x="726" y="108" font-size="13" class="f">ephemeral: one job, then fresh</text>
-<text x="726" y="128" font-size="13" class="f">memory and CPUs capped (.env)</text>
+<text x="726" y="128" font-size="13" class="f">memory and CPUs capped (stack variables)</text>
 <text x="726" y="148" font-size="13" class="f">internal network, no route</text>
 <rect class="box d" x="712" y="172" width="254" height="78" rx="9"/>
 <text x="726" y="196" font-size="15" font-weight="700">runner repo-2</text>
