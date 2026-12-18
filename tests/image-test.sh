@@ -39,6 +39,8 @@ verdict "runner user uid 1001" yes "$(in_image 'test "$(id -u runner)" = 1001')"
 for t in git jq curl python3 pipx gcc make pkg-config gh setpriv zstd unzip xz chromium; do
   verdict "$t present" yes "$(in_image "command -v $t")"
 done
+# Virtual screen for checks behind a noVNC page: Xvnc starts, as the runner user and without the network, on localhost only.
+verdict "Xvnc starts (localhost only)" yes "$(in_image 'command -v Xvnc && { Xvnc :99 -localhost -rfbport 5999 -SecurityTypes None & p=$!; sleep 2; kill -0 $p; }')"
 # Browser: Chromium, never Google Chrome (public image: Google's terms allow no redistribution of Chrome), from Linux
 # Mint's archive and nothing else of it, launched through CHROME as the jobs do (passed by the entrypoint).
 verdict "no Google Chrome (no google-chrome, /opt/google, Google apt source)" yes "$(in_image '! command -v google-chrome && ! dpkg -s google-chrome-stable >/dev/null 2>&1 && none /opt/google /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/google-chrome.sources /etc/apt/keyrings/google-chrome.asc')"

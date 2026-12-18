@@ -1,0 +1,3 @@
+kind: Feature
+body: "The runner image ships Xvnc (tigervnc-standalone-server), a virtual screen served over VNC. Checks can drive a browser behind a noVNC page, which the job brings itself."
+time: 2026-12-18T21:25:56.419310817Z
