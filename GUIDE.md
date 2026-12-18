@@ -18,7 +18,7 @@ All four images are built by this repository's CI from `images/`; the runner has
 | Image | Part | Content |
 |---|---|---|
 | `runner-ci` | Base image | `mcr.microsoft.com/dotnet/runtime-deps:8.0-noble` |
-| `runner-ci` | Job tools, Chromium and Playwright system dependencies | `git`, `jq`, `curl`, `ca-certificates`, `gnupg`, `lsb-release`, `unzip`, `xz-utils`, `zstd`, `python3`, `python3-venv`, `pipx`, `build-essential`, `pkg-config`, `gh`, `util-linux`, `chromium`, `fonts-liberation`; `playwright@1.65.2` system dependencies of webkit, chromium |
+| `runner-ci` | Job tools, Chromium and Playwright system dependencies | `git`, `jq`, `curl`, `ca-certificates`, `gnupg`, `lsb-release`, `unzip`, `xz-utils`, `zstd`, `python3`, `python3-venv`, `pipx`, `build-essential`, `pkg-config`, `gh`, `util-linux`, `chromium`, `fonts-liberation`, `tigervnc-standalone-server`; `playwright@1.65.2` system dependencies of webkit, chromium |
 | `runner-ci` | Read-only Rust | toolchains `1.97.0`, targets `wasm32v1-none` |
 | `runner-ci` | Additions for the served repositories, grown on demand (one image for all of them) | `fonts-dejavu-core`, `fontconfig` |
 | `runner-ci` | Copied from `ghcr.io/actions/actions-runner:2.338.2` | `/home/runner` to `/opt/runner-image` |

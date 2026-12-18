@@ -31,7 +31,8 @@ ENV CHROME=/usr/lib/chromium/chromium
 # workflows), util-linux (setpriv); Chromium for the checks that launch Chrome through CHROME (playwright-core, set above
 # and passed to the jobs), measuring text as Chrome does on ubuntu-latest (tests/image-test.sh); the system libraries of
 # WebKit and Chromium, whose browsers the job still downloads (`playwright install webkit`, without --with-deps: no sudo at
-# runtime). Chromium, not Google Chrome: Google's terms allow no redistribution of Chrome, and this image is public. Ubuntu
+# runtime); Xvnc (tigervnc-standalone-server: Xtigervnc, linked as Xvnc by update-alternatives), a virtual screen served
+# over VNC, for checks that drive a browser behind a noVNC page (start it with -localhost: it listens on every interface). Chromium, not Google Chrome: Google's terms allow no redistribution of Chrome, and this image is public. Ubuntu
 # 24.04 ships Chromium as a snap only, so it comes from Linux Mint 22.3 (built on Ubuntu 24.04), whose archive is pinned to
 # that one package (apt/linuxmint.pref, asserted after the install) and checked against Mint's signing key (apt/); its
 # third-party notices are written to /usr/share/doc/chromium/THIRD_PARTY_NOTICES.html, and its sandbox helper loses its
@@ -54,7 +55,7 @@ RUN --mount=type=bind,from=upstream,source=/home/runner/externals,target=/tmp/ex
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       git jq curl ca-certificates gnupg lsb-release unzip xz-utils zstd python3 python3-venv pipx build-essential pkg-config \
-      gh util-linux chromium fonts-liberation \
+      gh util-linux chromium fonts-liberation tigervnc-standalone-server \
  && NODE_DIR=$(ls -d /tmp/externals/node* | grep -E '/node[0-9]+$' | sort -V | tail -n 1) \
  && test -x "$NODE_DIR/bin/npx" \
  && PATH="$NODE_DIR/bin:$PATH" npx -y "playwright@${PLAYWRIGHT_VERSION}" install-deps webkit chromium \
