@@ -267,7 +267,7 @@ With `BACKUP_HC_PING_KEY` set at the creation of the stack (the project's **Ping
 - **Not copied**: webhooks and their secrets (not readable without the Webhooks permission, which the App does not have), security advisories, Actions secrets, variables and workflow runs, packages, projects, repository settings and rulesets, forks' network. The copy is of content, not of the organization's configuration.
 - **Items** compare with the API as it is at the time of the check: an issue opened during the few minutes of a pass shows as missing and the next attempt or night clears it.
 - **A wiki GitHub answers as empty or unreachable** when the tool first asks (`git ls-remote`) is skipped by the tool without error: its last copy stays, and the next night fetches it. A wiki is never compared with GitHub (no API lists its pages).
-- **Verified by the tests of the repository, not on a real organization yet**: see the backlog (`dev/AVANCEMENT.md`, RC-53).
+- **Verified on a real organization since 2026-12-16** (nightly pass, and a restore test of the off-site copy checked with `tools/backup-check.py`); some behaviors are still verified by the tests of the repository only.
 
 ### Outage procedure
 
