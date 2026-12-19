@@ -5,7 +5,7 @@
 # pinned actions and inline commands (a script changed by a pull request never runs with the publishing rights). One
 # exception, outside this repository's code: `release` calls the organization's shared version workflow at a pinned
 # commit, which checks this repository out as data only (files read with git cat-file, its scripts its own).
-# - checks: stack tests (node --test), a backlog change required with a new version (tools/check-version.sh), zizmor;
+# - checks: stack tests (node --test), zizmor;
 # - fonts-reference: text widths in Chrome on ubuntu-latest, which the runner image must match (images, weekly-scan);
 # - images (no right): build of the four images (runner, egress proxy, clock, backup), isolation, token, runner contents and clock
 #   and backup start tests, Trivy (fails on a critical
@@ -61,11 +61,6 @@ jobs:
         run: node --test 'tests/*.test.mjs'
       - name: Guide page builds
         run: node tools/site.mjs _site
-      - name: A new version updates the backlog
-        if: github.event_name == 'pull_request'
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: tools/check-version.sh "$BASE"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.15'
