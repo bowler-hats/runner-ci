@@ -1,7 +1,7 @@
 # Backup of the runner-ci stack: a nightly full copy of every repository a read-only GitHub App sees, checked, then pushed
 # encrypted to a restic repository (GUIDE.md, section "Backup"). Build context: images/ (the clock's modules are reused).
 # Base: the clock's, version and digest bumped together by Renovate.
-FROM node:24.24.0-alpine3.25@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
+FROM node:24.24.0-alpine3.25@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 # Tools: git and git-lfs for the mirrors, openssl (github-backup signs the App's JWT with it), Python for github-backup.
 RUN apk add --no-cache git git-lfs openssl python3
 # github-backup: pinned with its hash in requirements.txt, in a virtual environment of its own (pip is removed once done).
