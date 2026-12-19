@@ -2,7 +2,7 @@
 # installed here once and for all; at runtime, the container has no sudo and no right to install (no-new-privileges).
 # Built in stages: the official image only provides the runner folder (pruned), not its Docker engine (the jobs have no
 # Docker) nor its sudo rule. Bases: version and digest bumped together by Renovate (dockerfile manager).
-FROM ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300 AS upstream
+FROM ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f AS upstream
 
 # Runner folder kept: the runner, its .NET runtime, and the bundled Node 24 or newer as bare binaries (node12/16/20
 # actions run on Node 24: by default since June 2026, always since Node 20 was removed from GitHub's runners on
@@ -45,7 +45,7 @@ ENV CHROME=/usr/lib/chromium/chromium
 # To rebuild from scratch the same day (urgent package fix), change the text of the `echo` below in that release.
 ARG REFRESH=none
 # renovate: datasource=npm depName=playwright
-ARG PLAYWRIGHT_VERSION=1.65.2
+ARG PLAYWRIGHT_VERSION=1.66.0
 RUN --mount=type=bind,from=upstream,source=/home/runner/externals,target=/tmp/externals \
     --mount=type=bind,source=apt,target=/tmp/apt \
     echo "build of ${REFRESH}" \
