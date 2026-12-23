@@ -7,6 +7,9 @@ import { saveState } from './state.mjs';
 
 export const ROUND_MS = 60_000;
 export const DISCOVERY_MS = 15 * 60_000;
+// After a discovery the API failed, the next one comes sooner: until it succeeds every round counts as failed, long after GitHub
+// is back.
+export const DISCOVERY_RETRY_MS = 5 * 60_000;
 export const HEALTHY_MS = 5 * ROUND_MS + 120_000;
 const MAX_DISPATCH_ATTEMPTS = 6;
 const UNCERTAIN_MS = 2 * 60_000; // after a launch whose outcome is unknown, no new launch before the runs have been read again
@@ -19,7 +22,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
   let discoveredAt = 0;
   let served = [];
   let ignored = [];
-  let discoveryErrors = []; // {where, text, streak}: streak = discoveries in a row where `where` was in error
+  let discoveryErrors = []; // {where, text, since}: since = the first of the discoveries in a row where `where` was in error
   let discoveryApiFailure = false;
   let lastRound = null;
   let failingSince = null; // start of the first of the failed rounds in a row, null after a good one
@@ -55,7 +58,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     const errors = [];
     let apiFailure = false;
     const note = (e, where) => {
-      errors.push({ where, text: `${where}: ${e.message}`, streak: (discoveryErrors.find((x) => x.where === where)?.streak ?? 0) + 1 });
+      errors.push({ where, text: `${where}: ${e.message}`, since: discoveryErrors.find((x) => x.where === where)?.since ?? now() });
       if (!(e instanceof HttpError) || e.status >= 500 || e.status === 401) apiFailure = true; // not a refusal specific to that repository
     };
     for (const inst of selection.served) {
@@ -205,7 +208,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     try {
       if (now() < pausedUntil) throw new RateLimited('API', 'calls', pausedUntil);
       // Until an account is served (the App just created, its installation not seen yet), every round looks again.
-      if (!discoveredAt || !served.length || now() - discoveredAt >= DISCOVERY_MS) await discover();
+      if (!discoveredAt || !served.length || now() - discoveredAt >= (discoveryApiFailure ? DISCOVERY_RETRY_MS : DISCOVERY_MS)) await discover();
       for (const entry of catalog.filter((e) => e.status === 'covered')) {
         if (signal?.aborted) break;
         try {
@@ -231,7 +234,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
       isLate({ now: t, crons: e.crons, grace: config.grace, since: e.lastRunAt ?? e.createdAt })).map((e) => `${e.name}: two slots in a row without a run`);
     const stuck = catalog.filter((e) => e.lastError).map((e) => `${e.name}: ${e.lastError}`);
     const lasting = catalog.flatMap((e) => ['problem', 'cancelProblem'].filter((f) => e[f] && t - e[f].since >= HOLD_MS).map((f) => `${e.name}: ${e[f].text}`));
-    const unknown = discoveryErrors.filter((e) => e.streak >= 2).map((e) => `coverage unknown, ${e.text}`);
+    const unknown = discoveryErrors.filter((e) => discoveredAt - e.since >= DISCOVERY_MS).map((e) => `coverage unknown, ${e.text}`);
     report.late = [...behind, ...stuck, ...lasting, ...unknown];
     report.uncovered = catalog.filter((e) => e.status === 'uncovered').map((e) => `${e.name}: ${e.reason}`);
     report.durationMs = now() - t0;

@@ -195,6 +195,24 @@ test('signals: failed rounds are logged, the check fails only once they have las
   assert.equal(at('/log').length, 20 + 30);
 });
 
+test('signals: after a discovery GitHub failed, the next one comes 5 minutes later: short errors far apart raise no alarm', async () => {
+  for (const errors of [[15, 30], [15, 35]]) { // the minutes of the discoveries, every 15 minutes then 5 minutes after an error
+    const w = world([repo('org/a', [wf(10)])]);
+    const t = setup(w);
+    const start = Date.parse('2026-12-11T06:00:00Z');
+    const signals = [];
+    for (let m = 0; m <= 60; m++) {
+      w.time = start + m * 60_000;
+      w.fail = errors.includes(m) ? (_m, p) => (p === '/installation/repositories' ? new Response('{"message":"down"}', { status: 502 }) : undefined) : undefined;
+      const before = t.pings().length;
+      await t.clock.round();
+      signals.push(t.pings().slice(before).find((p) => /\/clock(\/|\?)/.test(p)).replace('/KEY123/clock', '').replace('?create=1', ''));
+    }
+    assert.deepEqual(signals.slice(14, 21), ['', '/log', '/log', '/log', '/log', '/log', ''], 'green again at the next discovery');
+    assert.ok(!signals.includes('/fail'), signals.join(' '));
+  }
+});
+
 test('without CLOCK_HC_PING_KEY nothing is sent to Healthchecks', async () => {
   const t = setup(world([repo('org/a', [wf(10)])]), { hc: false });
   await t.clock.round();
