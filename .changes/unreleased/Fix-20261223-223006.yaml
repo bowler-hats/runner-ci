@@ -1,3 +1,0 @@
-kind: Fix
-body: The clock's main check fails only after 30 minutes of failed rounds in a row; in Healthchecks, set it to a period of 5 minutes and a grace time of 30 minutes, otherwise a short GitHub outage still sends an alert and its recovery.
-time: 2026-12-23T22:30:06.396667398Z

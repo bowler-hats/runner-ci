@@ -1,3 +1,0 @@
-kind: Fix
-body: 'New attachments missed two nights in a row are now both e-mailed: the night after an alert always reports a success, and what was new that night is named by the next alert.'
-time: 2026-12-23T22:58:36.778010647Z
