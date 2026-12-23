@@ -1,3 +1,0 @@
-kind: Feature
-body: The backup also copies each repository's settings and rulesets, and the organization's rulesets with the repositories they apply to, in files the restore test and tools/backup-check.py verify. After the loss of an organization, its rules can be set up again from the copy, and the GitHub App needs no new permission.
-time: 2026-12-23T22:40:42.616171384Z
