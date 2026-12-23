@@ -1,9 +1,10 @@
 // What the backup remembers across restarts, in /data/state.json (mode 600, written whole then renamed): the last pass and
-// restore test (summaries without any repository name), the attachments already reported (hashes only).
+// restore test (summaries without any repository name), the attachments already reported (hashes only), whether the last
+// attachments signal was an alert.
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const EMPTY = () => ({ lastPassDay: null, lastPass: null, lastRestoreMonth: null, lastRestore: null, reported: [] });
+const EMPTY = () => ({ lastPassDay: null, lastPass: null, lastRestoreMonth: null, lastRestore: null, reported: [], attachmentsAlerted: false });
 
 export function loadState(dir) {
   try {

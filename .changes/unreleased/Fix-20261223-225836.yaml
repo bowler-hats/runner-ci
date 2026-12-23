@@ -1,0 +1,3 @@
+kind: Fix
+body: 'New attachments missed two nights in a row now both send an e-mail: Healthchecks writes only when a check changes status, and the second alert reached nobody. The night after an alert always reports a success, and what was new that night is named by the next alert.'
+time: 2026-12-23T22:58:36.778010647Z

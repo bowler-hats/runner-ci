@@ -201,14 +201,48 @@ test('attachments: an alert Healthchecks did not record names them again next ni
   // More names than an alert holds: the first names what fits, the next night the rest, then a success.
   attachments.a = Array.from({ length: 1500 }, (_, i) => `https://github.com/user-attachments/files/${1000 + i}/${'d'.repeat(60)}.pdf`);
   const before = alerts().length;
-  for (let n = 0; n < 4; n++) { x.state.lastPassDay = null; await x.backup.nightly(); }
+  for (let n = 0; n < 6; n++) { x.state.lastPassDay = null; await x.backup.nightly(); }
   const later = alerts().slice(before);
   assert.match(later[0].body, /^1500 new attachment\(s\) not fetched, 1500 in all; \d+ named below, the \d+ others in the next alert/);
   assert.ok(later.every((p) => (p.body ?? '').length < 90_000), 'within what Healthchecks keeps');
   const names = later.filter((p) => p.kind === 'fail').flatMap((p) => p.body.split('\n').filter((l) => l.startsWith('org/a ')));
   assert.equal(names.length, 1500, 'every one named');
   assert.equal(new Set(names).size, 1500, 'none twice');
-  assert.deepEqual(later.map((p) => p.kind), ['fail', 'fail', 'fail', 'ok'], 'then a success');
+  assert.deepEqual(later.map((p) => p.kind), ['fail', 'ok', 'fail', 'ok', 'fail', 'ok'], 'the check goes back up between two alerts: Healthchecks e-mails a change of status only');
+});
+
+test('attachments: new ones two nights in a row: the second is named by the alert of the third night, sent from an up check', async () => {
+  const world = [repo('a')];
+  const file = (n) => `https://github.com/user-attachments/files/${n}/f${n}.pdf`;
+  const attachments = { a: [file(1)] };
+  const x = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world, { attachments }) });
+  const night = async () => { x.state.lastPassDay = null; await x.backup.nightly(); return x.pings().filter((p) => p.slug === 'backup-attachments').at(-1); };
+  assert.equal((await night()).kind, 'fail');
+  attachments.a.push(file(2));
+  const second = await night();
+  assert.equal(second.kind, 'ok');
+  assert.match(second.body, /^1 other new attachment\(s\) not fetched, 2 in all: named in the alert of the next pass/);
+  const third = await night();
+  assert.equal(third.kind, 'fail');
+  assert.match(third.body, /f2\.pdf/);
+  assert.doesNotMatch(third.body, /f1\.pdf/);
+  assert.equal((await night()).kind, 'ok');
+});
+
+test('attachments: a success Healthchecks did not record leaves the check down: the next night sends it again before any alert', async () => {
+  const world = [repo('a')];
+  const file = (n) => `https://github.com/user-attachments/files/${n}/f${n}.pdf`;
+  const attachments = { a: [file(1)] };
+  let refused = false;
+  const x = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world, { attachments }), hcFail: (path) => (refused && path.endsWith('/backup-attachments') ? new Response('', { status: 400 }) : undefined) });
+  const night = async () => { x.state.lastPassDay = null; await x.backup.nightly(); return x.pings().filter((p) => p.slug === 'backup-attachments').at(-1).kind; };
+  assert.equal(await night(), 'fail');
+  attachments.a.push(file(2));
+  refused = true;
+  await night();
+  refused = false;
+  assert.equal(await night(), 'ok', 'still down at Healthchecks: a failure now would send no e-mail');
+  assert.equal(await night(), 'fail');
 });
 
 test('attachments without a Healthchecks key: counted, never remembered as reported, and the log says how to have them named', async () => {
