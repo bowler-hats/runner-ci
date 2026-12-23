@@ -274,12 +274,14 @@ export function createBackup(deps) {
       if (rec) {
         // Compared with what the pass that made this copy checked it against (RECORD): a restore test of the copy, whatever
         // GitHub became since. A repository in the copy that pass did not check (its copy failed that night, or it was removed
-        // from the organization) has its mirror checked by git fsck alone.
+        // from the organization) has its mirror checked by git fsck alone, and its settings if that pass wrote them.
         source += `, compared with what the pass of ${rec.at} checked`;
         const present = copiedNames(root);
+        const listedName = new Map(listed.repos.map((r) => [r.name, r.full_name]));
+        const idOf = (name) => tag(rec.repositories[name]?.fullName ?? listedName.get(name) ?? `${config.org}/${name}`);
         for (const [name, r] of Object.entries(rec.repositories)) {
           const view = fromRecord(r);
-          const id = tag(r.fullName ?? `${config.org}/${name}`);
+          const id = idOf(name);
           if (!present.includes(name)) {
             if (view.heads.size) failed(id, 'not in the restored copy');
             continue;
@@ -289,12 +291,11 @@ export function createBackup(deps) {
           for (const p of verdict.problems) failed(id, p);
         }
         for (const [name, hash] of Object.entries(rec.settings ?? {})) {
-          for (const p of checkConfiguration(join(repoDir(root, name), SETTINGS), hash, 'its settings')) failed(tag(`${config.org}/${name}`), p);
+          for (const p of checkConfiguration(join(repoDir(root, name), SETTINGS), hash, 'its settings')) failed(idOf(name), p);
         }
         for (const p of checkConfiguration(join(root, ORG_RULESETS), rec.organizationRulesets, 'the organization\'s rulesets')) failed(null, p);
-        const listedName = new Map(listed.repos.map((r) => [r.name, r.full_name]));
         for (const name of present.filter((n) => !Object.hasOwn(rec.repositories, n) && existsSync(join(repoDir(root, n), 'repository')))) {
-          for (const p of await checkMirror({ config, outDir: root, name, signal })) failed(tag(listedName.get(name) ?? `${config.org}/${name}`), p);
+          for (const p of await checkMirror({ config, outDir: root, name, signal })) failed(idOf(name), p);
           fsckOnly++;
         }
       } else {
@@ -332,7 +333,7 @@ export function createBackup(deps) {
     persist(state);
     for (const f of failures) log.error(`restore test ${f.repo ?? ''}: ${f.text}`);
     log.info(`restore test ${ok ? 'ok' : 'failed'}: ${checked} repositories checked${fsckOnly ? `, ${fsckOnly} by git fsck alone` : ''}`);
-    const body = `source: ${source}\nrepositories checked (git fsck --full, branches and tags, issues, pull requests, releases and their files, settings and rulesets): ${checked}${fsckOnly ? `\nchecked by git fsck alone (not checked by that pass): ${fsckOnly}` : ''}\n${failures.map((f) => `${f.repo ?? 'test'}: ${f.text}`).join('\n')}`.trim();
+    const body = `source: ${source}\nrepositories checked (git fsck --full, branches and tags, issues, pull requests, releases and their files, settings and rulesets): ${checked}${fsckOnly ? `\nmirror checked by git fsck alone (not checked by that pass): ${fsckOnly}` : ''}\n${failures.map((f) => `${f.repo ?? 'test'}: ${f.text}`).join('\n')}`.trim();
     await pinger.ping(slug, ok, ok ? body : `${failures[0].text}\n${body}`);
     running = null;
     return summary;

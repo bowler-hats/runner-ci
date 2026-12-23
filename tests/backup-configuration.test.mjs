@@ -43,6 +43,37 @@ test('settings: one file per repository, the organization\'s rulesets once each 
   assert.deepEqual(files.map((f) => readFileSync(f, 'utf8')), before, 'a second night without a change writes the same files');
 });
 
+test('settings: every setting named is copied, each merge setting under its own REST name', async () => {
+  const fields = ['description', 'homepage', 'visibility', 'default_branch', 'topics', 'custom_properties', 'archived', 'is_template', 'has_issues', 'has_projects', 'has_wiki', 'has_discussions',
+    'has_pages', 'has_downloads', 'has_pull_requests', 'pull_request_creation_policy', 'allow_forking', 'web_commit_signoff_required', 'security_and_analysis'];
+  const settings = Object.fromEntries(fields.map((k) => [k, `value of ${k}`]));
+  const merge = Object.fromEntries(['mergeCommitAllowed', 'rebaseMergeAllowed', 'autoMergeAllowed', 'allowUpdateBranch', 'deleteBranchOnMerge',
+    'squashMergeCommitTitle', 'squashMergeCommitMessage', 'mergeCommitTitle', 'mergeCommitMessage'].map((k) => [k, k]));
+  const x = night([repo('a', { settings: { ...settings, unnamed: 'left out' }, merge })]);
+  await x.backup.nightly();
+  const a = read(x, 'repositories', 'a', 'settings.json');
+  assert.deepEqual(a.repository, { id: 1, full_name: 'org/a', ...settings });
+  assert.deepEqual(a.merge, {
+    allow_squash_merge: true, allow_merge_commit: 'mergeCommitAllowed', allow_rebase_merge: 'rebaseMergeAllowed', allow_auto_merge: 'autoMergeAllowed',
+    allow_update_branch: 'allowUpdateBranch', delete_branch_on_merge: 'deleteBranchOnMerge', squash_merge_commit_title: 'squashMergeCommitTitle',
+    squash_merge_commit_message: 'squashMergeCommitMessage', merge_commit_title: 'mergeCommitTitle', merge_commit_message: 'mergeCommitMessage',
+  });
+});
+
+test('settings: a refusal on the first night fails and writes nothing; rulesets of either kind already copied are kept when the plan hides them', async () => {
+  const refuse = (message) => (p) => (p === '/repos/org/a/rulesets' ? json(403, { message }) : undefined);
+  const first = night([repo('a')], { fail: refuse('Resource not accessible by integration') });
+  assert.equal((await first.backup.nightly()).ok, false);
+  assert.ok(!existsSync(join(first.outDir, 'repositories', 'a', 'settings.json')));
+  for (const ids of [[5], [11]]) {
+    let broken = null;
+    const x = night([repo('a', { rulesets: ids })], { rulesets: [...ORG_RULES, own], fail: (p) => broken?.(p) });
+    assert.equal((await x.backup.nightly()).ok, true);
+    broken = refuse('Upgrade to GitHub Pro');
+    assert.match((await x.backup.nightly()).failures[0].text, /no longer shown by GitHub, the last copy of them is kept/);
+  }
+});
+
 test('settings: read with the permissions the App already has, GraphQL only when REST does not show the merge settings', async () => {
   assert.deepEqual(PERMISSIONS, { contents: 'read', issues: 'read', pull_requests: 'read', discussions: 'read', metadata: 'read' });
   const repos = [repo('a', { settings: { allow_squash_merge: false, allow_merge_commit: true } })];
@@ -110,15 +141,38 @@ test('settings: a copy that fails does not keep the settings out', async () => {
 test('settings: more rulesets than a page, in whatever order GitHub lists them, and files that cannot be written fail the pass', async () => {
   const many = Array.from({ length: 101 }, (_, i) => ({ ...own, id: i + 1, name: `r${i + 1}` })).reverse();
   const repos = [repo('a', { rulesets: many.map((r) => r.id) })];
-  const x = night(repos, { rulesets: many });
+  const orgMany = [13, 12].map((id) => ({ ...ORG_RULES[0], id: id + 200 }));
+  repos[0].rulesets.push(...orgMany.map((r) => r.id));
+  const x = night(repos, { rulesets: [...many, ...orgMany] });
   assert.equal((await x.backup.nightly()).ok, true);
   assert.deepEqual(read(x, 'repositories', 'a', 'settings.json').rulesets.map((r) => r.id), many.map((r) => r.id).reverse());
+  assert.deepEqual(read(x, 'organization-rulesets.json').rulesets.map((r) => r.id), [212, 213]);
   assert.ok(x.net.calls.filter((c) => /rulesets/.test(c.path)).every((c) => /includes_parents=true/.test(c.query)));
   rmSync(join(x.outDir, 'organization-rulesets.json'));
   mkdirSync(join(x.outDir, 'organization-rulesets.json', 'x'), { recursive: true });
   const s = await x.backup.nightly();
   assert.equal(s.failures.length, 1);
   assert.match(s.failures[0].text, /^the organization's rulesets were not written/);
+});
+
+test('restore test and tools/backup-check.py: a repository known by its settings alone is checked, its folder gone included', async () => {
+  const repos = [repo('a'), repo('late')];
+  const x = night(repos, { copy: (a) => (a.name === 'late' ? { code: 1, out: '' } : fakeCopy(template, repos)(a)) });
+  assert.equal((await x.backup.nightly()).ok, false);
+  const record = read(x, 'checked.json');
+  assert.deepEqual([Object.keys(record.repositories), Object.keys(record.settings).sort()], [['a'], ['a', 'late']]);
+  const python = () => { try { return { code: 0, out: execFileSync('python3', ['tools/backup-check.py', x.outDir], { encoding: 'utf8' }) }; } catch (e) { return { code: e.status, out: e.stdout }; } };
+  const t = await x.backup.restoreTest();
+  assert.deepEqual([t.ok, t.fsckOnly], [true, 0], JSON.stringify(t.failures));
+  let p = python();
+  assert.equal(p.code, 0, p.out);
+  assert.match(p.out, /^ok {3}late \(not in the record: no mirror\)$/m);
+  rmSync(join(x.outDir, 'repositories', 'late'), { recursive: true });
+  assert.deepEqual((await x.backup.restoreTest()).failures.map((f) => f.text), ['its settings missing from the copy']);
+  p = python();
+  assert.equal(p.code, 1, p.out);
+  assert.match(p.out, /^FAIL late \(not in the record: no mirror\): its settings missing from the copy$/m);
+  assert.match(p.out, /^Whole: 1 of 2 repositories/m);
 });
 
 test('restore test and tools/backup-check.py: settings lost or changed after the pass fail; a record made before them still passes', async () => {

@@ -140,16 +140,20 @@ def main(argv):
         copied = sorted(e.name for e in os.scandir(os.path.join(root, 'repositories')) if e.is_dir() and e.name not in repos)
     except OSError:
         copied = []
-    for name in copied:  # in the copy, not checked by that pass (its copy failed that night): the mirror and the settings alone
+    # Not checked by that pass (its copy failed that night): the mirror and the settings alone. One whose settings that pass wrote is
+    # looked for even when its folder is gone.
+    others = sorted(set(copied) | (set(record.get('settings', {})) - set(repos)))
+    for name in others:
         mirror = os.path.join(root, 'repositories', name, 'repository')
-        problems = (check_mirror(mirror) if os.path.isdir(mirror) else []) + check_settings(root, name, record)
+        mirrored = os.path.isdir(mirror)
+        problems = (check_mirror(mirror) if mirrored else []) + check_settings(root, name, record)
         failed += bool(problems)
-        print('%-4s %s (not in the record: git fsck only)%s' % ('FAIL' if problems else 'ok', name,
-                                                                ': ' + '; '.join(problems) if problems else ''))
+        print('%-4s %s (not in the record: %s)%s' % ('FAIL' if problems else 'ok', name, 'git fsck only' if mirrored else 'no mirror',
+                                                     ': ' + '; '.join(problems) if problems else ''))
     rulesets = check_file(os.path.join(root, 'organization-rulesets.json'), record.get('organizationRulesets'), "the organization's rulesets")
     for p in rulesets:
         print('FAIL %s' % p)
-    total = len(repos) + len(copied)
+    total = len(repos) + len(others)
     print(('Whole: %d of %d repositories' % (total - failed, total) if failed else 'Whole: all %d repositories' % total)
           + (', not the organization\'s rulesets.' if rulesets else '.'))
     return 1 if failed or rulesets else 0
