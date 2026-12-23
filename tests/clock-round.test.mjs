@@ -152,13 +152,13 @@ test('signals: success each round, failure when the API fails, late and uncovere
   advance(w, '2026-12-11T05:24:00Z');
   await t.clock.round();
   assert.deepEqual(t.pings(), ['/KEY123/clock?create=1', '/KEY123/clock-late?create=1', '/KEY123/clock-uncovered?create=1']);
-  // The API goes down: 5xx on the runs of the workflow, once retried: /fail (and no late signal: unknown).
+  // The API goes down: 5xx on the runs of the workflow, once retried: a log (and no late signal: unknown).
   w.fail = (m, p) => (p.endsWith('/runs') ? new Response('{"message":"down"}', { status: 500 }) : undefined);
   advance(w, '2026-12-11T05:40:00Z');
   const before = t.calls.length;
   const report = await t.clock.round();
   assert.match(report.failure, /1 API error/);
-  assert.deepEqual(t.calls.slice(before).filter((c) => c.path.startsWith('/KEY123')).map((c) => c.path), ['/KEY123/clock/fail']);
+  assert.deepEqual(t.calls.slice(before).filter((c) => c.path.startsWith('/KEY123')).map((c) => c.path), ['/KEY123/clock/log']);
 });
 
 test('signals: authentication failure (App refused) fails the round', async () => {
@@ -167,7 +167,32 @@ test('signals: authentication failure (App refused) fails the round', async () =
   const t = setup(w);
   const report = await t.clock.round();
   assert.match(report.failure, /HTTP 401/);
-  assert.deepEqual(t.pings(), ['/KEY123/clock/fail?create=1']);
+  assert.deepEqual(t.pings(), ['/KEY123/clock/log?create=1']);
+});
+
+test('signals: failed rounds are logged, the check fails only once they have lasted 30 minutes in a row', async () => {
+  const w = world([], { installations: [] }); // no account served yet: every round reads the installations
+  const t = setup(w);
+  const down = (m, p) => (p === '/app/installations' ? new Response('{"message":"down"}', { status: 500 }) : undefined);
+  const start = Date.parse('2026-12-11T06:00:00Z');
+  const signals = [];
+  const minute = async (m, fail) => {
+    w.time = start + m * 60_000;
+    w.fail = fail ? down : undefined;
+    const before = t.pings().length;
+    await t.clock.round();
+    signals[m] = t.pings().slice(before).find((p) => /\/clock(\/|\?)/.test(p)).replace('/KEY123/clock', '').replace('?create=1', '');
+  };
+  await minute(0, false);
+  for (let m = 1; m <= 20; m++) await minute(m, true);
+  await minute(21, false); // one good round: the count starts again
+  for (let m = 22; m <= 60; m++) await minute(m, true);
+  assert.match(t.lastBody('clock'), /^rounds failing since 2026-12-11T06:22:00\.000Z\n.*HTTP 500/s, 'since when, then the reason');
+  await minute(61, false);
+  const at = (kind) => signals.flatMap((s, m) => (s === kind ? [m] : []));
+  assert.deepEqual(at(''), [0, 21, 61], 'green on every good round, at once');
+  assert.deepEqual(at('/fail'), [52, 53, 54, 55, 56, 57, 58, 59, 60], 'red from 30 minutes after the first failed round of the row');
+  assert.equal(at('/log').length, 20 + 30);
 });
 
 test('without CLOCK_HC_PING_KEY nothing is sent to Healthchecks', async () => {

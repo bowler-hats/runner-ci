@@ -10,7 +10,8 @@ export const DISCOVERY_MS = 15 * 60_000;
 export const HEALTHY_MS = 5 * ROUND_MS + 120_000;
 const MAX_DISPATCH_ATTEMPTS = 6;
 const UNCERTAIN_MS = 2 * 60_000; // after a launch whose outcome is unknown, no new launch before the runs have been read again
-// An error on one workflow (a read that fails, a cancel that fails) is reported once it has lasted as long as two discoveries.
+// An error (a round that fails, a read or a cancel that fails on one workflow) is reported once it has lasted as long as two
+// discoveries: a short GitHub outage mends itself and calls for nothing.
 const HOLD_MS = 2 * DISCOVERY_MS;
 
 export function createClock({ config, app, client, tokens, state, pinger, log, now = Date.now, sleep, persist = (s) => saveState(config.dataDir, s) }) {
@@ -21,6 +22,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
   let discoveryErrors = []; // {where, text, streak}: streak = discoveries in a row where `where` was in error
   let discoveryApiFailure = false;
   let lastRound = null;
+  let failingSince = null; // start of the first of the failed rounds in a row, null after a good one
   const createdAt = now();
   let roundStartedAt = 0;
   let pausedUntil = 0;
@@ -235,6 +237,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     report.durationMs = now() - t0;
     if (signal?.aborted) return report; // stopping: no signal to Healthchecks for a round cut short
     lastRound = report;
+    failingSince = report.failure ? failingSince ?? t0 : null;
     const list = [...report.late, ...report.uncovered.map((u) => `not covered, ${u}`)].join('\n');
     if (list !== reported) { // the names stay out of the status page: they are logged here, when the list changes
       for (const item of list.split('\n').filter(Boolean)) log.warn(`to report: ${item}`);
@@ -243,8 +246,13 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     }
     log.info(`round: ${report.dispatched} dispatched, ${report.cancelled} cancelled, ${report.late.length} late, ${report.uncovered.length} not covered${report.failure ? `, FAILED: ${report.failure}` : ''}`);
     if (pinger.enabled) {
-      await pinger.ping(config.hcSlug, !report.failure, report.failure ?? `${report.dispatched} dispatched, ${report.cancelled} cancelled`);
-      if (!report.failure) {
+      // A failed round is only logged at first ('log' leaves the check as it is): the check fails once the failures have lasted
+      // HOLD_MS, or by its own silence when its period and grace time are shorter than that.
+      if (report.failure) {
+        const since = `rounds failing since ${new Date(failingSince).toISOString()}`;
+        await pinger.ping(config.hcSlug, t - failingSince >= HOLD_MS ? false : 'log', `${since}\n${report.failure}`);
+      } else {
+        await pinger.ping(config.hcSlug, true, `${report.dispatched} dispatched, ${report.cancelled} cancelled`);
         await pinger.ping(`${config.hcSlug}-late`, report.late.length === 0, report.late.join('\n'));
         await pinger.ping(`${config.hcSlug}-uncovered`, report.uncovered.length === 0, report.uncovered.join('\n'));
       }
