@@ -2,6 +2,12 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.9.0 (2026-12-23)
+The backup also copies each repository's settings and rulesets, and the organization's rulesets with the repositories they apply to, in files the restore test and tools/backup-check.py verify. After the loss of an organization, its rules can be set up again from the copy, and the GitHub App needs no new permission.
+
+## v1.8.1 (2026-12-23)
+The runner image moves to the official runner 2.339.1 and the system libraries of Playwright 1.66.1, and the clock and backup images to the rebuilt Node 24 Alpine base. GitHub requires a self-hosted runner to stay recent to receive jobs, and the bases keep their publisher's fixes.
+
 ## v1.8.0 (2026-12-18)
 The runner image ships Xvnc (tigervnc-standalone-server), a virtual screen served over VNC. Checks can drive a browser behind a noVNC page, which the job brings itself.
 
