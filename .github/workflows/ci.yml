@@ -383,7 +383,7 @@ jobs:
     # this repository.
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
     needs: [publish]
-    uses: bowler-hats/.github/.github/workflows/version.yml@a40e9306594433911769f07bc521e42e684b478e # v0.6.1
+    uses: bowler-hats/.github/.github/workflows/version.yml@ea94eec44ea2c02b9211058beae9e82b0d0112c4 # v0.12.3
     with:
       assets: assets
     permissions:
@@ -519,7 +519,7 @@ jobs:
           # The release of that version exists (the job release made it, or an earlier push did): any failure here stops the deployment.
           gh release download "v$v" --repo "$GITHUB_REPOSITORY" --pattern docker-compose.yml --dir release
           node tools/site.mjs _site release/docker-compose.yml
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
 
@@ -547,7 +547,7 @@ jobs:
     # The organization's common check: its tools and configurations come from bowler-hats/.github at the pinned commit,
     # this repository is read as data. Read-only token, no secret.
     if: ${{ github.event_name != 'schedule' }}
-    uses: bowler-hats/.github/.github/workflows/common-check.yml@a40e9306594433911769f07bc521e42e684b478e # v0.6.1
+    uses: bowler-hats/.github/.github/workflows/common-check.yml@ea94eec44ea2c02b9211058beae9e82b0d0112c4 # v0.12.3
     permissions:
       contents: read
 
@@ -555,7 +555,7 @@ jobs:
     # The organization's version check: a pull request that changes a delivered path (tools/pret.conf) carries the release
     # commit written by tools/pret.sh (changie), above the base's version. Read-only token, no secret.
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
-    uses: bowler-hats/.github/.github/workflows/version-check.yml@a40e9306594433911769f07bc521e42e684b478e # v0.6.1
+    uses: bowler-hats/.github/.github/workflows/version-check.yml@ea94eec44ea2c02b9211058beae9e82b0d0112c4 # v0.12.3
     permissions:
       contents: read
 
@@ -603,25 +603,25 @@ jobs:
       # One upload per image: upload-sarif refuses several runs under one category (first weekly scan, 2026-12-07).
       # The steps below run even when an earlier one failed, so that one failure does not hide the other checks.
       - name: Upload the Trivy findings of runner-ci
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: ${{ !cancelled() }}
         with:
           sarif_file: trivy-sarif/runner-ci.sarif
           category: trivy-runner-ci
       - name: Upload the Trivy findings of runner-ci-egress
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: ${{ !cancelled() }}
         with:
           sarif_file: trivy-sarif/runner-ci-egress.sarif
           category: trivy-runner-ci-egress
       - name: Upload the Trivy findings of runner-ci-clock
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: ${{ !cancelled() }}
         with:
           sarif_file: trivy-sarif/runner-ci-clock.sarif
           category: trivy-runner-ci-clock
       - name: Upload the Trivy findings of runner-ci-backup
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: ${{ !cancelled() }}
         with:
           sarif_file: trivy-sarif/runner-ci-backup.sarif
