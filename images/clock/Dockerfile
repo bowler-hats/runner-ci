@@ -1,6 +1,6 @@
 # Clock of the runner-ci stack: launches the scheduled workflows that GitHub's own scheduler dropped (GUIDE.md, section
 # "Clock"). Node only, no npm dependency: nothing to install. Base: version and digest bumped together by Renovate.
-FROM node:24.24.0-alpine3.25@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
+FROM node:24.24.0-alpine3.25@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 # State folder: a named volume mounted here takes this owner on first use.
 RUN mkdir /data && chown node:node /data
 COPY *.mjs /app/

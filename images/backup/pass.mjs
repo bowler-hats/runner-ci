@@ -4,9 +4,10 @@ import { writeFileSync, readFileSync, existsSync, rmSync, renameSync, mkdirSync 
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { listRepositories, apiRefs, apiItems } from './repos.mjs';
-import { backupRun, cleanRemotes, copiedNames, missedAttachments, skippedData, gitFailureText, missingLfs } from './mirror.mjs';
+import { backupRun, cleanRemotes, copiedNames, repoDir, missedAttachments, skippedData, gitFailureText, missingLfs } from './mirror.mjs';
 import { writableProblem } from './folders.mjs';
 import { checkRepository, checkMirror } from './verify.mjs';
+import { SETTINGS, ORG_RULESETS, readConfiguration, writeSettings, writeOrganizationRulesets, checkConfiguration } from './configuration.mjs';
 import { tail } from './proc.mjs';
 import { tag } from './scrub.mjs';
 import { dayOf, ATTEMPTS, RETRY_MS } from './schedule.mjs';
@@ -72,6 +73,7 @@ export function createBackup(deps) {
   }
   const addKept = (total, kept) => { for (const [k, n] of Object.entries(kept ?? {})) total[k] = (total[k] ?? 0) + n; };
   const lfsLine = (n) => (n ? `LFS objects GitHub no longer has (not in the copy either): ${n}` : '');
+  const unreadLine = (unread) => (Object.keys(unread).length ? `settings GitHub does not show to the App: ${Object.entries(unread).map(([k, n]) => `${k} (${n} repositories)`).join(', ')}` : '');
   const keptLine = (kept) => (Object.keys(kept).length ? `kept in the copy, no longer on GitHub: ${Object.entries(kept).map(([k, n]) => `${n} ${k}`).join(', ')}` : '');
 
   async function nightly(signal) {
@@ -87,6 +89,11 @@ export function createBackup(deps) {
     const kept = {};
     let lfsMissing = 0;
     const record = {}; // name -> what its copy was checked against (RECORD)
+    const known = new Map(); // the organization's rulesets read in this pass
+    const inherited = new Map(); // name -> those that apply to it
+    const unread = {}; // what GitHub does not show of the settings -> number of repositories
+    const settings = {}; // name -> hash of the file of its settings, whether its content was copied or not
+    let rulesetsHash;
     await pinger.ping(config.hcSlug, 'start');
     try {
       const unwritable = writableProblem(config.dumpDir);
@@ -103,6 +110,16 @@ export function createBackup(deps) {
       for (const [i, r] of repos.entries()) {
         if (signal?.aborted) throw new Error('stopping');
         const id = tag(r.full_name);
+        // Its settings first: a copy that fails does not keep them out, nor the other way round.
+        try {
+          const read = await readConfiguration({ client, token: await tokens.get(listed.installationId), repo: r, known, outDir });
+          settings[r.name] = writeSettings(outDir, r.name, read.settings);
+          inherited.set(r.name, read.inherited);
+          for (const k of read.settings.notReadable) unread[k] = (unread[k] ?? 0) + 1;
+        } catch (e) {
+          if (signal?.aborted) throw e;
+          fail(id, `settings not copied: ${e.message}`);
+        }
         let done;
         try {
           done = await copy({ org: config.org, name: r.name, appId: app.id, keyPath, installationId: listed.installationId, outDir }, signal);
@@ -130,12 +147,18 @@ export function createBackup(deps) {
         log.info(`copied ${i + 1}/${repos.length}`);
       }
       if (signal?.aborted) throw new Error('stopping');
+      // The organization's rulesets, once each. A repository not read tonight would be missing from their lists: the last file stays.
+      try {
+        if (repos.length && inherited.size === repos.length) rulesetsHash = writeOrganizationRulesets(outDir, inherited);
+      } catch (e) {
+        fail(null, `the organization's rulesets were not written: ${e.message}`);
+      }
       // The record goes in the copy before the off-site copy is made (RECORD). A record that cannot be written fails the pass,
       // never the off-site copy.
       try {
         mkdirSync(outDir, { recursive: true });
         const tmp = join(outDir, `${RECORD}.tmp`);
-        writeFileSync(tmp, `${JSON.stringify({ at: started.toISOString(), repositories: record })}\n`);
+        writeFileSync(tmp, `${JSON.stringify({ at: started.toISOString(), organizationRulesets: rulesetsHash, settings, repositories: record })}\n`);
         renameSync(tmp, join(outDir, RECORD));
       } catch (e) {
         fail(null, `the record of the checks (${RECORD}) was not written: ${e.message}`);
@@ -174,13 +197,13 @@ export function createBackup(deps) {
     const retry = Boolean(state.retryAt);
     const attempt = retry ? (state.attempt ?? 1) + 1 : 1;
     const final = ok || attempt >= attempts;
-    const summary = { at: started.toISOString(), seconds: Math.round((now() - started) / 1000), ok, attempt, repositories: repos.length, failures, offsite: offsiteLine, kept, lfsMissing, attachments: { newlyMissed, missed: missedTotal } };
+    const summary = { at: started.toISOString(), seconds: Math.round((now() - started) / 1000), ok, attempt, repositories: repos.length, failures, offsite: offsiteLine, kept, lfsMissing, unread, attachments: { newlyMissed, missed: missedTotal } };
     if (!retry || !state.lastPassDay) state.lastPassDay = dayOf(started, config.tz);
     state.lastPass = summary;
     state.attempt = attempt;
     state.retryAt = final ? null : new Date(now().getTime() + RETRY_MS).toISOString();
     persist(state);
-    const body = `repositories: ${repos.length}, failed: ${new Set(failures.map((f) => f.repo ?? 'pass')).size}\n${offsiteLine}\n${keptLine(kept)}\n${lfsLine(lfsMissing)}\n${failures.map((f) => `${f.repo ?? 'pass'}: ${f.text}`).join('\n')}`.replace(/\n+/g, '\n').trim();
+    const body = `repositories: ${repos.length}, failed: ${new Set(failures.map((f) => f.repo ?? 'pass')).size}\n${offsiteLine}\n${keptLine(kept)}\n${lfsLine(lfsMissing)}\n${unreadLine(unread)}\n${failures.map((f) => `${f.repo ?? 'pass'}: ${f.text}`).join('\n')}`.replace(/\n+/g, '\n').trim();
     for (const f of failures) log.error(`${f.repo ?? 'pass'}: ${f.text}`);
     if (!final) {
       log.warn(`pass failed (attempt ${attempt} of ${attempts}): tried again at ${state.retryAt}`);
@@ -259,12 +282,14 @@ export function createBackup(deps) {
       if (rec) {
         // Compared with what the pass that made this copy checked it against (RECORD): a restore test of the copy, whatever
         // GitHub became since. A repository in the copy that pass did not check (its copy failed that night, or it was removed
-        // from the organization) has its mirror checked by git fsck alone.
+        // from the organization) has its mirror checked by git fsck alone, and its settings if that pass wrote them.
         source += `, compared with what the pass of ${rec.at} checked`;
         const present = copiedNames(root);
+        const listedName = new Map(listed.repos.map((r) => [r.name, r.full_name]));
+        const idOf = (name) => tag(rec.repositories[name]?.fullName ?? listedName.get(name) ?? `${config.org}/${name}`);
         for (const [name, r] of Object.entries(rec.repositories)) {
           const view = fromRecord(r);
-          const id = tag(r.fullName ?? `${config.org}/${name}`);
+          const id = idOf(name);
           if (!present.includes(name)) {
             if (view.heads.size) failed(id, 'not in the restored copy');
             continue;
@@ -273,9 +298,12 @@ export function createBackup(deps) {
           checked++;
           for (const p of verdict.problems) failed(id, p);
         }
-        const listedName = new Map(listed.repos.map((r) => [r.name, r.full_name]));
-        for (const name of present.filter((n) => !Object.hasOwn(rec.repositories, n))) {
-          for (const p of await checkMirror({ config, outDir: root, name, signal })) failed(tag(listedName.get(name) ?? `${config.org}/${name}`), p);
+        for (const [name, hash] of Object.entries(rec.settings ?? {})) {
+          for (const p of checkConfiguration(join(repoDir(root, name), SETTINGS), hash, 'its settings')) failed(idOf(name), p);
+        }
+        for (const p of checkConfiguration(join(root, ORG_RULESETS), rec.organizationRulesets, 'the organization\'s rulesets')) failed(null, p);
+        for (const name of present.filter((n) => !Object.hasOwn(rec.repositories, n) && existsSync(join(repoDir(root, n), 'repository')))) {
+          for (const p of await checkMirror({ config, outDir: root, name, signal })) failed(idOf(name), p);
           fsckOnly++;
         }
       } else {
@@ -313,7 +341,7 @@ export function createBackup(deps) {
     persist(state);
     for (const f of failures) log.error(`restore test ${f.repo ?? ''}: ${f.text}`);
     log.info(`restore test ${ok ? 'ok' : 'failed'}: ${checked} repositories checked${fsckOnly ? `, ${fsckOnly} by git fsck alone` : ''}`);
-    const body = `source: ${source}\nrepositories checked (git fsck --full, branches and tags, issues, pull requests, releases and their files): ${checked}${fsckOnly ? `\nchecked by git fsck alone (not checked by that pass): ${fsckOnly}` : ''}\n${failures.map((f) => `${f.repo ?? 'test'}: ${f.text}`).join('\n')}`.trim();
+    const body = `source: ${source}\nrepositories checked (git fsck --full, branches and tags, issues, pull requests, releases and their files, settings and rulesets): ${checked}${fsckOnly ? `\nmirror checked by git fsck alone (not checked by that pass): ${fsckOnly}` : ''}\n${failures.map((f) => `${f.repo ?? 'test'}: ${f.text}`).join('\n')}`.trim();
     await pinger.ping(slug, ok, ok ? body : `${failures[0].text}\n${body}`);
     running = null;
     return summary;

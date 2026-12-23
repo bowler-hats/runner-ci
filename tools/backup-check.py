@@ -6,10 +6,12 @@ Usage: python3 backup-check.py <folder>
 
 Same checks as the stack's monthly restore test, against the record the pass wrote in the copy (`github/checked.json`): each
 mirror is sound (git fsck), its branches and tags are those the pass checked, every issue, pull request and release the pass saw
-is there, and every release file has its size; a repository of the record whose folder is not in the copy fails if that pass
-saw anything in it (the stack's own test only fails it when it had branches). Reads only; needs git and Python 3.7 or later, nothing else (no network).
+is there, every release file has its size, and the files of the settings and of the organization's rulesets are the ones the pass
+wrote; a repository of the record whose folder is not in the copy fails if that pass saw anything in it (the stack's own test only
+looks at its branches and its settings). Reads only; needs git and Python 3.7 or later, nothing else (no network).
 Exit 0 when every repository is whole, 1 when one is not, 2 when the folder cannot be checked.
 """
+import hashlib
 import json
 import os
 import re
@@ -44,6 +46,17 @@ def check_mirror(mirror):
                 'and check again' % ', '.join(lost)]
     fsck = git(mirror, 'fsck', '--full', '--no-dangling')
     return [] if fsck.returncode == 0 else ['git fsck failed (%s)' % last_lines(fsck.stdout + fsck.stderr)]
+
+
+def check_file(path, expected, what):
+    if not expected:  # a record made before the settings were copied, or by a pass that could not read them
+        return []
+    try:
+        with open(path, 'rb') as f:
+            found = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return ['%s missing from the copy' % what]
+    return [] if found == expected else ['%s differ from what the pass wrote' % what]
 
 
 def check_repository(root, name, rec):
@@ -90,6 +103,10 @@ def check_repository(root, name, rec):
     return problems
 
 
+def check_settings(root, name, record):
+    return check_file(os.path.join(root, 'repositories', name, 'settings.json'), record.get('settings', {}).get(name), 'its settings')
+
+
 def main(argv):
     if len(argv) != 2:
         print(__doc__.strip().splitlines()[2])
@@ -115,7 +132,7 @@ def main(argv):
     failed = 0
     for name in sorted(repos):
         rec = repos[name]
-        problems = check_repository(root, name, rec)
+        problems = check_repository(root, name, rec) + check_settings(root, name, record)
         failed += bool(problems)
         print('%-4s %s%s' % ('FAIL' if problems else 'ok', rec.get('fullName', name),
                             ': ' + '; '.join(problems) if problems else ''))
@@ -123,15 +140,23 @@ def main(argv):
         copied = sorted(e.name for e in os.scandir(os.path.join(root, 'repositories')) if e.is_dir() and e.name not in repos)
     except OSError:
         copied = []
-    for name in copied:  # in the copy, not checked by that pass (its copy failed that night): the mirror alone
+    # Not checked by that pass (its copy failed that night): the mirror and the settings alone. One whose settings that pass wrote is
+    # looked for even when its folder is gone.
+    others = sorted(set(copied) | (set(record.get('settings', {})) - set(repos)))
+    for name in others:
         mirror = os.path.join(root, 'repositories', name, 'repository')
-        problems = check_mirror(mirror) if os.path.isdir(mirror) else []
+        mirrored = os.path.isdir(mirror)
+        problems = (check_mirror(mirror) if mirrored else []) + check_settings(root, name, record)
         failed += bool(problems)
-        print('%-4s %s (not in the record: git fsck only)%s' % ('FAIL' if problems else 'ok', name,
-                                                                ': ' + '; '.join(problems) if problems else ''))
-    total = len(repos) + len(copied)
-    print('Whole: %d of %d repositories.' % (total - failed, total) if failed else 'Whole: all %d repositories.' % total)
-    return 1 if failed else 0
+        print('%-4s %s (not in the record: %s)%s' % ('FAIL' if problems else 'ok', name, 'git fsck only' if mirrored else 'no mirror',
+                                                     ': ' + '; '.join(problems) if problems else ''))
+    rulesets = check_file(os.path.join(root, 'organization-rulesets.json'), record.get('organizationRulesets'), "the organization's rulesets")
+    for p in rulesets:
+        print('FAIL %s' % p)
+    total = len(repos) + len(others)
+    print(('Whole: %d of %d repositories' % (total - failed, total) if failed else 'Whole: all %d repositories' % total)
+          + (', not the organization\'s rulesets.' if rulesets else '.'))
+    return 1 if failed or rulesets else 0
 
 
 if __name__ == '__main__':
