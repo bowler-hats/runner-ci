@@ -17,7 +17,7 @@ RUN cd /home/runner \
  && for d in externals/node*; do \
       rm -rf "$d/lib/node_modules/npm" "$d/lib/node_modules/corepack" "$d/bin/npm" "$d/bin/npx" "$d/bin/corepack"; done
 
-# Same base as the official image (its images/Dockerfile, read at 2.338.2), without sudo and without the Docker engine.
+# Same base as the official image (its images/Dockerfile, read at 2.339.1), without sudo and without the Docker engine.
 FROM mcr.microsoft.com/dotnet/runtime-deps:8.0-noble@sha256:7745316518f2abec3e133889558c2e8d4b616d3ca138db4c5b8c0914a0af3919
 
 ARG DEBIAN_FRONTEND=noninteractive
