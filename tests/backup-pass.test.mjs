@@ -253,6 +253,7 @@ test('attachments: a success Healthchecks did not record leaves the check down: 
   await night();
   refused = false;
   assert.equal(await night(), 'ok', 'still down at Healthchecks: a failure now would send no e-mail');
+  assert.equal(JSON.parse(x.saved.at(-1)).attachmentsAlerted, false, 'a recorded success is saved: a restart does not delay the next alert by a night');
   assert.equal(await night(), 'fail');
 });
 
