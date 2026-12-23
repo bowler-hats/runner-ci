@@ -2,7 +2,7 @@
 # machine or container reachable from the egress bridge, "neighbor" a job of another repository (runners-2 network).
 services:
   repo-1:
-    image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    image: curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
     entrypoint: ["sleep", "600"]
     stop_grace_period: 0s             # sleep ignores SIGTERM as PID 1: no 10 s wait at the end of the test
     user: "1001:1001"
@@ -14,8 +14,8 @@ services:
     extra_hosts:                      # a public-looking name that resolves to a private address, without depending on a DNS service
       - "private-target.example.com:10.0.0.1"
   lan:
-    image: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+    image: nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
     networks: [egress]
   neighbor:
-    image: nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+    image: nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
     networks: [runners-2]
