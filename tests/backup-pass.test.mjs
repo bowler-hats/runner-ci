@@ -1,9 +1,11 @@
 // The nightly pass and the monthly restore test of the backup, against a fake GitHub, a fake restic and real git mirrors.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, mkdirSync, cpSync, existsSync, readdirSync, chmodSync, rmSync } from 'node:fs';
+import { writeFileSync, readFileSync, mkdirSync, mkdtempSync, cpSync, existsSync, readdirSync, chmodSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setup, tmp, makeMirror, fakeCopy, git, writeItems } from './backup-fake.mjs';
+import { loadState } from '../images/backup/store.mjs';
 import { shortHash } from '../images/backup/scrub.mjs';
 import { nightlyDue, restoreDue } from '../images/backup/schedule.mjs';
 
@@ -193,7 +195,10 @@ test('attachments: an alert Healthchecks did not record names them again next ni
   down = false;
   x.state.lastPassDay = null;
   await x.backup.nightly();
-  assert.deepEqual(alerts().map((p) => p.kind), ['fail', 'fail'], 'named again');
+  assert.deepEqual(alerts().map((p) => p.kind), ['fail', 'ok'], 'the lost answer may hide a recorded alert: a success first');
+  x.state.lastPassDay = null;
+  await x.backup.nightly();
+  assert.deepEqual(alerts().map((p) => p.kind), ['fail', 'ok', 'fail'], 'named again');
   assert.match(alerts().at(-1).body, /x\.pdf/);
   x.state.lastPassDay = null;
   await x.backup.nightly();
@@ -221,7 +226,7 @@ test('attachments: new ones two nights in a row: the second is named by the aler
   attachments.a.push(file(2));
   const second = await night();
   assert.equal(second.kind, 'ok');
-  assert.match(second.body, /^1 other new attachment\(s\) not fetched, 2 in all: named in the alert of the next pass/);
+  assert.match(second.body, /^1 new attachment\(s\) not fetched, 2 in all: named in the alert of the next pass/);
   const third = await night();
   assert.equal(third.kind, 'fail');
   assert.match(third.body, /f2\.pdf/);
@@ -245,13 +250,23 @@ test('attachments: a success Healthchecks did not record leaves the check down: 
   assert.equal(await night(), 'fail');
 });
 
+test('attachments: a state file from before this rule, or an unreadable one: a success comes before any alert', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'state-'));
+  assert.equal(loadState(dir).attachmentsAlerted, false, 'first start');
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ reported: ['x'] }));
+  assert.equal(loadState(dir).attachmentsAlerted, true);
+  assert.deepEqual(loadState(dir).reported, ['x']);
+  writeFileSync(join(dir, 'state.json'), '{');
+  assert.equal(loadState(dir).attachmentsAlerted, true);
+});
+
 test('attachments without a Healthchecks key: counted, never remembered as reported, and the log says how to have them named', async () => {
   const world = [repo('a')];
   const x = setup({ repos: world, env: { BACKUP_HC_PING_KEY: '' }, restic: { repo: true }, copy: fakeCopy(template, world, { attachments: { a: ['https://github.com/user-attachments/files/1/x.pdf'] } }) });
   await x.backup.nightly();
   assert.equal(x.state.reported.length, 0);
   assert.ok(x.lines.some((l) => /no Healthchecks ping key: .* named once BACKUP_HC_PING_KEY is set/.test(l)));
-  assert.ok(!x.lines.some((l) => /named again after the next pass/.test(l)));
+  assert.ok(!x.lines.some((l) => /named again by the next alert/.test(l)));
 });
 
 test('LFS objects GitHub no longer has: counted in the success, not a failure; any other LFS error fails the night', async () => {
