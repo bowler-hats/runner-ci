@@ -187,10 +187,16 @@ test('attachments: an alert Healthchecks did not record names them again next ni
   const world = [repo('a')];
   const attachments = { a: ['https://github.com/user-attachments/files/1/x.pdf'] };
   let down = true;
-  const x = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world, { attachments }), hcFail: (path) => (down && path.endsWith('/backup-attachments/fail') ? new Response('', { status: 400 }) : undefined) });
+  let savedBefore;
+  const x = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world, { attachments }), hcFail: (path) => {
+    if (!down || !path.endsWith('/backup-attachments/fail')) return undefined;
+    savedBefore = JSON.parse(x.saved.at(-1)).attachmentsAlerted;
+    return new Response('', { status: 400 });
+  } });
   const alerts = () => x.pings().filter((p) => p.slug === 'backup-attachments');
   await x.backup.nightly();
   assert.equal(x.state.reported.length, 0, 'not recorded: not remembered as reported');
+  assert.equal(savedBefore, true, 'saved before it is sent: a stop right after changes nothing');
   assert.ok(x.lines.some((l) => /alert was not delivered/.test(l)));
   down = false;
   x.state.lastPassDay = null;
@@ -250,9 +256,9 @@ test('attachments: a success Healthchecks did not record leaves the check down: 
   assert.equal(await night(), 'fail');
 });
 
-test('attachments: a state file from before this rule, or an unreadable one: a success comes before any alert', () => {
+test('attachments: no state file, one from before this rule, or an unreadable one: a success comes before any alert', () => {
   const dir = mkdtempSync(join(tmpdir(), 'state-'));
-  assert.equal(loadState(dir).attachmentsAlerted, false, 'first start');
+  assert.equal(loadState(dir).attachmentsAlerted, true, 'first start');
   writeFileSync(join(dir, 'state.json'), JSON.stringify({ reported: ['x'] }));
   assert.equal(loadState(dir).attachmentsAlerted, true);
   assert.deepEqual(loadState(dir).reported, ['x']);

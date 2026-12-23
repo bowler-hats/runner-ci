@@ -4,16 +4,16 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const EMPTY = () => ({ lastPassDay: null, lastPass: null, lastRestoreMonth: null, lastRestore: null, reported: [], attachmentsAlerted: false });
+// attachmentsAlerted starts true: until a success is recorded, nothing says the check is up, and a failure on a check already down
+// sends no e-mail. The first alert of a new stack comes one night later.
+const EMPTY = () => ({ lastPassDay: null, lastPass: null, lastRestoreMonth: null, lastRestore: null, reported: [], attachmentsAlerted: true });
 
 export function loadState(dir) {
   try {
     const s = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8'));
-    if (s && typeof s === 'object' && Array.isArray(s.reported)) return { ...EMPTY(), attachmentsAlerted: true, ...s }; // written before this field: unknown, so a success comes first
-  } catch (e) {
-    if (e?.code === 'ENOENT') return EMPTY(); // first start
-  }
-  return { ...EMPTY(), attachmentsAlerted: true }; // unreadable: an attachment already reported is reported once more at worst
+    if (s && typeof s === 'object' && Array.isArray(s.reported)) return { ...EMPTY(), ...s };
+  } catch { /* first start, or unreadable: start empty (an attachment already reported is reported once more at worst) */ }
+  return EMPTY();
 }
 
 export function saveState(dir, state) {
