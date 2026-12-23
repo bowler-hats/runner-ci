@@ -1,9 +1,12 @@
 // What the backup remembers across restarts, in /data/state.json (mode 600, written whole then renamed): the last pass and
-// restore test (summaries without any repository name), the attachments already reported (hashes only).
+// restore test (summaries without any repository name), the attachments already reported (hashes only), whether an
+// attachments alert was sent since the last success.
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const EMPTY = () => ({ lastPassDay: null, lastPass: null, lastRestoreMonth: null, lastRestore: null, reported: [] });
+// attachmentsAlerted starts true: until a success is recorded, nothing says the check is up, and a failure on a check already down
+// sends no e-mail. The first alert of a new stack comes one night later.
+const EMPTY = () => ({ lastPassDay: null, lastPass: null, lastRestoreMonth: null, lastRestore: null, reported: [], attachmentsAlerted: true });
 
 export function loadState(dir) {
   try {

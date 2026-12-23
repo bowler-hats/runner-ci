@@ -7,10 +7,14 @@ import { saveState } from './state.mjs';
 
 export const ROUND_MS = 60_000;
 export const DISCOVERY_MS = 15 * 60_000;
+// After a discovery the API failed, the next one comes sooner: until it succeeds every round counts as failed, long after GitHub
+// is back.
+export const DISCOVERY_RETRY_MS = 5 * 60_000;
 export const HEALTHY_MS = 5 * ROUND_MS + 120_000;
 const MAX_DISPATCH_ATTEMPTS = 6;
 const UNCERTAIN_MS = 2 * 60_000; // after a launch whose outcome is unknown, no new launch before the runs have been read again
-// An error on one workflow (a read that fails, a cancel that fails) is reported once it has lasted as long as two discoveries.
+// An error (a round that fails, a read or a cancel that fails on one workflow) is reported once it has lasted as long as two
+// discoveries: a short GitHub outage mends itself and calls for nothing.
 const HOLD_MS = 2 * DISCOVERY_MS;
 
 export function createClock({ config, app, client, tokens, state, pinger, log, now = Date.now, sleep, persist = (s) => saveState(config.dataDir, s) }) {
@@ -18,9 +22,10 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
   let discoveredAt = 0;
   let served = [];
   let ignored = [];
-  let discoveryErrors = []; // {where, text, streak}: streak = discoveries in a row where `where` was in error
+  let discoveryErrors = []; // {where, text, since}: since = the first of the discoveries in a row where `where` was in error
   let discoveryApiFailure = false;
   let lastRound = null;
+  let failingSince = null; // start of the first of the failed rounds in a row, null after a good one
   const createdAt = now();
   let roundStartedAt = 0;
   let pausedUntil = 0;
@@ -53,7 +58,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     const errors = [];
     let apiFailure = false;
     const note = (e, where) => {
-      errors.push({ where, text: `${where}: ${e.message}`, streak: (discoveryErrors.find((x) => x.where === where)?.streak ?? 0) + 1 });
+      errors.push({ where, text: `${where}: ${e.message}`, since: discoveryErrors.find((x) => x.where === where)?.since ?? now() });
       if (!(e instanceof HttpError) || e.status >= 500 || e.status === 401) apiFailure = true; // not a refusal specific to that repository
     };
     for (const inst of selection.served) {
@@ -203,7 +208,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     try {
       if (now() < pausedUntil) throw new RateLimited('API', 'calls', pausedUntil);
       // Until an account is served (the App just created, its installation not seen yet), every round looks again.
-      if (!discoveredAt || !served.length || now() - discoveredAt >= DISCOVERY_MS) await discover();
+      if (!discoveredAt || !served.length || now() - discoveredAt >= (discoveryApiFailure ? DISCOVERY_RETRY_MS : DISCOVERY_MS)) await discover();
       for (const entry of catalog.filter((e) => e.status === 'covered')) {
         if (signal?.aborted) break;
         try {
@@ -229,12 +234,13 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
       isLate({ now: t, crons: e.crons, grace: config.grace, since: e.lastRunAt ?? e.createdAt })).map((e) => `${e.name}: two slots in a row without a run`);
     const stuck = catalog.filter((e) => e.lastError).map((e) => `${e.name}: ${e.lastError}`);
     const lasting = catalog.flatMap((e) => ['problem', 'cancelProblem'].filter((f) => e[f] && t - e[f].since >= HOLD_MS).map((f) => `${e.name}: ${e[f].text}`));
-    const unknown = discoveryErrors.filter((e) => e.streak >= 2).map((e) => `coverage unknown, ${e.text}`);
+    const unknown = discoveryErrors.filter((e) => discoveredAt - e.since >= DISCOVERY_MS).map((e) => `coverage unknown, ${e.text}`);
     report.late = [...behind, ...stuck, ...lasting, ...unknown];
     report.uncovered = catalog.filter((e) => e.status === 'uncovered').map((e) => `${e.name}: ${e.reason}`);
     report.durationMs = now() - t0;
     if (signal?.aborted) return report; // stopping: no signal to Healthchecks for a round cut short
     lastRound = report;
+    failingSince = report.failure ? failingSince ?? t0 : null;
     const list = [...report.late, ...report.uncovered.map((u) => `not covered, ${u}`)].join('\n');
     if (list !== reported) { // the names stay out of the status page: they are logged here, when the list changes
       for (const item of list.split('\n').filter(Boolean)) log.warn(`to report: ${item}`);
@@ -243,8 +249,13 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     }
     log.info(`round: ${report.dispatched} dispatched, ${report.cancelled} cancelled, ${report.late.length} late, ${report.uncovered.length} not covered${report.failure ? `, FAILED: ${report.failure}` : ''}`);
     if (pinger.enabled) {
-      await pinger.ping(config.hcSlug, !report.failure, report.failure ?? `${report.dispatched} dispatched, ${report.cancelled} cancelled`);
-      if (!report.failure) {
+      // A failed round is only logged at first ('log' leaves the check as it is): the check fails once the failures have lasted
+      // HOLD_MS, or by its own silence when its period and grace time are shorter than that.
+      if (report.failure) {
+        const since = `rounds failing since ${new Date(failingSince).toISOString()}`;
+        await pinger.ping(config.hcSlug, t - failingSince >= HOLD_MS ? false : 'log', `${since}\n${report.failure}`);
+      } else {
+        await pinger.ping(config.hcSlug, true, `${report.dispatched} dispatched, ${report.cancelled} cancelled`);
         await pinger.ping(`${config.hcSlug}-late`, report.late.length === 0, report.late.join('\n'));
         await pinger.ping(`${config.hcSlug}-uncovered`, report.uncovered.length === 0, report.uncovered.join('\n'));
       }

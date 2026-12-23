@@ -43,7 +43,7 @@ test('guide: time zones (the rule of GitHub, and the written choice for a double
 
 test('guide (M-a, M-b): a fourth step sets the clock check once, after the first round; the install address takes the slug', () => {
   assert.match(section, /^4\. \*\*Healthchecks, once \(if you set `CLOCK_HC_PING_KEY`\)\.\*\* The `clock` check does not exist before the clock's first signal: after the first round/m);
-  assert.match(section, /set its period and grace time \(for example 3 minutes and 5 minutes/);
+  assert.match(section, /set its period and grace time \(for example 5 minutes and 30 minutes/);
   assert.match(section, /apps\/<slug>\/installations\/new/);
   assert.doesNotMatch(section, /apps\/<App name>/);
   assert.match(section, /the clock's page sends you there by itself/);

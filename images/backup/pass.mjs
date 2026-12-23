@@ -214,11 +214,18 @@ export function createBackup(deps) {
     log.info(`pass ${ok ? 'ok' : 'failed'}: ${repos.length} repositories in ${summary.seconds} s`);
     await pinger.ping(config.hcSlug, ok, ok ? body : `${failures[0].text}\n${body}`);
     // One failure signal per new missed attachment, naming the repository, the item and the link (a private Healthchecks
-    // e-mail: keep a copy of each file elsewhere); then a success once nothing new is missing. The logs only count them.
+    // e-mail: keep a copy of each file elsewhere); then a success the next night. The logs only count them.
     // An attachment is remembered as reported only once Healthchecks recorded the alert that names it, and an alert names as
-    // many as its body holds (ATTACHMENT_BODY): the others are named by the next night's alert.
+    // many as its body holds (ATTACHMENT_BODY): the others are named by the next alert.
     const att = `${config.hcSlug}-attachments`;
-    if (!scanned) await pinger.ping(att, true, 'the copy was not read tonight (the pass failed before): a missed attachment is reported after the next good pass');
+    // Healthchecks e-mails a change of status only: a second failure in a row would reach nobody. The night after an alert, the
+    // check goes back up, and what is new that night is named by the next alert, once Healthchecks recorded that success. An
+    // alert whose answer was lost may have been recorded: the same rule applies to it.
+    const success = async (text) => {
+      if (await pinger.ping(att, true, text) && state.attachmentsAlerted) { state.attachmentsAlerted = false; persist(state); }
+    };
+    if (!scanned) await success('the copy was not read tonight (the pass failed before): a missed attachment is reported after the next good pass');
+    else if (newlyMissed && state.attachmentsAlerted) await success(`${newlyMissed} new attachment(s) not fetched, ${missedTotal} in all: named in the alert of the next pass`);
     else if (newlyMissed) {
       const named = [];
       let size = 0;
@@ -229,13 +236,14 @@ export function createBackup(deps) {
       }
       const later = newlyMissed - named.length;
       log.warn(`${newlyMissed} new attachment(s) not fetched: ${named.length} named in the ${att} alert${later ? `, ${later} in a later one` : ''}`);
+      if (pinger.enabled) { state.attachmentsAlerted = true; persist(state); }
       const delivered = await pinger.ping(att, false, `${newlyMissed} new attachment(s) not fetched, ${missedTotal} in all${later ? `; ${named.length} named below, the ${later} others in the next alert` : ''}. An App token cannot fetch documents and videos attached in a private repository: keep a copy of each one elsewhere (GUIDE.md, section Backup).\n${named.map((m) => m.label).join('\n')}`, { names: true });
       if (delivered) {
         state.reported = [...new Set([...state.reported, ...named.map((m) => m.hash)])];
         persist(state);
-      } else if (pinger.enabled) log.warn(`the ${att} alert was not delivered: its attachments are named again after the next pass`);
+      } else if (pinger.enabled) log.warn(`the ${att} alert was not delivered: its attachments are named again by the next alert, in two nights`);
       else log.warn(`no Healthchecks ping key: the new attachments are counted on the status page, named once BACKUP_HC_PING_KEY is set`);
-    } else await pinger.ping(att, true, `no new attachment missed, ${missedTotal} known`);
+    } else await success(`no new attachment missed, ${missedTotal} known`);
     running = null;
     return summary;
   }

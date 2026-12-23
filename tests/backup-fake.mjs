@@ -134,14 +134,15 @@ export function setup({ env = {}, repos, restic = {}, copy, installed = true, fa
   const app = { id: 42, slug: 'org-backup', pem: KEYS.privateKey };
   const fr = fakeRestic({ ...restic, dumpDir: dump });
   const offsite = createOffsite({ config, extraEnv: { RESTIC_REPOSITORY: config.resticRepository ?? '', RESTIC_PASSWORD: 'correct horse battery' }, exec: fr.exec });
-  const state = loadState(data);
+  const state = { ...loadState(data), attachmentsAlerted: false }; // an earlier night left the check up
+  const saved = []; // what a restart would find
   let backup;
   const scrub = createScrubber({ secrets: config.secrets, names: () => backup?.knownNames() ?? [] });
   const pinger = createPinger({ key: config.hcKey, fetch: net.fetch, sleep, log });
   const scrubbed = namedPinger(pinger, scrub, createScrubber({ secrets: config.secrets })); // the stack's own (entry.mjs)
-  backup = createBackup({ config, app, client, tokens: createTokens({ client, app }), state, persist: () => {}, pinger: scrubbed, log, scrub, offsite, copy, attempts, ...(clock ? { now: clock } : {}) });
+  backup = createBackup({ config, app, client, tokens: createTokens({ client, app }), state, persist: (s) => saved.push(JSON.stringify(s)), pinger: scrubbed, log, scrub, offsite, copy, attempts, ...(clock ? { now: clock } : {}) });
   const pings = () => net.calls.filter((c) => c.host === 'hc-ping.com').map((c) => ({ slug: c.path.split('/')[2], kind: c.path.match(/\/(fail|start|log)$/)?.[1] ?? 'ok', body: c.body }));
-  return { config, data, dump, state, backup, net, lines, pings, restic: fr, outDir: join(dump, 'github') };
+  return { config, data, dump, state, backup, net, lines, pings, saved, restic: fr, outDir: join(dump, 'github') };
 }
 
 // The mirror a run leaves: the template, whatever an earlier night left (git writes its objects read-only: a copy over them fails
