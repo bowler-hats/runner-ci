@@ -2,6 +2,10 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.9.1 (2026-12-23)
+The clock's main check fails only once its rounds have failed for 30 minutes in a row, and a discovery that GitHub failed is made again after 5 minutes instead of 15. In Healthchecks, set the clock check to a period of 5 minutes and a grace time of 30 minutes, otherwise a short GitHub outage still sends an alert and its recovery.
+New attachments missed two nights in a row now both send an e-mail: Healthchecks writes only when a check changes status, and the second alert reached nobody. The night after an alert always reports a success, and what was new that night is named by the next alert.
+
 ## v1.9.0 (2026-12-23)
 The backup also copies each repository's settings and rulesets, and the organization's rulesets with the repositories they apply to, in files the restore test and tools/backup-check.py verify. After the loss of an organization, its rules can be set up again from the copy, and the GitHub App needs no new permission.
 
