@@ -1,4 +1,4 @@
-# runner-ci 1.8.0, as deployed
+# runner-ci 1.8.1, as deployed
 
 Written by the CI of this repository after each release. Three Dockhand stacks follow this branch (GUIDE.md): the runners, at the
 root (`docker-compose.yml` pins both images by version and digest, `.env.example` holds every variable at its recommended
