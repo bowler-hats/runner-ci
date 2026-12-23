@@ -6,10 +6,11 @@ Usage: python3 backup-check.py <folder>
 
 Same checks as the stack's monthly restore test, against the record the pass wrote in the copy (`github/checked.json`): each
 mirror is sound (git fsck), its branches and tags are those the pass checked, every issue, pull request and release the pass saw
-is there, and every release file has its size; a repository of the record whose folder is not in the copy fails if that pass
+is there, every release file has its size, and the files of its settings and of the organization's rulesets are the ones the pass wrote; a repository of the record whose folder is not in the copy fails if that pass
 saw anything in it (the stack's own test only fails it when it had branches). Reads only; needs git and Python 3.7 or later, nothing else (no network).
 Exit 0 when every repository is whole, 1 when one is not, 2 when the folder cannot be checked.
 """
+import hashlib
 import json
 import os
 import re
@@ -46,6 +47,17 @@ def check_mirror(mirror):
     return [] if fsck.returncode == 0 else ['git fsck failed (%s)' % last_lines(fsck.stdout + fsck.stderr)]
 
 
+def check_file(path, expected, what):
+    if not expected:  # a record made before the settings were copied
+        return []
+    try:
+        with open(path, 'rb') as f:
+            found = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return ['%s missing from the copy' % what]
+    return [] if found == expected else ['%s differ from what the pass wrote' % what]
+
+
 def check_repository(root, name, rec):
     problems = []
     repo = os.path.join(root, 'repositories', name)
@@ -53,7 +65,7 @@ def check_repository(root, name, rec):
     expected = {ref: sha for ref, sha in list(rec.get('heads', [])) + list(rec.get('tags', []))
                 if ref.startswith('refs/heads/') or ref.startswith('refs/tags/')}
     if not os.path.isdir(repo):
-        seen = expected or any(rec.get(k) for k in ('issues', 'pulls', 'releases', 'assets'))
+        seen = expected or any(rec.get(k) for k in ('issues', 'pulls', 'releases', 'assets', 'settings'))
         return ['not in the restored copy'] if seen else []
     if not os.path.isdir(mirror):
         if expected:
@@ -87,6 +99,7 @@ def check_repository(root, name, rec):
         problems.append('%d release file(s) missing from the copy' % absent)
     if wrong:
         problems.append('%d release file(s) of the wrong size' % wrong)
+    problems += check_file(os.path.join(repo, 'settings.json'), rec.get('settings'), 'its settings')
     return problems
 
 
@@ -129,9 +142,13 @@ def main(argv):
         failed += bool(problems)
         print('%-4s %s (not in the record: git fsck only)%s' % ('FAIL' if problems else 'ok', name,
                                                                 ': ' + '; '.join(problems) if problems else ''))
+    rulesets = check_file(os.path.join(root, 'organization-rulesets.json'), record.get('organizationRulesets'), "the organization's rulesets")
+    for p in rulesets:
+        print('FAIL %s' % p)
     total = len(repos) + len(copied)
-    print('Whole: %d of %d repositories.' % (total - failed, total) if failed else 'Whole: all %d repositories.' % total)
-    return 1 if failed else 0
+    print(('Whole: %d of %d repositories' % (total - failed, total) if failed else 'Whole: all %d repositories' % total)
+          + (', not the organization\'s rulesets.' if rulesets else '.'))
+    return 1 if failed or rulesets else 0
 
 
 if __name__ == '__main__':

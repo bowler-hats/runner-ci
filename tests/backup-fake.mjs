@@ -43,10 +43,13 @@ const page = (u, list) => {
   return list.slice((n - 1) * per, n * per);
 };
 
+export const ORG_RULES = [{ id: 11, name: 'pr-required', target: 'branch', source_type: 'Organization', source: 'org', enforcement: 'active', conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: [] } }, rules: [{ type: 'pull_request', parameters: { allowed_merge_methods: ['squash'] } }] }];
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 
 // world: { repos: [{ name, issues, pulls, releases, refs, has_issues?, assets? }], installed: true, fail?: (path) => Response|undefined,
 // hcFail?: (path) => Response|undefined (a Healthchecks answer other than 200) }
+// A repository's `settings` (its own fields over a plain answer), `merge` (its merge settings; false: GitHub does not show them) and
+// `rulesets` (ids of world.rulesets; every one of the organization's by default) feed the copy of the configuration.
 // The repository list is paged by the page and per_page the caller asks for.
 export function fakeFetch(world) {
   const calls = [];
@@ -78,6 +81,24 @@ export function fakeFetch(world) {
       if (m[2] === 'pulls') return json(200, page(u, it.pulls.map((number) => ({ number }))));
       return json(200, page(u, it.releases.map((tag_name) => ({ tag_name, assets: (r.assets ?? []).filter((a) => a.release === tag_name).map(({ name, size }) => ({ name, size })) }))));
     }
+    m = path.match(/^\/repos\/org\/([^/]+)$/);
+    if (m) {
+      const r = world.repos.find((x) => x.name === m[1]);
+      return json(200, { id: 1, name: r.name, full_name: `org/${r.name}`, visibility: 'private', default_branch: 'main', topics: [], has_issues: r.has_issues ?? true, pushed_at: new Date().toISOString(), stargazers_count: 3, temp_clone_token: 'CLONETOKENCLONETOKEN', ...r.settings });
+    }
+    m = path.match(/^\/repos\/org\/([^/]+)\/rulesets(?:\/(\d+))?$/);
+    if (m) {
+      const r = world.repos.find((x) => x.name === m[1]);
+      const all = (world.rulesets ?? ORG_RULES).filter((s) => (r.rulesets ? r.rulesets.includes(s.id) : s.source_type === 'Organization'));
+      if (!m[2]) return json(200, page(u, all.map(({ id, name, source_type }) => ({ id, name, source_type }))));
+      const one = all.find((s) => s.id === Number(m[2]));
+      return one ? json(200, { ...one, _links: { self: { href: url } }, node_id: 'N', current_user_can_bypass: 'never' }) : json(404, { message: 'Not Found' });
+    }
+    if (path === '/graphql') {
+      const r = world.repos.find((x) => x.name === JSON.parse(init.body).variables.name);
+      if (r.merge === false) return json(200, { data: { repository: null }, errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] });
+      return json(200, { data: { repository: { squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: false, autoMergeAllowed: false, allowUpdateBranch: true, deleteBranchOnMerge: true, squashMergeCommitTitle: 'PR_TITLE', squashMergeCommitMessage: 'BLANK', mergeCommitTitle: 'MERGE_MESSAGE', mergeCommitMessage: 'PR_TITLE', ...r.merge } } });
+    }
     return json(404, { message: `unrouted ${path}` });
   };
   return { fetch, calls };
@@ -101,11 +122,11 @@ export function fakeRestic(state) {
 
 // Everything a test needs: a backup instance on temporary data and dump folders.
 // attempts: 1 by default, so that a failing pass reports at once; the retry has its own test.
-export function setup({ env = {}, repos, restic = {}, copy, installed = true, fail, hcFail, attempts = 1, clock } = {}) {
+export function setup({ env = {}, repos, restic = {}, copy, installed = true, fail, hcFail, attempts = 1, clock, rulesets } = {}) {
   const data = tmp('backup-data-');
   const dump = tmp('backup-dump-');
   const config = readConfig({ BACKUP_ORG: 'org', RESTIC_REPOSITORY: '/restic', RESTIC_PASSWORD: 'correct horse battery', BACKUP_HC_PING_KEY: 'ping-ping-ping', ...env, BACKUP_DATA_DIR: data, BACKUP_DUMP_PATH: dump });
-  const world = { repos, installed, fail, hcFail };
+  const world = { repos, installed, fail, hcFail, rulesets };
   const net = fakeFetch(world);
   const sleep = async () => {};
   const lines = [];
