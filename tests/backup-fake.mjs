@@ -48,7 +48,7 @@ const json = (status, body, headers = {}) => new Response(JSON.stringify(body), 
 
 // world: { repos: [{ name, issues, pulls, releases, refs, has_issues?, assets? }], installed: true, fail?: (path) => Response|undefined,
 // hcFail?: (path) => Response|undefined (a Healthchecks answer other than 200) }
-// A repository's `settings` (its own fields over a plain answer), `merge` (its merge settings; false: GitHub does not show them) and
+// A repository's `settings` (its own fields over a plain answer), `merge` (its merge settings) and
 // `rulesets` (ids of world.rulesets; every one of the organization's by default) feed the copy of the configuration.
 // The repository list is paged by the page and per_page the caller asks for.
 export function fakeFetch(world) {
@@ -96,7 +96,6 @@ export function fakeFetch(world) {
     }
     if (path === '/graphql') {
       const r = world.repos.find((x) => x.name === JSON.parse(init.body).variables.name);
-      if (r.merge === false) return json(200, { data: { repository: null }, errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] });
       return json(200, { data: { repository: { squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: false, autoMergeAllowed: false, allowUpdateBranch: true, deleteBranchOnMerge: true, squashMergeCommitTitle: 'PR_TITLE', squashMergeCommitMessage: 'BLANK', mergeCommitTitle: 'MERGE_MESSAGE', mergeCommitMessage: 'PR_TITLE', ...r.merge } } });
     }
     return json(404, { message: `unrouted ${path}` });

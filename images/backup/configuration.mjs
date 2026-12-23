@@ -1,6 +1,7 @@
 // The configuration of the repositories, copied beside their content: each repository's settings and rulesets, and the
-// organization's rulesets with the repositories they apply to. Read with "Metadata: read" alone, which the App already has: what
-// GitHub does not show to such a token is written as such in the copy (`notReadable`), never left out in silence.
+// organization's rulesets with the repositories they apply to. Read with the permissions the App already has: what GitHub does not
+// show to its token is written as such in the copy (`notReadable`), never left out in silence.
+// A read GitHub refuses fails the pass, and the last good file stays; one exception, a private repository of a free plan (below).
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -12,7 +13,7 @@ export const ORG_RULESETS = 'organization-rulesets.json'; // at the top of the c
 
 // The settings kept from GitHub's answer, named one by one: the rest is addresses, counters and dates that change every night, and
 // `temp_clone_token`, a credential.
-const FIELDS = ['full_name', 'description', 'homepage', 'visibility', 'default_branch', 'topics', 'custom_properties', 'archived', 'is_template',
+const FIELDS = ['id', 'full_name', 'description', 'homepage', 'visibility', 'default_branch', 'topics', 'custom_properties', 'archived', 'is_template',
   'has_issues', 'has_projects', 'has_wiki', 'has_discussions', 'has_pages', 'has_downloads', 'has_pull_requests', 'pull_request_creation_policy',
   'allow_forking', 'web_commit_signoff_required', 'security_and_analysis'];
 // The merge settings, by their REST name (the one that sets them back), with their GraphQL name: REST shows them only to a token that
@@ -29,38 +30,42 @@ const pick = (from, keys) => Object.fromEntries(keys.filter((k) => from[k] !== u
 async function mergeSettings({ client, token, repo, data }) {
   if (typeof data.allow_squash_merge === 'boolean') return pick(data, Object.keys(MERGE));
   const [owner, name] = repo.full_name.split('/');
-  let answer;
-  try {
-    ({ data: answer } = await client.request('POST', '/graphql', { token, body: { query: QUERY, variables: { owner, name } } }));
-  } catch (e) {
-    if (e instanceof HttpError && e.status === 403) return null; // refused to this token
-    throw e;
-  }
+  const { data: answer } = await client.request('POST', '/graphql', { token, body: { query: QUERY, variables: { owner, name } } });
   const seen = answer?.data?.repository;
   if (seen && typeof seen.squashMergeAllowed === 'boolean') return Object.fromEntries(Object.entries(MERGE).map(([rest, graphql]) => [rest, seen[graphql]]));
-  if (answer?.errors?.some((e) => e.type === 'FORBIDDEN')) return null;
   throw new Error(`POST /graphql: no merge settings in the answer${answer?.errors?.[0]?.type ? ` (${answer.errors[0].type})` : ''}`);
 }
 
-// A ruleset as GitHub gives it, without its addresses and what depends on who asks.
+// A ruleset as GitHub gives it, without its addresses and what depends on who asks. Who may bypass it is shown only to who can edit
+// it, and how one of the organization chooses its repositories (name, id or property) not at all here: the copy lists them instead.
 function cleanRuleset({ _links, node_id, current_user_can_bypass, ...ruleset }) {
-  return ruleset.bypass_actors === undefined ? { ...ruleset, notReadable: ['bypass_actors'] } : ruleset;
+  const notReadable = [];
+  if (ruleset.bypass_actors === undefined) notReadable.push('bypass_actors');
+  if (ruleset.source_type !== 'Repository' && !Object.keys(ruleset.conditions ?? {}).some((k) => k.startsWith('repository_'))) notReadable.push('repository targeting');
+  return notReadable.length ? { ...ruleset, notReadable } : ruleset;
+}
+
+// What the last copy of a repository's settings holds (null: none).
+function lastSettings(outDir, name) {
+  try { return JSON.parse(readFileSync(join(repoDir(outDir, name), SETTINGS), 'utf8')); } catch { return null; }
 }
 
 // The configuration of one repository: { settings (what its file holds), inherited (the rulesets of the organization that apply to
-// it) }. `known`: Map id -> ruleset, those of the organization already read in this pass (each one is read once).
-export async function readConfiguration({ client, token, repo, known }) {
+// it, null when GitHub does not show them) }. `known`: Map id -> ruleset, those of the organization already read in this pass (each one is read once).
+export async function readConfiguration({ client, token, repo, known, outDir }) {
   const base = `/repos/${repo.full_name}`;
   const { data } = await client.request('GET', base, { token });
-  const notReadable = [];
   const merge = await mergeSettings({ client, token, repo, data });
-  if (!merge) notReadable.push('merge settings');
+  const notReadable = data.security_and_analysis === undefined ? ['security_and_analysis'] : [];
   let list = [];
   try {
     list = await client.paginate(`${base}/rulesets?includes_parents=true`, { token });
   } catch (e) {
-    // A private repository of a free plan has no rulesets: GitHub answers 403 "Upgrade to ...".
+    // A private repository of a free plan has no rulesets: GitHub answers 403 "Upgrade to ...". Rulesets already copied (the plan
+    // changed since) are never replaced by nothing: the pass fails until their file is moved away.
     if (!(e instanceof HttpError && e.status === 403 && /upgrade to/i.test(e.message))) throw e;
+    const last = lastSettings(outDir, repo.name);
+    if (last?.rulesets?.length || last?.organizationRulesets?.length) throw new Error(`rulesets no longer shown by GitHub, the last copy of them is kept (${SETTINGS}, to move away once the change is wanted): ${e.message}`);
     notReadable.push('rulesets');
   }
   const own = [];
@@ -74,6 +79,7 @@ export async function readConfiguration({ client, token, repo, known }) {
     }
     (ofRepository ? own : inherited).push(ruleset);
   }
+  for (const what of [...own, ...inherited].flatMap((r) => r.notReadable ?? [])) if (!notReadable.includes(what)) notReadable.push(what);
   return {
     settings: {
       repository: pick(data, FIELDS),
@@ -82,7 +88,7 @@ export async function readConfiguration({ client, token, repo, known }) {
       organizationRulesets: inherited.map(({ id, name }) => ({ id, name })).sort((a, b) => a.id - b.id),
       notReadable,
     },
-    inherited,
+    inherited: notReadable.includes('rulesets') ? null : inherited,
   };
 }
 
@@ -98,20 +104,21 @@ function write(dir, name, value) {
 }
 export const writeSettings = (outDir, name, settings) => write(repoDir(outDir, name), SETTINGS, settings);
 
-// repositories: Map repository name -> the rulesets of the organization that apply to it.
+// repositories: Map repository name -> the rulesets of the organization that apply to it (null: not shown, named in `notReadable`).
 export function writeOrganizationRulesets(outDir, repositories) {
   const all = new Map();
   for (const [name, rulesets] of repositories) {
-    for (const r of rulesets) {
+    for (const r of rulesets ?? []) {
       if (!all.has(r.id)) all.set(r.id, { ...r, repositories: [] });
       all.get(r.id).repositories.push(name);
     }
   }
   for (const r of all.values()) r.repositories.sort();
-  return write(outDir, ORG_RULESETS, { rulesets: [...all.values()].sort((a, b) => a.id - b.id) });
+  return write(outDir, ORG_RULESETS, { rulesets: [...all.values()].sort((a, b) => a.id - b.id), notReadable: [...repositories].filter(([, r]) => !r).map(([name]) => name).sort() });
 }
 
-// A file of the configuration against the hash its pass recorded (none: a record made before the configuration was copied).
+// A file of the configuration against the hash its pass recorded (none: a record made before the configuration was
+// copied, or by a pass that could not read it and failed).
 export function checkConfiguration(path, hash, what) {
   if (!hash) return [];
   let text;

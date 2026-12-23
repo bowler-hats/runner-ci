@@ -92,6 +92,7 @@ export function createBackup(deps) {
     const known = new Map(); // the organization's rulesets read in this pass
     const inherited = new Map(); // name -> those that apply to it
     const unread = {}; // what GitHub does not show of the settings -> number of repositories
+    const settings = {}; // name -> hash of the file of its settings, whether its content was copied or not
     let rulesetsHash;
     await pinger.ping(config.hcSlug, 'start');
     try {
@@ -110,10 +111,9 @@ export function createBackup(deps) {
         if (signal?.aborted) throw new Error('stopping');
         const id = tag(r.full_name);
         // Its settings first: a copy that fails does not keep them out, nor the other way round.
-        let settings;
         try {
-          const read = await readConfiguration({ client, token: await tokens.get(listed.installationId), repo: r, known });
-          settings = writeSettings(outDir, r.name, read.settings);
+          const read = await readConfiguration({ client, token: await tokens.get(listed.installationId), repo: r, known, outDir });
+          settings[r.name] = writeSettings(outDir, r.name, read.settings);
           inherited.set(r.name, read.inherited);
           for (const k of read.settings.notReadable) unread[k] = (unread[k] ?? 0) + 1;
         } catch (e) {
@@ -137,7 +137,7 @@ export function createBackup(deps) {
           const token = await tokens.get(listed.installationId);
           const view = await apiView(token, r);
           const verdict = await checkRepository({ config, outDir, name: r.name, api: view, signal, repair: true });
-          record[r.name] = { ...toRecord(r, view), settings };
+          record[r.name] = toRecord(r, view);
           for (const p of verdict.problems) fail(id, p);
           addKept(kept, verdict.kept);
         } catch (e) {
@@ -158,7 +158,7 @@ export function createBackup(deps) {
       try {
         mkdirSync(outDir, { recursive: true });
         const tmp = join(outDir, `${RECORD}.tmp`);
-        writeFileSync(tmp, `${JSON.stringify({ at: started.toISOString(), organizationRulesets: rulesetsHash, repositories: record })}\n`);
+        writeFileSync(tmp, `${JSON.stringify({ at: started.toISOString(), organizationRulesets: rulesetsHash, settings, repositories: record })}\n`);
         renameSync(tmp, join(outDir, RECORD));
       } catch (e) {
         fail(null, `the record of the checks (${RECORD}) was not written: ${e.message}`);
@@ -281,16 +281,19 @@ export function createBackup(deps) {
           const view = fromRecord(r);
           const id = tag(r.fullName ?? `${config.org}/${name}`);
           if (!present.includes(name)) {
-            if (view.heads.size || r.settings) failed(id, 'not in the restored copy');
+            if (view.heads.size) failed(id, 'not in the restored copy');
             continue;
           }
           const verdict = await checkRepository({ config, outDir: root, name, api: view, signal });
           checked++;
-          for (const p of [...verdict.problems, ...checkConfiguration(join(repoDir(root, name), SETTINGS), r.settings, 'its settings')]) failed(id, p);
+          for (const p of verdict.problems) failed(id, p);
+        }
+        for (const [name, hash] of Object.entries(rec.settings ?? {})) {
+          for (const p of checkConfiguration(join(repoDir(root, name), SETTINGS), hash, 'its settings')) failed(tag(`${config.org}/${name}`), p);
         }
         for (const p of checkConfiguration(join(root, ORG_RULESETS), rec.organizationRulesets, 'the organization\'s rulesets')) failed(null, p);
         const listedName = new Map(listed.repos.map((r) => [r.name, r.full_name]));
-        for (const name of present.filter((n) => !Object.hasOwn(rec.repositories, n))) {
+        for (const name of present.filter((n) => !Object.hasOwn(rec.repositories, n) && existsSync(join(repoDir(root, n), 'repository')))) {
           for (const p of await checkMirror({ config, outDir: root, name, signal })) failed(tag(listedName.get(name) ?? `${config.org}/${name}`), p);
           fsckOnly++;
         }
@@ -329,7 +332,7 @@ export function createBackup(deps) {
     persist(state);
     for (const f of failures) log.error(`restore test ${f.repo ?? ''}: ${f.text}`);
     log.info(`restore test ${ok ? 'ok' : 'failed'}: ${checked} repositories checked${fsckOnly ? `, ${fsckOnly} by git fsck alone` : ''}`);
-    const body = `source: ${source}\nrepositories checked (git fsck --full, branches and tags, issues, pull requests, releases and their files): ${checked}${fsckOnly ? `\nchecked by git fsck alone (not checked by that pass): ${fsckOnly}` : ''}\n${failures.map((f) => `${f.repo ?? 'test'}: ${f.text}`).join('\n')}`.trim();
+    const body = `source: ${source}\nrepositories checked (git fsck --full, branches and tags, issues, pull requests, releases and their files, settings and rulesets): ${checked}${fsckOnly ? `\nchecked by git fsck alone (not checked by that pass): ${fsckOnly}` : ''}\n${failures.map((f) => `${f.repo ?? 'test'}: ${f.text}`).join('\n')}`.trim();
     await pinger.ping(slug, ok, ok ? body : `${failures[0].text}\n${body}`);
     running = null;
     return summary;
