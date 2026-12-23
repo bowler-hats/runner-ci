@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.8.1 (2026-12-23)
+The runner image moves to the official runner 2.339.1 and the system libraries of Playwright 1.66.1, and the clock and backup images to the rebuilt Node 24 Alpine base. GitHub requires a self-hosted runner to stay recent to receive jobs, and the bases keep their publisher's fixes.
+
 ## v1.8.0 (2026-12-18)
 The runner image ships Xvnc (tigervnc-standalone-server), a virtual screen served over VNC. Checks can drive a browser behind a noVNC page, which the job brings itself.
 

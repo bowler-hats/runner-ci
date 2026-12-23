@@ -1,3 +1,0 @@
-kind: Fix
-body: The runner image moves to the official runner 2.339.1 and the system libraries of Playwright 1.66.1, and the clock and backup images to the rebuilt Node 24 Alpine base. GitHub requires a self-hosted runner to stay recent to receive jobs, and the bases keep their publisher's fixes.
-time: 2026-12-23T22:36:52.678685065Z
