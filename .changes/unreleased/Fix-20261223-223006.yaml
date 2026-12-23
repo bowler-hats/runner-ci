@@ -1,0 +1,3 @@
+kind: Fix
+body: The clock's main check fails only once its rounds have failed for 30 minutes in a row, and a discovery that GitHub failed is made again after 5 minutes instead of 15. In Healthchecks, set the clock check to a period of 5 minutes and a grace time of 30 minutes, otherwise a short GitHub outage still sends an alert and its recovery.
+time: 2026-12-23T22:30:06.396667398Z
