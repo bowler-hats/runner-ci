@@ -7,8 +7,8 @@ Usage: python3 backup-check.py <folder>
 Same checks as the stack's monthly restore test, against the record the pass wrote in the copy (`github/checked.json`): each
 mirror is sound (git fsck), its branches and tags are those the pass checked, every issue, pull request and release the pass saw
 is there, every release file has its size, and the files of the settings and of the organization's rulesets are the ones the pass
-wrote; a repository of the record whose folder is not in the copy fails if that pass saw anything in it (the stack's own test only
-looks at its branches and its settings). Reads only; needs git and Python 3.7 or later, nothing else (no network).
+wrote; a repository of the record whose folder is not in the copy fails if that pass saw anything in it. Reads only; needs git
+and Python 3.7 or later, nothing else (no network).
 Exit 0 when every repository is whole, 1 when one is not, 2 when the folder cannot be checked.
 """
 import hashlib

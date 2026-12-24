@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.9.2 (2026-12-24)
+The monthly restore test of the backup now reports a repository missing from the restored copy even when it has no branch but has tags, issues, pull requests or releases. It was only reported through its missing settings file, when the pass had written one.
+
 ## v1.9.1 (2026-12-23)
 The clock's main check fails only after 30 minutes of failed rounds in a row; in Healthchecks, set it to a period of 5 minutes and a grace time of 30 minutes, otherwise a short GitHub outage still sends an alert and its recovery.
 New attachments missed two nights in a row are now both e-mailed: the night after an alert always reports a success, and what was new that night is named by the next alert.

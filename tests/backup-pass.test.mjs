@@ -450,6 +450,24 @@ test('restore test: compared with what the pass checked, not with GitHub since; 
   assert.match((await x.backup.restoreTest()).failures[0].text, /not in the restored copy/);
 });
 
+test('restore test: a repository with no branch but with issues, gone from the copy, is a failure', async () => {
+  const world = [repo('a'), repo('bare', { refs: {}, pulls: 0, releases: 0 })];
+  // As github-backup leaves a repository with no branch: its items, no mirror.
+  const mirrored = fakeCopy(template, world);
+  const copy = async (run) => {
+    if (run.name !== 'bare') return mirrored(run);
+    writeItems(join(run.outDir, 'repositories', 'bare'), world[1]);
+    return { code: 0, out: '' };
+  };
+  const x = setup({ repos: world, env: { RESTIC_REPOSITORY: '', BACKUP_OFFSITE: 'external' }, copy });
+  assert.equal((await x.backup.nightly()).ok, true);
+  assert.equal((await x.backup.restoreTest()).ok, true);
+  rmSync(join(x.outDir, 'repositories', 'bare'), { recursive: true, force: true });
+  const s = await x.backup.restoreTest();
+  assert.equal(s.ok, false);
+  assert.ok(s.failures.some((f) => f.text === 'not in the restored copy'), JSON.stringify(s.failures));
+});
+
 test('record: written in the copy before restic backup, removed at a pass\'s start (none after a pass stopped half-way); not written: the pass fails, restic still runs', async () => {
   const world = [repo('a'), repo('b')];
   const x = setup({ repos: world, restic: { repo: true }, copy: fakeCopy(template, world) });

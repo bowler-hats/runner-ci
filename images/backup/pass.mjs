@@ -291,7 +291,9 @@ export function createBackup(deps) {
           const view = fromRecord(r);
           const id = idOf(name);
           if (!present.includes(name)) {
-            if (view.heads.size) failed(id, 'not in the restored copy');
+            // Anything the pass saw counts: a repository with no branch may still have tags, issues or releases to lose.
+            const { issues, pulls, releases, assets } = view.items;
+            if (view.heads.size || view.tags.size || issues.size || pulls.size || releases.size || assets?.length) failed(id, 'not in the restored copy');
             continue;
           }
           const verdict = await checkRepository({ config, outDir: root, name, api: view, signal });
