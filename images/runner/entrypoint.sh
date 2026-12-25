@@ -211,7 +211,7 @@ sweep_seconds=120
 seen=$(offline_leftovers)
 
 # Expiration date of the PAT: GitHub returns it with every answer, and only the holder of the token can read it. It is printed
-# and added to the runner's labels (pat-expires-YYYY-MM-DD, UTC; pat-expires-never), so that a monitor that lists the runners
+# and added to the runner's labels (pat-expires-YYYY-MM-DD, UTC; pat-expires-never when GitHub answers without a date), so that a monitor that lists the runners
 # can warn before that date without holding the token. No job asks for this label: the routing does not change. Unreadable: no
 # label, and the registration goes on.
 pat_expiry() {   # prints YYYY-MM-DD, "never", or nothing
