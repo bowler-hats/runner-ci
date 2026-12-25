@@ -66,7 +66,9 @@ test('actors: a trailing comma admits no empty actor; a comment on a fork pull r
 
 // End-of-life date of the runner version (entrypoint's eol_state), with a stand-in for the GitHub API.
 const entry = new URL('../images/runner/entrypoint.sh', import.meta.url).pathname;
-const eol = (answer, version = '2.338.2') => spawnSync('bash', ['-c', `eval "$(sed -n '/^eol_state()/,/^}/p' "$1")"
+// The image has GNU date; on a Mac it goes by the name gdate (Homebrew coreutils).
+const eol = (answer, version = '2.338.2') => spawnSync('bash', ['-c', `if command -v gdate >/dev/null; then date() { gdate "$@"; }; fi
+  eval "$(sed -n '/^eol_state()/,/^}/p' "$1")"
   api() { [ "$ANSWER" = fail ] && return 22; echo "$ANSWER"; }; base=/repos/a/b version="$2"; eol_state`, '_', entry, version],
   { encoding: 'utf8', env: { PATH: process.env.PATH, ANSWER: answer } }).stdout.trim();
 
