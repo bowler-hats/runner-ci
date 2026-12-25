@@ -210,12 +210,33 @@ sweep_pass() {
 sweep_seconds=120
 seen=$(offline_leftovers)
 
+# Expiration date of the PAT: GitHub returns it with every answer, and only the holder of the token can read it. It is printed
+# and added to the runner's labels (pat-expires-YYYY-MM-DD, UTC; pat-expires-never when GitHub answers without a date), so that a monitor that lists the runners
+# can warn before that date without holding the token. No job asks for this label: the routing does not change. Unreadable: no
+# label, and the registration goes on.
+pat_expiry() {   # prints YYYY-MM-DD, "never", or nothing
+  local d head value; d=$(mktemp -d)
+  printf 'Authorization: Bearer %s\n' "$PAT" > "$d/h"
+  head=$(curl -fsS -m 20 -o /dev/null -D - -H @"$d/h" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+    "https://api.github.com/rate_limit" 2>/dev/null) || { rm -rf "$d"; return 0; }
+  rm -rf "$d"
+  value=$(sed -n 's/^github-authentication-token-expiration:[[:space:]]*//Ip' <<<"$head" | tr -d '\r' | tail -n 1)
+  if [ -n "$value" ]; then date -u -d "$value" +%F 2>/dev/null || true; else echo never; fi
+}
+expiry=$(pat_expiry) || expiry=""
+case "$expiry" in
+  "") echo "expiration date of the PAT not read" >&2 ;;
+  never) echo "PAT without an expiration date: prefer one with a date" >&2 ;;
+  *) if [[ "$expiry" < "$(date -u -d '+30 days' +%F)" ]]; then echo "WARNING the PAT expires on $expiry: renew it before that date (GUIDE, step 1)" >&2
+     else echo "PAT expires on $expiry"; fi ;;
+esac
+
 # Just-in-time configuration: valid for this runner and one job; an unused one is removed by GitHub. Unique name (the
 # container keeps its hostname from one job to the next).
 name="${prefix}$(hostname)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
 body=$(mktemp)
-jq -n --arg name "$name" --argjson group "$group_id" \
-  '{name: $name, runner_group_id: $group, labels: ["self-hosted", "Linux", "X64", "docker"], work_folder: "_work"}' > "$body"
+jq -n --arg name "$name" --argjson group "$group_id" --arg expiry "$expiry" \
+  '{name: $name, runner_group_id: $group, labels: (["self-hosted", "Linux", "X64", "docker"] + (if $expiry == "" then [] else ["pat-expires-" + $expiry] end)), work_folder: "_work"}' > "$body"
 read -r runner_id jit < <(api POST "$base/actions/runners/generate-jitconfig" '"\(.runner.id) \(.encoded_jit_config)"' "$body") \
   || { rm -f "$body"; echo "no runner configuration: GitHub refuses the PAT (expired, wrong $scope, permission missing: Administration for a repository, Self-hosted runners for an organization; repository runners not allowed by its organization) or does not answer (curl line above): stopping" >&2; exit 1; }
 rm -f "$body"
