@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.10.0 (2026-12-25)
+The runner reads the expiration date of its own token from GitHub at every start, prints it (a warning in the last 30 days) and adds it to its labels as pat-expires-YYYY-MM-DD. A monitor can then warn before the token expires without holding it; a date that cannot be read never prevents a start.
+
 ## v1.9.2 (2026-12-24)
 The monthly restore test of the backup now reports a repository missing from the restored copy even when it has no branch but has tags, issues, pull requests or releases. It was only reported through its missing settings file, when the pass had written one.
 
