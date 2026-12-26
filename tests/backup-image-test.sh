@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Backup image: started as backup/docker-compose.yml starts it (non-root, read-only, no capability, bounded), it answers /healthz
-# and shows the page that creates the GitHub App; it holds git, git-lfs, openssl, github-backup 0.69.1 and restic; it works under
+# and shows the page that creates the GitHub App; it holds git, git-lfs, openssl, github-backup and restic; it works under
 # any user id; restic and git do their work in the folders it is given; it refuses to start without its required settings;
 # a pass against no network fails cleanly (exit 1, a cause, no key in the output); it stops on SIGTERM with exit code 0.
 # No network is needed. Run from the repository root.
 # Usage: tests/backup-image-test.sh <backup image>
 set -uo pipefail
 image=${1:?backup image}
+pinned=$(sed -n 's/^github-backup==\([0-9.]*\).*/\1/p' images/backup/requirements.txt)   # the version Renovate raises, written there only
 failures=0
 verdict() { # label expected obtained
   local ok=no; [ "$2" = "$3" ] && ok=yes || failures=$((failures + 1))
@@ -44,7 +45,7 @@ echo "== Contents"
 for tool in 'restic version' 'git --version' 'git lfs version' 'openssl version' '/opt/gb/bin/github-backup --version'; do
   printf '   %s\n' "$(docker exec "$name" sh -c "$tool" 2>&1 | head -1)"
 done
-verdict "github-backup is the pinned version" "github-backup 0.69.1" "$(docker exec "$name" /opt/gb/bin/github-backup --version 2>&1 | head -1)"
+verdict "github-backup is the pinned version" "github-backup $pinned" "$(docker exec "$name" /opt/gb/bin/github-backup --version 2>&1 | head -1)"
 verdict "restic runs" yes "$(inside 'restic version')"
 verdict "git, git-lfs and openssl run" yes "$(inside 'git --version && git lfs version && openssl version')"
 verdict "Node 24" 24 "$(docker exec "$name" node -p 'process.versions.node.split(".")[0]' 2>/dev/null)"
