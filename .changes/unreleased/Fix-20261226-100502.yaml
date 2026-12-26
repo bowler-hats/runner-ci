@@ -1,3 +1,0 @@
-kind: Fix
-body: The backup image now installs github-backup 0.69.2, which downloads each release file under a temporary name. A pass stopped half-way through a file no longer makes the next pass fail on the partial file left behind.
-time: 2026-12-26T10:05:02.429468555Z

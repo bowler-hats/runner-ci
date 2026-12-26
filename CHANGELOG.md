@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.10.1 (2026-12-26)
+The backup image now installs github-backup 0.69.2, which downloads each release file under a temporary name. A pass stopped half-way through a file no longer makes the next pass fail on the partial file left behind.
+
 ## v1.10.0 (2026-12-25)
 The runner reads the expiration date of its own token from GitHub at every start, prints it (a warning in the last 30 days) and adds it to its labels as pat-expires-YYYY-MM-DD. A monitor can then warn before the token expires without holding it; a date that cannot be read never prevents a start.
 
