@@ -237,7 +237,7 @@ test('backup image: pinned base (the clock\'s), no npm dependency, restic checke
   assert.match(dockerfile, /sha256sum -c restic\.sha256/, 'the release binary is verified against the release SHA256SUMS');
   assert.match(dockerfile, /--require-hashes --only-binary :all: -r \/tmp\/requirements\.txt/);
   const requirements = read('images/backup/requirements.txt');
-  assert.match(requirements, /^github-backup==0\.69\.1 \\\n {4}--hash=sha256:[0-9a-f]{64}$/m, 'one pinned package with its hash');
+  assert.match(requirements, /^github-backup==\d+\.\d+\.\d+(?: \\\n {4}--hash=sha256:[0-9a-f]{64})+\n?$(?![^])/m, 'one pinned package, ending the file with its hashes and nothing else');
   assert.equal([...requirements.matchAll(/^[A-Za-z]/gm)].length, 1, 'github-backup has no runtime dependency to pin');
   assert.doesNotMatch(dockerfile.replace(/^#.*$/gm, ''), /\bnpm\b|package(-lock)?\.json|\bcurl\b/);
   assert.match(dockerfile, /^COPY clock\/github\.mjs clock\/redact\.mjs clock\/healthchecks\.mjs clock\/app\.mjs clock\/server\.mjs \/app\/clock\/$/m, 'the clock\'s modules, not copies');
