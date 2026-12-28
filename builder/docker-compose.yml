@@ -10,7 +10,7 @@ x-logging: &logging                   # Docker's "local" driver: rotated and com
 
 services:
   egress:                             # way out of the virtual machines: public Internet only (images/egress/squid.conf)
-    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.11.0@sha256:35c68cd7e40ecaa336663c6e6967cf2fc4b2e450283a3017d61426c2dbee6d59}
+    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.12.0@sha256:bcff0716264d08a5b38e860e2f3f0a5dc51c2a15459a5d4449aad5be722110d2}
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp, /run, /var/spool/squid, /var/log/squid]
@@ -24,7 +24,7 @@ services:
     networks: [builder, egress]
 
   builder:
-    image: ${IMAGE_BUILDER:-ghcr.io/bowler-hats/runner-ci-builder:1.11.0@sha256:a07285c6cb329f86eebaae5a0605233b1aae7726a509c3998540478f8d047048}
+    image: ${IMAGE_BUILDER:-ghcr.io/bowler-hats/runner-ci-builder:1.12.0@sha256:c6883f5682dddb2d7643cfc6b41d502c7e87b48b0a62af60f82d7615103cc90d}
     restart: unless-stopped           # restarts after each job (one machine, one job), unless deliberately stopped
     stop_grace_period: 30s            # time to stop the machine and unregister its runner
     read_only: true

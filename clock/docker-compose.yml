@@ -8,7 +8,7 @@ x-logging: &logging                   # Docker's "local" driver: rotated and com
 
 services:
   clock:
-    image: ${IMAGE_CLOCK:-ghcr.io/bowler-hats/runner-ci-clock:1.11.0@sha256:deaf5f7eb99348976ffcf6bb8ad27cdc4cf6cc5abaadde9327ffb82feb19aa26}
+    image: ${IMAGE_CLOCK:-ghcr.io/bowler-hats/runner-ci-clock:1.12.0@sha256:363b3e5992fb98d5a657de6d97b79b6613f312d824f024e2e59d6d3c84da053b}
     restart: unless-stopped
     user: "1000:1000"                 # the image's "node" user; owns the data volume
     read_only: true
