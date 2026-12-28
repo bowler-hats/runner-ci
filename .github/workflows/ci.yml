@@ -366,7 +366,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Push the four images to GHCR as exported (digests checked)
+      - name: Push the five images to GHCR as exported (digests checked)
         env:
           V: ${{ needs.images.outputs.version }}
           DIGEST_RUNNER: ${{ needs.images.outputs.digest-runner }}

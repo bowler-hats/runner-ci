@@ -27,7 +27,7 @@ text{fill:#e9f2fb}text.f{fill:#93b4d2}text.r{fill:#ff8f8f}text.a{fill:#7fd4ff}.l
 <text x="48" y="348" font-size="13" class="f">(a fork would run its code there)</text>
 <rect class="box" x="34" y="372" width="294" height="118" rx="9"/>
 <text x="48" y="396" font-size="15" font-weight="700">runner-ci CI (this repository)</text>
-<text x="48" y="418" font-size="13" class="f">builds, tests and scans both images,</text>
+<text x="48" y="418" font-size="13" class="f">builds, tests and scans the images,</text>
 <text x="48" y="438" font-size="13" class="f">publishes them on GHCR with SBOM</text>
 <text x="48" y="458" font-size="13" class="f">and provenance, and a release whose</text>
 <text x="48" y="478" font-size="13" class="f">compose pins them by digest</text>

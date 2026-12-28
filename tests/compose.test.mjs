@@ -200,7 +200,7 @@ test('builder compose: hardened, /dev/kvm as the only device, no host path, no w
   assert.match(builderCompose, /mem_limit: \$\{BUILDER_MEMORY_MAX:-9g\}[^\n]*\n {4}memswap_limit: \$\{BUILDER_MEMORY_MAX:-9g\}/, 'swap limit equal to the memory limit: the memory of the machine never reaches the disk');
   assert.match(builderCompose, /^ {4}networks: \[builder\]$/m, 'the builder is on the internal network only');
   assert.match(builderCompose, /^ {2}builder:\n {4}internal: true[^\n]*\n {4}enable_ipv6: false[^\n]*\n {4}driver_opts:[^\n]*\n {6}com\.docker\.network\.bridge\.gateway_mode_ipv4: isolated$/m);
-  assert.match(builderCompose, /BUILDER_PAT: ?|PAT: "\$\{BUILDER_PAT:\?/, 'the token is required');
+  assert.match(builderCompose, /PAT: "\$\{BUILDER_PAT:\?/, 'the token is required');
   for (const f of [compose, clockCompose, backupCompose]) assert.doesNotMatch(f, /BUILDER_|\/dev\/kvm/, 'the other stacks stay as they are');
 });
 
@@ -212,6 +212,13 @@ test('builder: same runner version and job-started hook as the runner image, its
   assert.match(dockerfile, /runner\/job-started\.sh \/usr\/local\/bin\/$/m, "the runner's hook, not a copy");
   assert.match(entrypoint, /labels='\["docker-vm"\]'/, 'never self-hosted nor docker: a job lands here only by asking for it');
   const vm = read('images/builder/vm.sh');
+  const job = read('images/builder/guest/vm-job.sh');
+  assert.match(job, / ACTIONS_RUNNER_HOOK_JOB_STARTED=\/usr\/local\/bin\/job-started\.sh RUNNER_CI_HOOK=1 ALLOWED_ACTORS="\$\{actors#actors=\}" /, 'the hook and the allowed logins reach the runner');
+  assert.match(job, /\[ "\$\{actors%%=\*\}" = actors \] \|\| \{ .*exit 1; \}/, 'allowed logins unread: no job');
+  assert.doesNotMatch(job, /PRINT_LOG_TO_STDOUT/, "the runner's diagnostic log quotes the job");
+  assert.match(entrypoint.match(/^as_vm\(\)[\s\S]*?; \}$/m)[0], / ALLOWED_ACTORS=/, 'the allowed logins reach vm.sh');
+  assert.match(entrypoint, /^if \[ "\$\{RUNNER_LAUNCH:-\}" = vm \]; then watch_vm "\$pid" /m, 'every machine is watched');
+  assert.match(vm, /<\/dev\/null >"\$dir\/console" & machine=\$!/, "the console goes through the filter, never straight to Docker's log");
   assert.match(vm, /-cpu host,vmx=off,svm=off /, 'no nested virtualization');
   assert.match(vm, /-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny /);
   assert.match(vm, /encrypt\.format=luks/, "a job's writes are encrypted");

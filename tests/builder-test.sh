@@ -18,7 +18,7 @@ export BUILDER_REPO=test/test BUILDER_PAT="dummy-token-$RANDOM$RANDOM"
 [ -c /dev/kvm ] || { echo "no /dev/kvm on this machine"; exit 2; }
 C=(docker compose -p test-builder -f builder/docker-compose.yml -f tests/builder-test.yml)
 work=$(mktemp -d); chmod 755 "$work"
-trap 'docker rm -f test-builder-vm >/dev/null 2>&1; "${C[@]}" down -v >/dev/null 2>&1; rm -rf "$work"' EXIT
+trap 'kill "${host_server:-}" 2>/dev/null; docker rm -f test-builder-vm >/dev/null 2>&1; "${C[@]}" down -v >/dev/null 2>&1; rm -rf "$work"' EXIT
 failures=0
 verdict() { # label expected obtained
   local ok=no; [ "$2" = "$3" ] && ok=yes || failures=$((failures + 1))
@@ -49,17 +49,26 @@ verdict "without /dev/kvm: refused, and said" yes "$(yes_no grep -q '^/dev/kvm m
 echo "== B. A machine doing Docker work"
 lan=$(docker inspect test-builder-lan-1 -f '{{(index .NetworkSettings.Networks "test-builder_egress").IPAddress}}')
 verdict "control: the local network's machine answers an ordinary container" yes "$(yes_no docker run --rm --network test-builder_egress nginx:1.31.6-alpine wget -qO /dev/null -T 5 "http://$lan/")"
-{ echo "LAN=$lan"; cat tests/builder-trial.sh; } > "$work/trial.sh"; chmod 644 "$work/trial.sh"
-OPTS=(-v "$work/trial.sh:/trial.sh:ro")
+host=$(docker network inspect test-builder_egress -f '{{(index .IPAM.Config 0).Gateway}}')
+mkdir "$work/www"; python3 -I -m http.server 18080 --bind "$host" --directory "$work/www" >/dev/null 2>&1 & host_server=$!
+sleep 1
+verdict "control: the host answers an ordinary container" yes "$(yes_no docker run --rm --network test-builder_egress nginx:1.31.6-alpine wget -qO /dev/null -T 5 "http://$host:18080/")"
+verdict "control: a public SSH server answers this machine" yes "$(yes_no timeout 8 bash -c 'exec 3<>/dev/tcp/140.82.121.4/22 && read -t 5 -r line <&3')"
+{ printf 'LAN=%s HOST=%s\n' "$lan" "$host"; cat tests/builder-trial.sh; } > "$work/trial.sh"; chmod 644 "$work/trial.sh"
+OPTS=(-v "$work/trial.sh:/trial.sh:ro" -e ALLOWED_ACTORS=allowed-login)
 vm 'as_vm env VM_TRIAL=/trial.sh /usr/local/bin/vm.sh <<<unused'
 OPTS=()
-seen="" left=unread qemu="" status="" files="" size=0 trace=unread
+seen="" listening=unread left=unread qemu="" status="" files="" size=0 trace=unread
 for _ in $(seq "${TRIAL_SECONDS:-600}"); do
   log=$(docker logs test-builder-vm 2>&1)
   if [ -z "$seen" ] && grep -q 'TRIAL-WAIT proxy' <<<"$log"; then
     seen=yes
     # Seen from the host, while the job runs.
     left=$(docker exec -u runner test-builder-vm ls -A /overlay 2>&1)
+    # What another container of the same network, another job's included, could reach: sockets listening elsewhere than on
+    # the container's own loopback (addresses in /proc are little-endian: 7F last), then on it (Docker's names aside).
+    sockets=$(docker exec test-builder-vm awk 'FNR > 1 && $4 == "0A" {print $2}' /proc/net/tcp /proc/net/tcp6)
+    listening="$(grep -vc '^......7F:' <<<"$sockets") $(grep '^......7F:' <<<"$sockets" | grep -v '^0B00007F:' | sort -u | xargs)"
     qemu=$(docker top test-builder-vm -eo pid,uid,args | awk '/qemu-system-x86_64/ {print $1, $2; exit}')
     status=$(cat "/proc/${qemu% *}/status")
     files=$(docker exec -u runner test-builder-vm bash -c 'for f in /proc/[0-9]*/fd/*; do t=$(readlink "$f" 2>/dev/null) || continue; case "$t" in /overlay/*deleted*) echo "$f"; break ;; esac; done')
@@ -71,7 +80,7 @@ for _ in $(seq "${TRIAL_SECONDS:-600}"); do
   sleep 1
 done
 log=$(docker logs test-builder-vm 2>&1 | tr -d '\r')
-sed -n '/system ready/p;/TRIAL/p' <<<"$log" | sed 's/^/    /'
+sed -n '/system ready/p;/TRIAL/p;/^builder: job/p' <<<"$log" | sed 's/^/    /'
 got() { sed -nE "s/.*TRIAL $1=(.*)/\1/p" <<<"$log" | head -n 1; }
 verdict "the machine powered itself off after the job" 0 "$(end_of test-builder-vm)"
 while read -r name want label; do verdict "$label" "$want" "$(got "$name")"; done <<'CASES'
@@ -84,13 +93,14 @@ plain_http 200 public Internet over HTTP
 lan 000 local network: refused
 lan_root 000 local network, as root: refused
 lan_through_proxy 403 local network through the proxy: refused by it
-home_network 000 home network address: refused
-metadata 000 link-local address: refused
+host 000 the host: refused
+host_root 000 the host, as root: refused
+host_through_proxy 403 the host through the proxy: refused by it
 metadata_through_proxy 403 link-local address through the proxy: refused by it
-container_other_port 000 nothing else of the container reachable
 public_ssh no public port 22: closed
 docker_build yes docker build
 docker_run x86_64 docker run
+docker_build_apt yes docker build with apt over plain HTTP
 container_internet yes Internet from a container of the job
 container_lan no local network from a container of the job: refused
 buildx yes buildx builder in a container
@@ -107,10 +117,16 @@ tool_openssl yes openssl
 tool_unzip yes unzip
 tool_zstd yes zstd
 tool_gh yes the GitHub command line
-hook no job-started hook: a public repository refused
+hook_private yes control: job-started hook, private repository and allowed login accepted
+hook_public no job-started hook: a public repository refused
+hook_other_actor no job-started hook: a login outside ALLOWED_ACTORS refused
+job_folder_on_disk ext2/ext3 control: the job's folder is on the machine's disk
 internet_after_proxy_change yes-200 proxy recreated: cut, then back by itself
 failed_units 0 no failed service in the machine
 CASES
+verdict "another container: nothing to reach (0), the relay on loopback only" "0 0100007F:0C38" "$listening"
+verdict "console: the job's start and result, as fixed texts" 2 "$(grep -cxE 'builder: job (started|over \(Succeeded\))' <<<"$log")"
+verdict "console: nothing else of a job in Docker's log" no "$(yes_no grep -q console-trace <<<"$log")"
 verdict "host: QEMU runs as uid 1001" 1001 "${qemu#* }"
 verdict "host: QEMU without capability" 0000000000000000 "$(awk '/^CapEff:/ {print $2}' <<<"$status")"
 verdict "host: QEMU without possible escalation (NoNewPrivs)" 1 "$(awk '/^NoNewPrivs:/ {print $2}' <<<"$status")"
@@ -129,7 +145,9 @@ verdict "the runner starts in the machine and refuses an empty configuration" ye
 verdict "the machine powers itself off when the runner ends" 0 "$(end_of test-builder-vm)"
 echo "    cycle: $(( (ended - began) / 1000000 )) ms from the container's start to its end, runner started and stopped (information)"
 vm 'as_vm /usr/local/bin/vm.sh <<<e30='
-for _ in $(seq 100); do docker top test-builder-vm 2>/dev/null | grep -q qemu-system && break; sleep 0.1; done
+up=no
+for _ in $(seq 100); do docker top test-builder-vm 2>/dev/null | grep -q qemu-system && { up=yes; break; }; sleep 0.1; done
+verdict "control: a machine runs when the stop is asked" yes "$up"
 began=$SECONDS; docker stop -t 25 test-builder-vm >/dev/null 2>&1
 verdict "stop on request: the machine ends well before the grace time" yes "$(yes_no test $(( SECONDS - began )) -lt 10)"
 

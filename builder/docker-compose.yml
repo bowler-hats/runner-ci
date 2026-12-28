@@ -55,7 +55,7 @@ services:
       RUNNER_GROUP: ${BUILDER_GROUP:-Default}   # organization only: runner group, which must refuse public repositories
       JOB_TIMEOUT_MINUTES: ${BUILDER_JOB_TIMEOUT_MINUTES:-60}   # longest job before the machine is stopped
       ALLOWED_ACTORS: ${BUILDER_ALLOWED_ACTORS:-}   # empty: any actor of the served repositories; otherwise comma-separated logins
-      VM_CPUS: ${BUILDER_CPUS:-4}
+      VM_CPUS: ${BUILDER_CPUS:-4}     # whole number: a machine has no half core
       http_proxy: http://egress:3128
       https_proxy: http://egress:3128
       HTTP_PROXY: http://egress:3128

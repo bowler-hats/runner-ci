@@ -5,13 +5,14 @@
 # image; and the final image, which only holds QEMU, the disk and the entrypoint.
 # Bases: version and digest bumped together by Renovate.
 FROM ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f AS upstream
-# Same pruning as the runner image: no Kubernetes hooks, no Alpine Node, no Node headers, no Node older than 24.
+# Same pruning as the runner image: no Kubernetes hooks, no Node headers, no Node older than 24. Its Alpine
+# Node stays: here a job can run in an Alpine container (`container:`).
 USER root
 RUN mkdir /files \
  && cp -a /home/runner /files/runner \
  && cd /files/runner \
- && rm -rf k8s k8s-novolume externals/node*_alpine externals/node*/include \
- && for d in externals/node[0-9]*; do [ "${d##*/node}" -ge 24 ] || rm -rf "$d"; done \
+ && rm -rf k8s k8s-novolume externals/node*/include \
+ && for d in externals/node[0-9]*; do v=${d##*/node}; [ "${v%%_*}" -ge 24 ] || rm -rf "$d"; done \
  && /home/runner/bin/Runner.Listener --version | tr -d '\r' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 > /files/version \
  && test -s /files/version
 
@@ -28,8 +29,8 @@ ARG DEBIAN_FRONTEND=noninteractive
 # REFRESH (the day, set by the CI): the packages are never older than the build day.
 ARG REFRESH=none
 
-# Kernel, init, Docker with buildx and compose, the transparent way out (redsocks, iptables), what the .NET runner needs
-# (libicu, libssl, libkrb5, zlib), and the job tools that GitHub's runners have and Docker jobs use.
+# Kernel, init, Docker, transparent way out (redsocks), libraries of the runner, job tools.
+# The tools are those of GitHub's runners that Docker jobs use. /tmp stays on the disk: tmp.mount would put it in memory.
 RUN echo "build of ${REFRESH}" \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -42,7 +43,7 @@ RUN echo "build of ${REFRESH}" \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb /usr/share/doc/linux-* \
  && systemctl set-default multi-user.target \
  && systemctl disable redsocks.service \
- && systemctl mask getty@tty1.service serial-getty@ttyS0.service apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer \
+ && systemctl mask tmp.mount getty@tty1.service serial-getty@ttyS0.service apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer \
       e2scrub_all.timer e2scrub_reap.service fstrim.timer motd-news.timer systemd-networkd.service systemd-networkd-wait-online.service
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm

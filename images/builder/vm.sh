@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # One virtual machine, one job (started by entrypoint.sh as the runner user, with the group of /dev/kvm). Standard input: the
 # just-in-time configuration of the runner. The machine starts on the image's disk, read-only; what the job writes goes to a
-# file encrypted with a key that only this process holds, whose name is removed as soon as QEMU has opened it: nothing of a job
-# can be read back from the host's disk, even after a power cut.
+# file encrypted with a key that only this process holds, whose name is removed once the machine runs. Its console reaches
+# Docker's log until it waits for a job, then only the job's start and result do: nothing of a job can be read back from the
+# host's disk, even after a power cut.
 set -euo pipefail
 dir=$(mktemp -d)   # in memory, 0700
 cat > "$dir/jit"
-printf '%s' "${ALLOWED_ACTORS:-}" > "$dir/actors"
+printf 'actors=%s' "${ALLOWED_ACTORS:-}" > "$dir/actors"   # never empty: the machine tells an empty list from an unread one
 given=(-fw_cfg "name=opt/runner-ci/jit,file=$dir/jit" -fw_cfg "name=opt/runner-ci/actors,file=$dir/actors")
 [ -z "${VM_TRIAL:-}" ] || given+=(-fw_cfg "name=opt/runner-ci/trial,file=$VM_TRIAL")
 # 1 GB of the container's limit is left to QEMU itself and to the relay.
@@ -23,20 +24,33 @@ qemu-img create -q --object "secret,id=key,file=$dir/key" -f qcow2 -F qcow2 -b /
 # resolved at each connection: a proxy recreated with another address is found again.
 proxy=${http_proxy#http://}
 socat "TCP-LISTEN:3128,bind=127.0.0.1,reuseaddr,fork,nodelay" "TCP:${proxy%/},nodelay" & relay=$!
+# The console: whatever the job writes there, only fixed texts come out once the machine waits for a job.
+mkfifo "$dir/console"
+# shellcheck disable=SC2016 # awk's own variables
+mawk -W interactive -v started="$dir/started" '
+  NR == 1 { printf "" > started; close(started) }
+  !waiting { print; if (/Listening for Jobs/) waiting = 1; next }
+  /Running job: / && !job { job = 1; print "builder: job started" }
+  /completed with result: / && !over {
+    over = 1; sub(/.*completed with result: /, ""); sub(/\r$/, "")
+    print "builder: job over (" ($0 ~ /^(Succeeded|SucceededWithIssues|Failed|Canceled|Skipped|Abandoned)$/ ? $0 : "result unread") ")"
+  }' < "$dir/console" & console=$!
 # The processor's own virtualization is hidden (vmx, svm): the machine cannot start another one, the ground of the escapes
 # published in 2026. -sandbox: QEMU gives up the system calls it does not need.
 qemu-system-x86_64 -enable-kvm -cpu host,vmx=off,svm=off -smp "${VM_CPUS:-4}" -m "${memory}M" -M q35,usb=off,vmport=off \
-  -nodefaults -no-user-config -display none -serial stdio -no-reboot -pidfile "$dir/pid" \
+  -nodefaults -no-user-config -display none -serial stdio -no-reboot \
   -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny \
   -object "secret,id=key,file=$dir/key" \
   -drive "file=$disk,if=virtio,format=qcow2,encrypt.key-secret=key,cache=unsafe,discard=unmap,detect-zeroes=unmap" \
   -netdev user,id=net,net=198.18.77.0/24,host=198.18.77.2,ipv6=off -device virtio-net-pci,netdev=net,romfile= \
   -device virtio-rng-pci "${given[@]}" \
   -kernel /opt/vm/vmlinuz -append "root=/dev/vda rw console=ttyS0 quiet panic=-1 net.ifnames=0 systemd.hostname=builder systemd.show_status=false" \
-  </dev/null & machine=$!
+  </dev/null >"$dir/console" & machine=$!
 trap 'kill "$machine" "$relay" 2>/dev/null || true' TERM INT
-while [ ! -s "$dir/pid" ] && kill -0 "$machine" 2>/dev/null; do sleep 0.1; done
+# The machine's first words: QEMU opens all its files before it runs the first instruction (but after its pid file).
+while [ ! -e "$dir/started" ] && kill -0 "$machine" 2>/dev/null; do sleep 0.1; done
 rm -f "$disk" "$dir/key" "$dir/jit"
 rc=0; wait "$machine" || rc=$?
+wait "$console" || true
 kill "$relay" 2>/dev/null || true
 exit "$rc"
