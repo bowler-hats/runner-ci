@@ -38,7 +38,7 @@ RUN echo "build of ${REFRESH}" \
       docker.io docker-buildx docker-compose-v2 \
       libicu78 libssl3t64 libkrb5-3 zlib1g libstdc++6 \
       git jq curl wget ca-certificates gnupg openssl unzip zip xz-utils zstd file procps \
-      python3 python3-pip python3-venv gh \
+      python3 python3-pip python3-venv gh skopeo \
  && apt-get upgrade -y \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb /usr/share/doc/linux-* \
  && systemctl set-default multi-user.target \

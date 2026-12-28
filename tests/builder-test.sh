@@ -106,6 +106,7 @@ container_lan no local network from a container of the job: refused
 buildx yes buildx builder in a container
 emulation yes arm64 emulation installed
 buildx_two_platforms yes build for amd64 and arm64, with SBOM and provenance
+push_unchanged yes-same that image pushed to a registry, digest unchanged
 compose yes compose, with an internal network
 wireguard yes WireGuard interface
 npm yes npm install
