@@ -1,18 +1,18 @@
 # Self-hosted GitHub Actions runner: deployment and maintenance
 
-`runner-ci` stack: runners for the private repositories of one organization, or of one repository at a time on a personal account, ephemeral (one job, then they restart fresh). The jobs it takes no longer consume the account's Actions quota; those left on `ubuntu-latest` still do. A second, independent stack, the **clock** (section 8), starts the scheduled workflows that GitHub's own scheduler drops.
+`runner-ci` stack: runners for the private repositories of one organization, or of one repository at a time on a personal account, ephemeral (one job, then they restart fresh). The jobs it takes no longer consume the account's Actions quota; those left on `ubuntu-latest` still do. A second, independent stack, the **clock** (section 8), starts the scheduled workflows that GitHub's own scheduler drops; another, the **builder** (section 10), takes the jobs that need Docker, each in a virtual machine of its own.
 
 <!-- BEGIN GENERATED: version -->
-This guide describes the stacks of the [latest release](https://github.com/bowler-hats/runner-ci/releases/latest): images `ghcr.io/bowler-hats/runner-ci` and `ghcr.io/bowler-hats/runner-ci-egress` for the runners, `ghcr.io/bowler-hats/runner-ci-clock` for the clock (section "Clock") and `ghcr.io/bowler-hats/runner-ci-backup` for the backup (section "Backup"), pinned by version and digest in the composes attached to each release and on the `deploy` branch (the sources tag them `unreleased`).
+This guide describes the stacks of the [latest release](https://github.com/bowler-hats/runner-ci/releases/latest): images `ghcr.io/bowler-hats/runner-ci` and `ghcr.io/bowler-hats/runner-ci-egress` for the runners, `ghcr.io/bowler-hats/runner-ci-clock` for the clock (section "Clock"), `ghcr.io/bowler-hats/runner-ci-backup` for the backup (section "Backup") and `ghcr.io/bowler-hats/runner-ci-builder`, with the runners' proxy, for the builder (section "Builder"), pinned by version and digest in the composes attached to each release and on the `deploy` branch (the sources tag them `unreleased`).
 <!-- END GENERATED: version -->
 
 ![Architecture: private repositories on GitHub, runner-ci stack on a Docker host, egress proxy, local network closed](docs/architecture.svg)
 
-Each GitHub release of the repository attaches six files: `docker-compose.yml`, where both runner images are pinned by version **and** digest, and `env.example`, then the same two for the clock, `clock-docker-compose.yml` and `clock-env.example`, and for the backup, `backup-docker-compose.yml` and `backup-env.example`. The CI then writes on the `deploy` branch, which the Dockhand stacks follow, the runners' compose and a `.env.example` made from `env.example` with every recommended value active and no secret (`PAT_1` empty), at the root, the clock's two files in the `clock/` folder and the backup's two in `backup/`; each stack names its `.env.example` as its Additional env file in Dockhand (never a file named `.env`, which reads as a leaked secret). No command on the host, nothing to build, nothing to paste: Dockhand pulls public images already built, tested and scanned by the CI. Sources keep the template `.env.example` only, never a `.env`: secrets stay in Dockhand.
+Each GitHub release of the repository attaches eight files: `docker-compose.yml`, where both runner images are pinned by version **and** digest, and `env.example`, then the same two for the clock, `clock-docker-compose.yml` and `clock-env.example`, for the backup, `backup-docker-compose.yml` and `backup-env.example`, and for the builder, `builder-docker-compose.yml` and `builder-env.example`. The CI then writes on the `deploy` branch, which the Dockhand stacks follow, the runners' compose and a `.env.example` made from `env.example` with every recommended value active and no secret (`PAT_1` empty), at the root, the clock's two files in the `clock/` folder, the backup's two in `backup/` and the builder's two in `builder/`; each stack names its `.env.example` as its Additional env file in Dockhand (never a file named `.env`, which reads as a leaked secret). No command on the host, nothing to build, nothing to paste: Dockhand pulls public images already built, tested and scanned by the CI. Sources keep the template `.env.example` only, never a `.env`: secrets stay in Dockhand.
 
 ## What the images contain
 
-All four images are built by this repository's CI from `images/`; the runner has no right to install anything at runtime, so every tool a job needs is in the image (the clock's image holds Node and its own code, nothing else; the backup's adds git, git-lfs, openssl, Python with github-backup and restic).
+All five images are built by this repository's CI from `images/`; the runner has no right to install anything at runtime, so every tool a job needs is in the image (the clock's image holds Node and its own code, nothing else; the backup's adds git, git-lfs, openssl, Python with github-backup and restic; the builder's holds QEMU and the disk of the virtual machine).
 
 <!-- BEGIN GENERATED: images -->
 | Image | Part | Content |
@@ -35,6 +35,20 @@ All four images are built by this repository's CI from `images/`; the runner has
 | `runner-ci-backup` | Copied file | `clock/github.mjs clock/redact.mjs clock/healthchecks.mjs clock/app.mjs clock/server.mjs` to `/app/clock/` |
 | `runner-ci-backup` | Copied file | `backup/*.mjs` to `/app/backup/` |
 | `runner-ci-backup` | Copied file | `backup/git-shim.sh` to `/app/backup/bin/git` |
+| `runner-ci-builder` | Base image | `ubuntu:26.04` |
+| `runner-ci-builder` | Virtual machine and its relay to the proxy | `qemu-system-x86`, `qemu-utils`, `socat`, `jq`, `curl`, `ca-certificates`, `util-linux` |
+| `runner-ci-builder` | Copied from `ubuntu:26.04` | `/out/` to `/opt/vm/` |
+| `runner-ci-builder` | Copied from `ghcr.io/actions/actions-runner:2.339.1` | `/files/version` to `/opt/vm/runner-version` |
+| `runner-ci-builder` | Copied file | `runner/entrypoint.sh builder/vm.sh` to `/usr/local/bin/` |
+| `runner-ci-builder`, virtual machine | Base image | `ubuntu:26.04` |
+| `runner-ci-builder`, virtual machine | Kernel, init, Docker, transparent way out (redsocks), libraries of the runner, job tools | `linux-image-virtual`, `systemd-sysv`, `udev`, `kmod`, `iproute2`, `iptables`, `redsocks`, `sudo`, `util-linux`, `docker.io`, `docker-buildx`, `docker-compose-v2`, `libicu78`, `libssl3t64`, `libkrb5-3`, `zlib1g`, `libstdc++6`, `git`, `jq`, `curl`, `wget`, `ca-certificates`, `gnupg`, `openssl`, `unzip`, `zip`, `xz-utils`, `zstd`, `file`, `procps`, `python3`, `python3-pip`, `python3-venv`, `gh` |
+| `runner-ci-builder`, virtual machine | Copied from `node:24.24.0-trixie-slim` | `/usr/local/bin/node` to `/usr/local/bin/node` |
+| `runner-ci-builder`, virtual machine | Copied from `node:24.24.0-trixie-slim` | `/usr/local/lib/node_modules/npm` to `/usr/local/lib/node_modules/npm` |
+| `runner-ci-builder`, virtual machine | Copied from `adguard/dnsproxy:v0.87.1` | `/opt/dnsproxy/dnsproxy` to `/usr/local/bin/dnsproxy` |
+| `runner-ci-builder`, virtual machine | Copied from `ghcr.io/actions/actions-runner:2.339.1` | `/files/runner` to `/home/runner` |
+| `runner-ci-builder`, virtual machine | Copied file | `builder/guest/etc/` to `/etc/` |
+| `runner-ci-builder`, virtual machine | Copied file | `builder/guest/vm-network.sh builder/guest/vm-job.sh runner/job-started.sh` to `/usr/local/bin/` |
+| `runner-ci-builder`, virtual machine | Copied file | `builder/guest/buildkitd.default.toml` to `/home/runner/.docker/buildx/buildkitd.default.toml` |
 <!-- END GENERATED: images -->
 
 The browser is **Chromium, not Google Chrome**: Google's terms allow no redistribution of Chrome, and these images are public. Ubuntu 24.04 ships Chromium as a snap only, so it comes from the archive of Linux Mint 22.3 (built on Ubuntu 24.04), checked against Mint's signing key and pinned to that one package (the build fails if anything else comes from it); its third-party notices are in `/usr/share/doc/chromium/THIRD_PARTY_NOTICES.html`. The image sets `CHROME` to its binary and passes it to the jobs: checks that launch Chrome through `CHROME` use it, and the CI checks that it measures text as Chrome does on `ubuntu-latest`. A job that launches Playwright's `channel: "chrome"` without reading `CHROME` finds no browser.
@@ -284,6 +298,50 @@ From the most frequent case to the worst one. The copy to start from is the last
 The App's private key (in the `data` volume, and nowhere else) lets whoever holds it act as the App on every repository where it is installed: **read all their code, issues, pull requests, discussions and metadata**, private repositories included. It does **not** let them write anything, read or write secrets or variables, run workflows, or change a repository's or the organization's settings. The tokens it mints last one hour; the key is the only lasting credential. To revoke: the App's page on GitHub (organization Settings -> Developer settings -> GitHub Apps -> the App -> Private keys -> delete the key, or suspend or uninstall the App, or delete the App). To start over with a new key, delete the App, delete the stack's `data` volume in Dockhand, and let the page offer the creation again.
 
 The other secrets are those of the copy: with `RESTIC_PASSWORD` and the repository's credentials, a reader reads the whole off-site copy, and one whose credentials can delete can destroy it (hence the append-only or object-locked destination). The dump folder holds everything in clear: give it the permissions of the data it holds (a host folder readable by the host's backup software only). The container runs as an unprivileged user, read-only, without capability, on a bridge network of its own; it runs no job code and talks to `api.github.com`, `github.com` (git and LFS), GitHub's download hosts (release files and attachments, `objects.githubusercontent.com` and the like), `hc-ping.com` if monitored, and the restic repository. Unlike the runners' networks, that bridge is not closed to the local network (a destination on the home network must stay reachable): it is trusted code, kept small on purpose (Node, one pinned Python package installed by hash, restic checked against its release hashes).
+
+## 10. Builder: jobs that need Docker
+
+The runners of step 3 have no Docker, on purpose: a job that could reach the host's Docker would own the host. The builder takes those jobs (image builds, `docker compose` trials, containers) without that right. Each job gets a virtual machine started from a read-only disk, where it is root and has a Docker of its own; when the job ends, the machine powers itself off and everything it did is gone, then a fresh one starts and waits. The container around it is as closed as the runners': no privilege, the processor's virtualization (`/dev/kvm`) as its only device, the same proxy as its only way out.
+
+A job asks for it by its own label, alone: `runs-on: docker-vm`. Private repositories only, checked at every start and before every job, as for the runners.
+
+### Before you start
+
+- **Hardware virtualization** on the host: the file `/dev/kvm` must exist (Intel VT-x or AMD-V, turned on in the machine's firmware). Without it, the stack does not start.
+- Room: `BUILDER_MEMORY_MAX` of memory and `BUILDER_CPUS` cores for each machine, waiting or not; about 2 GB of disk for the images, plus what a job writes, up to 40 GB, given back when it ends.
+- **A host restarted after its kernel updates**, about once a month: the host's kernel is the wall between a job and the host, and its fixes only apply once restarted. The builder's log warns when the host has been up for more than 35 days.
+
+### Set it up (~4 min)
+
+1. **Dockhand stack.** Stacks -> From Git (Depuis Git): the repository `runner-ci` of step 3, Stack name `runner-builder`, Branch **`deploy`**, Compose file path **`builder/docker-compose.yml`**, Additional env file **`builder/.env.example`**, scheduled sync on, Custom, `*/5 * * * *`. In the environment variables, set two values: `BUILDER_ORG=` the organization (or `BUILDER_REPO=` one repository, `owner/repo`), and `BUILDER_PAT=` a token made as in step 1, marked as a **secret** (key icon); `BUILDER_ALLOWED_ACTORS=` the logins allowed to start jobs is recommended, as for the runners. Turn Deploy now on, then **Deploy**.
+2. **Check.** The log of the `builder` service shows, in this order among others, `startup check`, `just-in-time configuration received`, `system ready`, then `Listening for Jobs`; in the organization (or repository) -> Settings -> Actions -> Runners, `builder-...` is **Idle** with the label `docker-vm`.
+
+### Settings
+
+<!-- BEGIN GENERATED: builder-variables -->
+| Variable | Default | Description |
+|---|---|---|
+| `BUILDER_PAT` | **required** | Fine-grained token of `BUILDER_ORG` or `BUILDER_REPO`, made as in step 1, to be marked as a secret in Dockhand; the token of the runners' stack serves too when both serve the same organization. |
+| `BUILDER_REPO` | empty | Private repository served, as `owner/repo` (repository mode). |
+| `BUILDER_ORG` | empty | Organization served (organization mode); exactly one of `BUILDER_ORG` or `BUILDER_REPO`. |
+| `BUILDER_ALLOWED_ACTORS` | empty | Comma-separated logins allowed to start jobs in a machine; empty: any actor of the served repositories. |
+| `BUILDER_GROUP` | `Default` | Organization mode: runner group the machines join; it must not allow public repositories (checked at every start). |
+| `BUILDER_PREFIX` | `builder` | Start of the runner names, `<prefix>-<organization or repo>-<container>-<random>`; the label stays `docker-vm`. |
+| `BUILDERS` | `1` | Number of machines, that is of Docker jobs at the same time. |
+| `BUILDER_CPUS` | `4` | CPU cores of each machine (a whole number). |
+| `BUILDER_MEMORY_MAX` | `9g` | Memory limit of each container; its machine gets 1 GB less (8 GB by default, as GitHub's own runners for private repositories). |
+| `BUILDER_JOB_TIMEOUT_MINUTES` | `60` | Longest job, in minutes: beyond it, the machine is stopped. |
+| `IMAGE_BUILDER` | `ghcr.io/bowler-hats/runner-ci-builder:<version>@<digest>` | Builder image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
+| `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:<version>@<digest>` | Proxy image, the same as the runners', pinned likewise; set only to roll back. |
+<!-- END GENERATED: builder-variables -->
+
+### What it guarantees, and what it does not
+
+- **A job cannot reach the host, the local network or another job**: another kernel, another disk, and a way out that only leads to the public Internet, over HTTP and HTTPS (ports 80 and 443; no SSH, no other port). With several machines (`BUILDERS`), their containers share a network where none accepts a connection; a job that opens a UDP socket could still receive datagrams from another machine's job. Tested by the CI on the real stack before every release (`tests/builder-test.sh`).
+- **Nothing a job writes stays on the host's disk**: what the machine writes goes to a file encrypted with a key that is only ever in memory, and whose name is removed once the machine runs. The container's log keeps the start of the machine, then only a few fixed texts (connected, a job started, how it ended, a crash): the job's own log is on GitHub. The proxy's log keeps the addresses asked: the IP address alone for HTTPS, the full address for plain HTTP (100 MB at most, the oldest dropped).
+- **What remains**: a flaw in KVM or QEMU would let a job out of its machine, into a container without privilege. The processor's own virtualization is hidden from the machine, which closes the ground of most published escapes; the updates (images rebuilt at every release, host restarted) do the rest.
+- A secret given to a job is within that job's reach, here as anywhere: publishing an image, which needs a write token, is better left to GitHub's runners.
+- No cache is kept from one job to the next: base images are downloaded again each time, from Google's mirror of Docker Hub first (Docker Hub limits anonymous downloads per address).
 
 ## What the stack guarantees, and what it does not
 

@@ -16,16 +16,19 @@
         "ghcr.io/bowler-hats/runner-ci",
         "ghcr.io/bowler-hats/runner-ci-egress",
         "ghcr.io/bowler-hats/runner-ci-clock",
-        "ghcr.io/bowler-hats/runner-ci-backup"
+        "ghcr.io/bowler-hats/runner-ci-backup",
+        "ghcr.io/bowler-hats/runner-ci-builder"
       ],
       "enabled": false
     },
     {
-      "description": "Base images of the runner and the proxy: grouped, every Monday.",
+      "description": "Base images of the runner, the proxy and the builder: grouped, every Monday.",
       "matchDepNames": [
         "ghcr.io/actions/actions-runner",
         "mcr.microsoft.com/dotnet/runtime-deps",
         "ubuntu/squid",
+        "ubuntu",
+        "adguard/dnsproxy",
         "playwright"
       ],
       "groupName": "base images",
@@ -34,7 +37,7 @@
       ]
     },
     {
-      "description": "Base image of the clock (Node, version and digest of its Dockerfile): grouped with the other base images, every Monday.",
+      "description": "Base image of the clock and the builder's Node (Node, version and digest of its Dockerfile): grouped with the other base images, every Monday.",
       "matchManagers": [
         "dockerfile"
       ],

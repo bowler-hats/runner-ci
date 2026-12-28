@@ -1,0 +1,14 @@
+[Unit]
+Description=One job, then the virtual machine stops
+After=docker.service vm-redsocks.service vm-dns.service
+Wants=docker.service
+SuccessAction=poweroff-force
+FailureAction=poweroff-force
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/vm-job.sh
+StandardOutput=journal+console
+StandardError=journal+console
+LimitNOFILE=1048576
+[Install]
+WantedBy=multi-user.target

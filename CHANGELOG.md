@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.11.0 (2026-12-28)
+New builder stack: a job that asks for the label `docker-vm` runs in a virtual machine of its own, with its own Docker, started by a container without privilege on the self-hosted host and thrown away when the job ends. Until now the jobs that need Docker could only run on GitHub-hosted runners, because giving them the host's Docker would have given them the host; the runners, clock and backup stacks do not change.
+
 ## v1.10.1 (2026-12-26)
 The backup image now installs github-backup 0.69.2, which downloads each release file under a temporary name. A pass stopped half-way through a file no longer makes the next pass fail on the partial file left behind.
 

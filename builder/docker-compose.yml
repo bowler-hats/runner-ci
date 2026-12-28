@@ -1,0 +1,80 @@
+# Builder of the runner-ci stack, one more Dockhand stack of this repository (compose file path builder/docker-compose.yml): a
+# self-hosted runner for the jobs that need Docker, in private repositories. Each job gets a virtual machine of its own,
+# thrown away with everything the job did; the container that starts it has no privilege and never sees the host's Docker.
+# Jobs ask for it by its label, docker-vm. Nothing to install on the host or to build: both images are published by this
+# repository (the compose attached to each GitHub release pins them by version and digest). The host needs hardware
+# virtualization (/dev/kvm). Settings: builder/.env.example. Step by step: GUIDE.md, section "Builder".
+
+x-logging: &logging                   # Docker's "local" driver: rotated and compressed (5 files of 20 MB), host disk bounded
+  driver: local
+
+services:
+  egress:                             # way out of the virtual machines: public Internet only (images/egress/squid.conf)
+    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:unreleased}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp, /run, /var/spool/squid, /var/log/squid]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 256m
+    memswap_limit: 256m
+    logging: *logging                 # one access log line per request
+    networks: [builder, egress]
+
+  builder:
+    image: ${IMAGE_BUILDER:-ghcr.io/bowler-hats/runner-ci-builder:unreleased}
+    restart: unless-stopped           # restarts after each job (one machine, one job), unless deliberately stopped
+    stop_grace_period: 30s            # time to stop the machine and unregister its runner
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777       # the runner's one-job configuration, in memory
+    volumes:
+      - overlay:/overlay              # what the machine writes, on the host's disk: encrypted, its key in memory only, its name removed at once
+    devices:
+      - /dev/kvm                      # the only device: the processor's virtualization
+    cap_drop: [ALL]
+    cap_add:                          # exception to cap_drop ALL, needed by the entrypoint only
+      - SETUID                        # switch from root (reading the token) to the runner user, which runs QEMU
+      - SETGID
+      - KILL                          # stop the machine (other uid) on docker stop or past the job's time limit
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: ${BUILDER_MEMORY_MAX:-9g}      # the machine gets it all but 1 GB (8 GB by default, as GitHub's own runners for private repositories)
+    memswap_limit: ${BUILDER_MEMORY_MAX:-9g}  # same value: no swap, so the machine's memory never reaches the host's disk
+    cpus: ${BUILDER_CPUS:-4}
+    depends_on: [egress]
+    logging: *logging
+    environment:
+      GH_REPO: ${BUILDER_REPO:-}      # served private repository (owner/repo), or
+      GH_ORG: ${BUILDER_ORG:-}        # organization served: exactly one of the two (the entrypoint refuses otherwise)
+      PAT: "${BUILDER_PAT:?BUILDER_PAT to set: fine-grained token of BUILDER_REPO or BUILDER_ORG (GUIDE, step 1)}"
+      RUNNER_PREFIX: ${BUILDER_PREFIX:-builder}
+      RUNNER_GROUP: ${BUILDER_GROUP:-Default}   # organization only: runner group, which must refuse public repositories
+      JOB_TIMEOUT_MINUTES: ${BUILDER_JOB_TIMEOUT_MINUTES:-60}   # longest job before the machine is stopped
+      ALLOWED_ACTORS: ${BUILDER_ALLOWED_ACTORS:-}   # empty: any actor of the served repositories; otherwise comma-separated logins
+      VM_CPUS: ${BUILDER_CPUS:-4}     # whole number: a machine has no half core
+      http_proxy: http://egress:3128
+      https_proxy: http://egress:3128
+      HTTP_PROXY: http://egress:3128
+      HTTPS_PROXY: http://egress:3128
+      no_proxy: localhost,127.0.0.1,::1
+      NO_PROXY: localhost,127.0.0.1,::1
+    networks: [builder]
+    deploy:
+      replicas: ${BUILDERS:-1}        # jobs at the same time
+
+volumes:
+  overlay:
+
+networks:
+  builder:
+    internal: true                    # no route: neither local network nor direct Internet
+    enable_ipv6: false                # IPv4 only: the entrypoint refuses to register if an IPv6 address appears
+    driver_opts:                      # and no host address on this bridge (Docker >= 28.0)
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  egress:
+    driver: bridge
+    enable_ipv6: false

@@ -1,0 +1,3 @@
+# Read by buildx for every builder it creates (setup-buildx-action included): same Docker Hub mirror as the daemon.
+[registry."docker.io"]
+  mirrors = ["mirror.gcr.io"]
