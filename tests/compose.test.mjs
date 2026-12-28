@@ -17,6 +17,8 @@ const clockCompose = read('clock/docker-compose.yml');
 const clockEnv = read('clock/.env.example');
 const backupCompose = read('backup/docker-compose.yml');
 const backupEnv = read('backup/.env.example');
+const builderCompose = read('builder/docker-compose.yml');
+const builderEnv = read('builder/.env.example');
 const entrypoint = read('images/runner/entrypoint.sh');
 const workflows = fs.readdirSync(new URL('.github/workflows/', root)).map((f) => [f, read(`.github/workflows/${f}`)]);
 
@@ -31,8 +33,8 @@ const envLines = (text, pattern) => new Map([...text.matchAll(pattern)].map(([, 
 const active = envLines(env, /^([A-Z_][A-Z0-9_]*)=(.*)$/gm);
 const commented = envLines(env, /^# ([A-Z_][A-Z0-9_]*)=(.*)$/gm);
 
-// The three stacks follow the same rules: the runners' (root), the clock's (clock/) and the backup's (backup/).
-for (const [stack, composeText, envText] of [['runners', compose, env], ['clock', clockCompose, clockEnv], ['backup', backupCompose, backupEnv]]) {
+// The four stacks follow the same rules: the runners' (root), the clock's (clock/), the backup's (backup/) and the builder's (builder/).
+for (const [stack, composeText, envText] of [['runners', compose, env], ['clock', clockCompose, clockEnv], ['backup', backupCompose, backupEnv], ['builder', builderCompose, builderEnv]]) {
   test(`compose (${stack}): each setting has its form and its .env.example line`, () => {
     const act = envLines(envText, /^([A-Z_][A-Z0-9_]*)=(.*)$/gm);
     const com = envLines(envText, /^# ([A-Z_][A-Z0-9_]*)=(.*)$/gm);
@@ -74,15 +76,15 @@ test('compose: the entrypoint defaults equal those of the compose', () => {
 
 test('compose: no build on the host, repository images tagged unreleased (the release pins version and digest)', () => {
   assert.doesNotMatch(compose, /^\s+build:/m, 'images published by this repository: nothing to build on the host');
-  for (const [file, text, keys] of [['docker-compose.yml', compose, ['runner', 'egress']], ['clock/docker-compose.yml', clockCompose, ['clock']], ['backup/docker-compose.yml', backupCompose, ['backup']]]) {
+  for (const [file, text, keys] of [['docker-compose.yml', compose, ['runner', 'egress']], ['clock/docker-compose.yml', clockCompose, ['clock']], ['backup/docker-compose.yml', backupCompose, ['backup']], ['builder/docker-compose.yml', builderCompose, ['builder', 'egress']]]) {
     assert.doesNotMatch(text, /^\s+build:/m, `${file}: nothing to build on the host`);
     for (const image of keys.map((k) => IMAGES[k]))
       assert.match(text, new RegExp(`\\$\\{IMAGE_[A-Z]+:-${image.replaceAll('.', '\\.')}:${SOURCE_TAG}\\}`), `${image}:${SOURCE_TAG} expected in ${file}`);
   }
-  for (const [file, text, keys] of [['.env.example', env, ['runner', 'egress']], ['clock/.env.example', clockEnv, ['clock']], ['backup/.env.example', backupEnv, ['backup']]]) {
+  for (const [file, text, keys] of [['.env.example', env, ['runner', 'egress']], ['clock/.env.example', clockEnv, ['clock']], ['backup/.env.example', backupEnv, ['backup']], ['builder/.env.example', builderEnv, ['builder', 'egress']]]) {
     for (const image of keys.map((k) => IMAGES[k])) assert.ok(text.includes(`=${image}:${SOURCE_TAG}\n`), `${image}:${SOURCE_TAG} expected in ${file}`);
   }
-  assert.deepEqual(PINNED_FILES.map((f) => f.source), ['docker-compose.yml', '.env.example', 'clock/docker-compose.yml', 'clock/.env.example', 'backup/docker-compose.yml', 'backup/.env.example'], 'every file that names an image is pinned by the release');
+  assert.deepEqual(PINNED_FILES.map((f) => f.source), ['docker-compose.yml', '.env.example', 'clock/docker-compose.yml', 'clock/.env.example', 'backup/docker-compose.yml', 'backup/.env.example', 'builder/docker-compose.yml', 'builder/.env.example'], 'every file that names an image is pinned by the release');
   assert.ok(!fs.existsSync(new URL('VERSION', root)), 'no VERSION file: the version is the one CHANGELOG.md opens on');
 });
 
@@ -122,7 +124,7 @@ const unquotedColons = (text) =>
 
 test('compose files: no plain value with ": " (not YAML)', () => {
   const overlays = fs.readdirSync(new URL('tests/', root)).filter((f) => f.endsWith('.yml')).map((f) => [`tests/${f}`, read(`tests/${f}`)]);
-  for (const [f, t] of [['docker-compose.yml', compose], ['clock/docker-compose.yml', clockCompose], ...overlays]) {
+  for (const [f, t] of [['docker-compose.yml', compose], ['clock/docker-compose.yml', clockCompose], ['builder/docker-compose.yml', builderCompose], ...overlays]) {
     assert.deepEqual(unquotedColons(t), [], `${f}: quote these values`);
   }
   assert.deepEqual(unquotedColons('    environment:\n      A: ${A:?A to set: the thing}\n'), ['line 2: A: ${A:?A to set: the thing}'], 'the guard sees the v1.4.0 form');
@@ -131,7 +133,7 @@ test('compose files: no plain value with ": " (not YAML)', () => {
 test('public repository: no served repository name or token in the stack files', () => {
   const clockCode = ['clock', 'backup'].flatMap((d) => fs.readdirSync(new URL(`images/${d}/`, root)).filter((f) => f.endsWith('.mjs')).map((f) => [`images/${d}/${f}`, read(`images/${d}/${f}`)]));
   for (const [f, t] of clockCode) assert.doesNotMatch(t, /bowler-hats\/(?!runner-ci)/, `${f}: another repository's name`);
-  for (const [f, t] of [['docker-compose.yml', compose], ['.env.example', env], ['clock/docker-compose.yml', clockCompose], ['clock/.env.example', clockEnv], ['backup/docker-compose.yml', backupCompose], ['backup/.env.example', backupEnv]]) {
+  for (const [f, t] of [['docker-compose.yml', compose], ['.env.example', env], ['clock/docker-compose.yml', clockCompose], ['clock/.env.example', clockEnv], ['backup/docker-compose.yml', backupCompose], ['backup/.env.example', backupEnv], ['builder/docker-compose.yml', builderCompose], ['builder/.env.example', builderEnv]]) {
     assert.doesNotMatch(t, /bowler-hats\/(?!runner-ci)/, `${f}: served repository name (it goes in the stack's variables in Dockhand)`);
     assert.doesNotMatch(t, /github_pat_|ghp_/, `${f}: token`);
   }
@@ -155,7 +157,7 @@ test('entrypoint: refuses a public repository or an open runner group before any
 });
 
 test('images: bases pinned by version and digest', () => {
-  for (const f of ['images/runner/Dockerfile', 'images/egress/Dockerfile', 'images/clock/Dockerfile', 'images/backup/Dockerfile']) {
+  for (const f of ['images/runner/Dockerfile', 'images/egress/Dockerfile', 'images/clock/Dockerfile', 'images/backup/Dockerfile', 'images/builder/Dockerfile']) {
     const lines = [...read(f).matchAll(/^FROM\s+(\S+)(?:\s+AS\s+(\S+))?/gim)];
     assert.ok(lines.length >= 1, `${f}: FROM`);
     const stages = new Set();
@@ -185,6 +187,36 @@ test('clock compose: hardened, non-root, read-only, bounded, volume for its data
   assert.match(clockCompose, /CLOCK_ORG: "\$\{CLOCK_ORG:\?/, 'the organization is required');
   assert.match(clockCompose, /test: \[CMD, node, \/app\/healthcheck\.mjs\]/);
   assert.equal(compose.includes('clock'), false, 'the runners\' compose does not mention the clock: the existing installation stays as it is');
+});
+
+test('builder compose: hardened, /dev/kvm as the only device, no host path, no way out but the proxy, no swap', () => {
+  assert.doesNotMatch(builderCompose, /^version:/m);
+  assert.doesNotMatch(builderCompose.replace(/#.*$/gm, ''), /privileged|network_mode|docker\.sock|env_file|pid:|ipc:|ports:|seccomp|apparmor|unconfined/);
+  for (const directive of ['read_only: true', 'cap_drop: [ALL]', 'no-new-privileges:true', 'pids_limit:', 'mem_limit:', 'memswap_limit:', 'logging: *logging', 'restart: unless-stopped'])
+    assert.equal(builderCompose.split(directive).length - 1, 2, `${directive}: expected on the builder and on the proxy`);
+  assert.deepEqual([...builderCompose.matchAll(/^ {6}- ([A-Z_]+)\s/gm)].map((m) => m[1]), ['SETUID', 'SETGID', 'KILL'], 'the three capabilities of the entrypoint, nothing else');
+  assert.match(builderCompose, /^ {4}devices:\n {6}- \/dev\/kvm\s[^\n]*\n {4}\w/m, 'one device');
+  assert.match(builderCompose, /^ {4}volumes:\n {6}- overlay:\/overlay\s[^\n]*\n {4}\w/m, 'one named volume, no host path');
+  assert.match(builderCompose, /mem_limit: \$\{BUILDER_MEMORY_MAX:-9g\}[^\n]*\n {4}memswap_limit: \$\{BUILDER_MEMORY_MAX:-9g\}/, 'swap limit equal to the memory limit: the memory of the machine never reaches the disk');
+  assert.match(builderCompose, /^ {4}networks: \[builder\]$/m, 'the builder is on the internal network only');
+  assert.match(builderCompose, /^ {2}builder:\n {4}internal: true[^\n]*\n {4}enable_ipv6: false[^\n]*\n {4}driver_opts:[^\n]*\n {6}com\.docker\.network\.bridge\.gateway_mode_ipv4: isolated$/m);
+  assert.match(builderCompose, /BUILDER_PAT: ?|PAT: "\$\{BUILDER_PAT:\?/, 'the token is required');
+  for (const f of [compose, clockCompose, backupCompose]) assert.doesNotMatch(f, /BUILDER_|\/dev\/kvm/, 'the other stacks stay as they are');
+});
+
+test('builder: same runner version and job-started hook as the runner image, its own label alone, the machine closed', () => {
+  const dockerfile = read('images/builder/Dockerfile');
+  const upstream = (f) => read(f).match(/^FROM (ghcr\.io\/actions\/actions-runner:\S+)/m)[1];
+  assert.equal(upstream('images/builder/Dockerfile'), upstream('images/runner/Dockerfile'), 'Renovate bumps both');
+  assert.match(dockerfile, /^COPY --chmod=0755 runner\/entrypoint\.sh builder\/vm\.sh \/usr\/local\/bin\/$/m, "the runner's entrypoint, not a copy");
+  assert.match(dockerfile, /runner\/job-started\.sh \/usr\/local\/bin\/$/m, "the runner's hook, not a copy");
+  assert.match(entrypoint, /labels='\["docker-vm"\]'/, 'never self-hosted nor docker: a job lands here only by asking for it');
+  const vm = read('images/builder/vm.sh');
+  assert.match(vm, /-cpu host,vmx=off,svm=off /, 'no nested virtualization');
+  assert.match(vm, /-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny /);
+  assert.match(vm, /encrypt\.format=luks/, "a job's writes are encrypted");
+  assert.match(vm, /rm -f "\$disk" "\$dir\/key" "\$dir\/jit"/, 'no name and no key left once the machine runs');
+  assert.doesNotMatch(vm, /hostfwd|guestfwd|-virtfs|-fsdev|smb=/, 'no door from or to the machine');
 });
 
 test('clock image: Node only, no npm dependency, pinned base, non-root user, files copied by pattern', () => {
@@ -258,7 +290,7 @@ test('backup image: pinned base (the clock\'s), no npm dependency, restic checke
   }
 });
 
-test('ci: the clock and backup images are built, tested, scanned, exported, pushed and attested like the others, with no new capability', () => {
+test('ci: the clock, backup and builder images are built, tested, scanned, exported, pushed and attested like the others, with no new capability', () => {
   const ci = read('.github/workflows/ci.yml');
   const jobs = Object.fromEntries(jobsOf(ci));
   assert.match(jobs.images, /context: images\/clock\n {10}load: true\n {10}tags: runner-ci-clock:test/, 'built');
@@ -282,11 +314,22 @@ test('ci: the clock and backup images are built, tested, scanned, exported, push
   assert.match(jobs.publish, /subject-name: ghcr\.io\/bowler-hats\/runner-ci-backup\n {10}subject-digest: \$\{\{ needs\.images\.outputs\.digest-backup \}\}/, 'attested');
   assert.match(jobs['deploy-files'], /--pattern backup-docker-compose\.yml --pattern backup-env\.example/, 'backup files of the release read');
   assert.match(jobs.deploy, /path: "backup\/docker-compose\.yml"[^\n]*\n[^\n]*path: "backup\/\.env\.example"/, 'backup files written to the deploy branch');
+  assert.match(jobs.images, /file: images\/builder\/Dockerfile\n(?: {10}.*\n)*? {10}load: true\n {10}tags: runner-ci-builder:test/, 'built');
+  assert.match(jobs.images, /tests\/builder-test\.sh/, 'tested');
+  assert.match(jobs.images, /tools\/vm-image\.sh runner-ci-builder:test runner-ci-builder-vm:test/, 'the disk of the machine is read');
+  assert.match(jobs.images, /tools\/trivy\.sh [^\n]*runner-ci-builder:test runner-ci-builder-vm:test/, 'and scanned with the image');
+  assert.match(jobs.images, /same "\$DIR\/runner-ci-builder\.tar" runner-ci-builder:test "\$DIGEST_BUILDER"/, 'the export is the tested image');
+  assert.match(jobs.images, /render-version\.mjs "\$OUT" [^\n]*"\$DIGEST_BACKUP" "\$DIGEST_BUILDER"/, 'pinned in the release files');
+  assert.match(jobs.publish, /push release\/runner-ci-builder\.tar ghcr\.io\/bowler-hats\/runner-ci-builder "\$DIGEST_BUILDER"/, 'pushed');
+  assert.match(jobs.publish, /subject-name: ghcr\.io\/bowler-hats\/runner-ci-builder\n {10}subject-digest: \$\{\{ needs\.images\.outputs\.digest-builder \}\}/, 'attested');
+  assert.match(jobs['deploy-files'], /--pattern builder-docker-compose\.yml --pattern builder-env\.example/, 'builder files of the release read');
+  assert.match(jobs.deploy, /path: "builder\/docker-compose\.yml"[^\n]*\n[^\n]*path: "builder\/\.env\.example"/, 'builder files written to the deploy branch');
   // Nothing that makes the workflow riskier: same triggers, same rights as before the clock.
   assert.deepEqual([...ci.split('\npermissions:')[0].matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]), ['pull_request', 'push', 'schedule', 'workflow_dispatch']);
   assert.deepEqual(Object.fromEntries(Object.entries(jobs).map(([n, j]) => [n, capabilities(j)])),
     { checks: [], 'fonts-reference': [], images: [], publish: ['packages', 'id-token', 'attestations'], release: ['contents'], 'deploy-files': [], deploy: ['contents'],
-      'site-build': [], site: ['pages', 'id-token', 'environment'], common: [], version: [], check: [], 'weekly-scan': ['security-events'] });
+      'site-build': [], site: ['pages', 'id-token', 'environment'], common: [], version: [], check: [], 'weekly-images': [], 'weekly-scan': ['security-events'] });
+  assert.doesNotMatch(jobs['weekly-scan'], /^\s+run:|actions\/checkout/m, 'the job that writes to the Security tab runs no file of the repository');
 });
 
 test('workflows: never on a self-hosted runner, actions pinned by digest, permissions closed at the top', () => {

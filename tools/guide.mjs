@@ -2,7 +2,7 @@
 // Generated blocks of GUIDE.md: what the guide says about the files of the stack is written from those files, so that it
 // cannot drift. Each block sits between "<!-- BEGIN GENERATED: name -->" and "<!-- END GENERATED: name -->" and is
 // rewritten whole, except the Description column of the variables, which is kept by variable name (a new variable gets
-// "TODO", which the check refuses; one table for the runners' stack, one for the clock's, one for the backup's). The prose around the blocks is written by hand, in the pull request that changes
+// "TODO", which the check refuses; one table for the runners' stack, one for the clock's, one for the backup's, one for the builder's). The prose around the blocks is written by hand, in the pull request that changes
 // the stack.
 // Usage: node tools/guide.mjs          rewrite the blocks of GUIDE.md
 //        node tools/guide.mjs --check  exit 1 when a block is stale or a description is missing (CI, job checks)
@@ -64,7 +64,7 @@ const base = (from) => from.split(/\s+/)[0].replace(/@sha256:[0-9a-f]{64}$/, '')
 // nothing. Any other command (curl, pipx, npm, uv, a script piped to a shell...) fails the check, so that the guide never
 // leaves out part of an image; to add one, list what it installs here first.
 const QUIET = new Set(['rm', 'echo', 'test', '[', 'groupadd', 'useradd', 'usermod', 'chmod', 'chown', 'mkdir', 'ln', 'cp',
-  'mv', 'install', 'cd', 'ls', 'true', 'for', 'done', 'continue', 'set', 'grep', 'sha256sum', 'bunzip2']);
+  'mv', 'install', 'cd', 'ls', 'true', 'for', 'done', 'continue', 'set', 'grep', 'sha256sum', 'bunzip2', 'systemctl']);
 // The backup image's downloads, each listed by what it installs: restic's release binary (the version is an ARG; the file is checked
 // against the release's SHA256SUMS in the same RUN), and github-backup's virtual environment from a hashed requirements file.
 const RESTIC_DOWNLOAD = /^wget -q "https:\/\/github\.com\/restic\/restic\/releases\/download\/v([0-9.]+)\/restic_\1_linux_amd64\.bz2" "https:\/\/github\.com\/restic\/restic\/releases\/download\/v\1\/SHA256SUMS"$/;
@@ -196,6 +196,12 @@ function imagesBlock(files) {
   for (const [name, path] of [['runner-ci', 'images/runner/Dockerfile'], ['runner-ci-egress', 'images/egress/Dockerfile'], ['runner-ci-clock', 'images/clock/Dockerfile'], ['runner-ci-backup', 'images/backup/Dockerfile']]) {
     for (const [part, content] of imageRows(files[path], files['images/backup/requirements.txt'])) lines.push(`| ${code(name)} | ${cell(part)} | ${cell(content)} |`);
   }
+  // The builder's image, then the system of its virtual machine: the stage "guest" of the same Dockerfile.
+  const builder = files['images/builder/Dockerfile'];
+  const guest = builder.slice(0, builder.search(/^FROM \S+ AS disk$/m));
+  for (const [name, text] of [['runner-ci-builder', builder], ['runner-ci-builder, virtual machine', guest]]) {
+    for (const [part, content] of imageRows(text)) lines.push(`| ${name.replace(/^[\w-]+/, code)} | ${cell(part)} | ${cell(content)} |`);
+  }
   return lines.join('\n');
 }
 
@@ -220,6 +226,7 @@ function descriptions(block) {
 const variablesBlock = (files, previous) => variablesTable(files['docker-compose.yml'], files['.env.example'], previous);
 const clockVariablesBlock = (files, previous) => variablesTable(files['clock/docker-compose.yml'], files['clock/.env.example'], previous);
 const backupVariablesBlock = (files, previous) => variablesTable(files['backup/docker-compose.yml'], files['backup/.env.example'], previous);
+const builderVariablesBlock = (files, previous) => variablesTable(files['builder/docker-compose.yml'], files['builder/.env.example'], previous);
 
 function variablesTable(compose, env, previous) {
   const kept = descriptions(previous);
@@ -285,13 +292,14 @@ function versionBlock(files) {
   const runners = named(files['docker-compose.yml']);
   const clock = named(files['clock/docker-compose.yml']);
   const backup = named(files['backup/docker-compose.yml']);
-  return `This guide describes the stacks of the [latest release](https://github.com/bowler-hats/runner-ci/releases/latest): images ${runners.join(' and ')} for the runners, ${clock.join(' and ')} for the clock (section "Clock") and ${backup.join(' and ')} for the backup (section "Backup"), ` +
+  const builder = named(files['builder/docker-compose.yml']).filter((i) => !runners.includes(i));
+  return `This guide describes the stacks of the [latest release](https://github.com/bowler-hats/runner-ci/releases/latest): images ${runners.join(' and ')} for the runners, ${clock.join(' and ')} for the clock (section "Clock"), ${backup.join(' and ')} for the backup (section "Backup") and ${builder.join(' and ')}, with the runners' proxy, for the builder (section "Builder"), ` +
     'pinned by version and digest in the composes attached to each release and on the `deploy` branch (the sources tag them `unreleased`).';
 }
 
-const GENERATORS = { version: versionBlock, images: imagesBlock, variables: variablesBlock, 'clock-variables': clockVariablesBlock, 'backup-variables': backupVariablesBlock, egress: egressBlock };
-export const SOURCES = ['docker-compose.yml', '.env.example', 'clock/docker-compose.yml', 'clock/.env.example', 'backup/docker-compose.yml', 'backup/.env.example', 'images/runner/Dockerfile', 'images/egress/Dockerfile',
-  'images/clock/Dockerfile', 'images/backup/Dockerfile', 'images/backup/requirements.txt', 'images/egress/squid.conf'];
+const GENERATORS = { version: versionBlock, images: imagesBlock, variables: variablesBlock, 'clock-variables': clockVariablesBlock, 'backup-variables': backupVariablesBlock, 'builder-variables': builderVariablesBlock, egress: egressBlock };
+export const SOURCES = ['docker-compose.yml', '.env.example', 'clock/docker-compose.yml', 'clock/.env.example', 'backup/docker-compose.yml', 'backup/.env.example', 'builder/docker-compose.yml', 'builder/.env.example', 'images/runner/Dockerfile', 'images/egress/Dockerfile',
+  'images/clock/Dockerfile', 'images/backup/Dockerfile', 'images/backup/requirements.txt', 'images/builder/Dockerfile', 'images/egress/squid.conf'];
 
 export function renderGuide(guide, files) {
   const seen = new Set();

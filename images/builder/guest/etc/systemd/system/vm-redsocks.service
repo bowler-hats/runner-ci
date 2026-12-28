@@ -1,0 +1,12 @@
+[Unit]
+Description=Transparent way to the egress proxy
+After=vm-network.service
+Requires=vm-network.service
+[Service]
+User=redsocks
+LimitNOFILE=65536
+ExecStart=/usr/sbin/redsocks -c /etc/redsocks.conf
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=multi-user.target

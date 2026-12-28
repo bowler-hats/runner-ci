@@ -5,13 +5,15 @@
 # configuration, valid for this runner and one job only; the runner and the jobs run as the runner user, with a fresh
 # environment without the PAT: neither /proc/1/environ (root, 0400) nor the header that carries the PAT (root folder
 # 0700, erased) is readable by them.
+# Shared by two images: the runner's, where the job runs in this container, and the builder's (RUNNER_LAUNCH=vm, set in its
+# Dockerfile), where the runner and its job run in a virtual machine that this container starts (images/builder/vm.sh).
 set -euo pipefail
 # Variables: REPO_1 or ORG_1, PAT_1... of the stack's variables, passed by the compose under the names GH_REPO, GH_ORG and PAT.
 GH_REPO=${GH_REPO:-} GH_ORG=${GH_ORG:-}
 if [ -n "$GH_REPO" ] && [ -n "$GH_ORG" ] || [ -z "$GH_REPO$GH_ORG" ]; then
-  echo "scope: set exactly one of REPO_1 (owner/repo) or ORG_1 (organization) (REPO_2 or ORG_2 for the second service) in the stack's variables: stopping" >&2; exit 1
+  echo "scope: set exactly one of REPO_1 (owner/repo) or ORG_1 (organization) (REPO_2 or ORG_2 for the second service; BUILDER_REPO or BUILDER_ORG for the builder stack) in the stack's variables: stopping" >&2; exit 1
 fi
-: "${PAT:?personal token (PAT) empty: set PAT_1 (or PAT_2 for the second service) in the variables of the stack}"
+: "${PAT:?personal token (PAT) empty: set PAT_1 (or PAT_2 for the second service, BUILDER_PAT for the builder stack) in the variables of the stack}"
 if [ -n "$GH_REPO" ]; then
   [[ "$GH_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "served repository \"$GH_REPO\": owner/repo form expected: stopping" >&2; exit 1; }
   base="/repos/$GH_REPO" scope="repository $GH_REPO" short="${GH_REPO#*/}"
@@ -22,6 +24,12 @@ fi
 # Longest job, in minutes, before the runner is stopped (GitHub allows 5 days on a self-hosted runner, 6 h on its own).
 timeout_minutes=${JOB_TIMEOUT_MINUTES:-360}
 [[ "$timeout_minutes" =~ ^[1-9][0-9]*$ ]] || { echo "JOB_TIMEOUT_MINUTES \"$timeout_minutes\": whole number of minutes expected: stopping" >&2; exit 1; }
+labels='["self-hosted", "Linux", "X64", "docker"]'
+if [ "${RUNNER_LAUNCH:-}" = vm ]; then
+  # Its own label, alone: a job lands here only by asking for it (never through "self-hosted" or "docker").
+  labels='["docker-vm"]'
+  [ -c /dev/kvm ] || { echo "/dev/kvm missing: hardware virtualization is off on this host (firmware setting), or the device is not given to the container: stopping" >&2; exit 1; }
+fi
 pid="" runner_id=""
 api() {   # api METHOD path jq-filter [JSON body file] ; return code: that of curl or jq (token refused: stop before any registration)
   local d r=0; d=$(mktemp -d)   # root, 0700: the PAT does not appear in curl's command line
@@ -45,12 +53,17 @@ api_status() {
 # from a fork and, when ALLOWED_ACTORS is set, any other actor: the workflow cannot change it, since it lives in the image
 # and in the runner's own environment.
 as_runner() { setpriv --reuid=runner --regid=runner --init-groups --reset-env -- \
-  env HOME=/home/runner PATH="$PATH" RUSTUP_HOME="$RUSTUP_HOME" CARGO_HOME=/home/runner/cargo \
+  env HOME=/home/runner PATH="$PATH" RUSTUP_HOME="${RUSTUP_HOME:-}" CARGO_HOME=/home/runner/cargo \
   http_proxy="${http_proxy:-}" https_proxy="${https_proxy:-}" HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" \
   no_proxy="${no_proxy:-}" NO_PROXY="${NO_PROXY:-}" NODE_USE_ENV_PROXY="${NODE_USE_ENV_PROXY:-}" \
   RUNNER_MANUALLY_TRAP_SIG="${RUNNER_MANUALLY_TRAP_SIG:-}" ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT="${ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT:-}" \
   ImageOS="${ImageOS:-}" CHROME="${CHROME:-}" ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/bin/job-started.sh ALLOWED_ACTORS="${ALLOWED_ACTORS:-}" \
   RUNNER_CI_HOOK=1 "$@"; }
+
+# Virtual machine of the builder image: QEMU as the runner user, with the group of /dev/kvm and nothing else; the runner's
+# configuration goes through its standard input. In a subshell replaced by the command: the background process is vm.sh itself.
+as_vm() { exec setpriv --reuid=runner --regid=runner --groups "$(stat -c %g /dev/kvm)" --reset-env -- \
+  env PATH="$PATH" http_proxy="${http_proxy:-}" ALLOWED_ACTORS="${ALLOWED_ACTORS:-}" VM_CPUS="${VM_CPUS:-4}" "$@"; }
 
 # Unregister a runner: unregister ID REASON ; prints GitHub's answer (204 deleted, 404 already gone).
 unregister() {
@@ -99,6 +112,45 @@ watch_job() {
       fi
     fi
     sleep "$3"
+  done
+}
+
+# The same for a virtual machine, whose processes are not visible from here: GitHub's answer about this runner is read every
+# POLL seconds. Busy: the job runs (its cap counts from there). Offline for START_SECONDS without a job (a machine that did not
+# start, or lost its network), or past the end of life while idle: stopped and removed. Job over or registration gone at two
+# reads in a row while the machine still runs: stopped (it powers itself off otherwise).
+# watch_vm PID LIMIT_SECONDS POLL_SECONDS START_SECONDS CHECK_SECONDS
+watch_vm() {
+  local start="" over=0 seen_online=$SECONDS checked=$SECONDS state
+  while sleep "$3"; kill -0 "$1" 2>/dev/null; do
+    state=$(api GET "$base/actions/runners/$runner_id" '"\(.status) \(.busy)"' 2>/dev/null) || state=""
+    [ -n "$state" ] || [ "$(api_status "$base/actions/runners/$runner_id")" != 404 ] || state=gone
+    case "$state" in
+      *\ true) start=${start:-$SECONDS} over=0 ;;
+      gone) over=$(( over + 1 )) ;;
+      online\ *) seen_online=$SECONDS over=$(( ${start:+over + 1} + 0 )) ;;
+      offline\ *) over=$(( ${start:+over + 1} + 0 )) ;;
+      *) seen_online=$SECONDS ;;   # GitHub does not answer: nothing is concluded
+    esac
+    if [ -n "$start" ] && (( SECONDS - start >= $2 )); then
+      echo "Job running for more than $(( $2 / 60 )) min (JOB_TIMEOUT_MINUTES): stopping the virtual machine and the job" >&2
+      kill_runner_user; return 0
+    fi
+    if (( over >= 2 )); then
+      echo "Runner no longer needed by GitHub (job over, or registration gone) and virtual machine still running: stopping it" >&2
+      kill_runner_user; return 0
+    fi
+    if [ -z "$start" ] && (( SECONDS - seen_online >= $4 )); then
+      echo "Runner offline for more than $4 s without a job: stopping the virtual machine (restarted fresh)" >&2
+      kill_runner_user; unregister "$runner_id" "offline"; return 0
+    fi
+    if [ -z "$start" ] && (( SECONDS - checked >= $5 )); then
+      checked=$SECONDS
+      if [[ "$(eol_state)" == passed\ * ]]; then
+        echo "runner $version past its end-of-life date (GitHub) while waiting for a job: stopping and removing it" >&2
+        kill_runner_user; unregister "$runner_id" "past end-of-life"; return 0
+      fi
+    fi
   done
 }
 
@@ -156,6 +208,12 @@ else
   [ "$public" = false ] || { echo "runner group \"$group\" of $scope allows public repositories ($public): a self-hosted runner never serves a public repository: stopping" >&2; exit 1; }
 fi
 
+if [ "${RUNNER_LAUNCH:-}" = vm ]; then
+  # The host's kernel holds the wall between a job and the host (KVM): its fixes only apply once the host has restarted.
+  days=$(( $(cut -d. -f1 /proc/uptime) / 86400 ))
+  (( days <= 35 )) || echo "WARNING host not restarted for $days days: the fixes of its kernel, which isolates the virtual machines, wait for a restart" >&2
+  version=$(cat /opt/vm/runner-version)
+else
 # Fresh runner folder: /home/runner is a tmpfs owned by the runner user (without CAP_CHOWN or CAP_DAC_OVERRIDE, root
 # cannot write there: the copy is done as runner).
 as_runner sh -c 'cp -a /opt/runner-image/. /home/runner/ && mkdir -p /home/runner/cargo /home/runner/_work'
@@ -166,6 +224,7 @@ as_runner sh -c 'cp -a /opt/runner-image/. /home/runner/ && mkdir -p /home/runne
 # fall back to GitHub's runners; before that date, it is printed at every start. The check waits one hour before
 # stopping (Docker restarts the container).
 version=$(as_runner /home/runner/bin/Runner.Listener --version 2>/dev/null | tr -d '\r' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+fi
 # eol_state: prints "passed DATE", "until DATE", "none" or "unknown REASON" for this version
 eol_state() {
   local eol eol_s
@@ -235,8 +294,8 @@ esac
 # container keeps its hostname from one job to the next).
 name="${prefix}$(hostname)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
 body=$(mktemp)
-jq -n --arg name "$name" --argjson group "$group_id" --arg expiry "$expiry" \
-  '{name: $name, runner_group_id: $group, labels: (["self-hosted", "Linux", "X64", "docker"] + (if $expiry == "" then [] else ["pat-expires-" + $expiry] end)), work_folder: "_work"}' > "$body"
+jq -n --arg name "$name" --argjson group "$group_id" --arg expiry "$expiry" --argjson labels "$labels" \
+  '{name: $name, runner_group_id: $group, labels: ($labels + (if $expiry == "" then [] else ["pat-expires-" + $expiry] end)), work_folder: "_work"}' > "$body"
 read -r runner_id jit < <(api POST "$base/actions/runners/generate-jitconfig" '"\(.runner.id) \(.encoded_jit_config)"' "$body") \
   || { rm -f "$body"; echo "no runner configuration: GitHub refuses the PAT (expired, wrong $scope, permission missing: Administration for a repository, Self-hosted runners for an organization; repository runners not allowed by its organization) or does not answer (curl line above): stopping" >&2; exit 1; }
 rm -f "$body"
@@ -244,12 +303,16 @@ rm -f "$body"
 
 # The configuration holds this runner's credentials, as the .credentials file of a classically registered runner does:
 # readable by the runner user, hence by its job, and worthless once the job is done.
-cd /home/runner
-echo "Runner $name ($scope, group id $group_id, label docker): just-in-time configuration received"
-as_runner ./run.sh --jitconfig "$jit" & pid=$!
+echo "Runner $name ($scope, group id $group_id, label ${labels//[^a-zA-Z0-9,-]/}): just-in-time configuration received"
+if [ "${RUNNER_LAUNCH:-}" = vm ]; then
+  ( as_vm /usr/local/bin/vm.sh <<<"$jit" ) & pid=$!
+else
+  cd /home/runner
+  as_runner ./run.sh --jitconfig "$jit" & pid=$!
+fi
 unset jit
 ( while sleep "$sweep_seconds"; do sweep_pass || true; done ) & sweep=$!
-watch_job "$pid" $(( timeout_minutes * 60 )) 15 300 &
+if [ "${RUNNER_LAUNCH:-}" = vm ]; then watch_vm "$pid" $(( timeout_minutes * 60 )) 30 300 300 & else watch_job "$pid" $(( timeout_minutes * 60 )) 15 300 & fi
 set +e; wait "$pid"; rc=$?; set -e
 kill "$!" "$sweep" 2>/dev/null || true
 exit "$rc"

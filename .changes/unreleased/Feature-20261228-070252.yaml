@@ -1,0 +1,3 @@
+kind: Feature
+body: 'New builder stack: a job that asks for the label `docker-vm` runs in a virtual machine of its own, with its own Docker, started by a container without privilege on the self-hosted host and thrown away when the job ends. Until now the jobs that need Docker could only run on GitHub-hosted runners, because giving them the host''s Docker would have given them the host; the runners, clock and backup stacks do not change.'
+time: 2026-12-28T07:02:52.143703229Z

@@ -1,0 +1,8 @@
+# Overlay of builder-test.sh: the real builder service (image, entrypoint, permissions, network), without automatic restart, and
+# "lan", an ordinary container that plays a machine of the local network.
+services:
+  builder:
+    restart: "no"
+  lan:
+    image: nginx:1.31.6-alpine
+    networks: [egress]

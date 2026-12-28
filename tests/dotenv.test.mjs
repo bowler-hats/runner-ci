@@ -7,11 +7,12 @@ import { dotenv, KEEP_COMMENTED } from '../tools/dotenv.mjs';
 
 const example = readFileSync(new URL('../.env.example', import.meta.url), 'utf8');
 const clockExample = readFileSync(new URL('../clock/.env.example', import.meta.url), 'utf8');
+const builderExample = readFileSync(new URL('../builder/.env.example', import.meta.url), 'utf8');
 const vars = (text, re) => new Map([...text.matchAll(re)].map((m) => [m[1], m[2]]));
 const ACTIVE = /^([A-Z][A-Z0-9_]*)=(.*)$/gm;
 const COMMENTED = /^# ([A-Z][A-Z0-9_]*)=(.*)$/gm;
 
-for (const [stack, text] of [['runners', example], ['clock', clockExample]]) test(`dotenv (${stack}): every recommended value becomes active, unchanged; the image overrides stay commented`, () => {
+for (const [stack, text] of [['runners', example], ['clock', clockExample], ['builder', builderExample]]) test(`dotenv (${stack}): every recommended value becomes active, unchanged; the image overrides stay commented`, () => {
   const out = dotenv(text);
   const active = vars(out, ACTIVE);
   const before = new Map([...vars(text, ACTIVE), ...vars(text, COMMENTED)]);

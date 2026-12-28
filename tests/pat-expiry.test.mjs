@@ -16,6 +16,7 @@ const cut = (from, to) => {
 };
 const dateBlock = cut('pat_expiry() {', '# Just-in-time configuration');
 const bodyBlock = cut('jq -n --arg name', 'read -r runner_id jit');
+const labelsLine = entrypoint.match(/^labels='.*'$/m)[0];   // the runner image's labels, as the entrypoint sets them
 const TOKEN = 'dummy-token-4242';
 
 // Runs the real blocks under the entrypoint's shell options; headers null: curl fails.
@@ -23,7 +24,7 @@ const run = (headers) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pat-expiry-'));
   fs.writeFileSync(path.join(dir, 'headers'), headers ?? '');
   fs.writeFileSync(path.join(dir, 'curl'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${dir}/calls"\n${headers === null ? 'exit 22' : `cat "${dir}/headers"`}\n`, { mode: 0o755 });
-  const r = spawnSync('bash', ['-c', `set -euo pipefail\n${dateBlock}\nname=n group_id=1 body="${dir}/body"\n${bodyBlock}\necho registered`], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, PAT: TOKEN } });
+  const r = spawnSync('bash', ['-c', `set -euo pipefail\n${labelsLine}\n${dateBlock}\nname=n group_id=1 body="${dir}/body"\n${bodyBlock}\necho registered`], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, PAT: TOKEN } });
   const body = fs.existsSync(path.join(dir, 'body')) ? JSON.parse(fs.readFileSync(path.join(dir, 'body'), 'utf8')) : null;
   const calls = fs.readFileSync(path.join(dir, 'calls'), 'utf8');
   fs.rmSync(dir, { recursive: true });
