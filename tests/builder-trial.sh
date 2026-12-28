@@ -38,6 +38,13 @@ say container_lan "$(yes_no docker run --rm alpine:3.22 wget -qO /dev/null -T 5 
 say buildx "$(yes_no docker buildx create --use --name trial)"
 say emulation "$(yes_no docker run --privileged --rm tonistiigi/binfmt --install arm64)"
 say buildx_two_platforms "$(yes_no docker buildx build --platform linux/amd64,linux/arm64 --provenance=mode=max --sbom=true -o type=oci,dest=out.tar .)"
+# Pushed as a shared image workflow pushes it: the same layout, every platform and attestation, digests unchanged.
+mkdir layout && tar -xf out.tar -C layout
+docker run -d --name registry -p 127.0.0.1:5000:5000 registry:3 > /dev/null 2>&1
+for _ in $(seq 20); do [ "$(code http://127.0.0.1:5000/v2/)" = 200 ] && break; sleep 1; done
+say push_unchanged "$(yes_no skopeo copy --all --preserve-digests --retry-times 3 --dest-tls-verify=false oci:layout docker://127.0.0.1:5000/trial:1)-$(
+  sent=$(jq -r '.manifests[0].digest' layout/index.json); got=$(skopeo inspect --raw --tls-verify=false docker://127.0.0.1:5000/trial:1 | sha256sum)
+  [ -n "$sent" ] && [ "$sent" = "sha256:${got%% *}" ] && echo same || echo other)"
 printf 'services:\n  web:\n    image: trial\n    read_only: true\n    cap_drop: [ALL]\n    networks: [closed]\nnetworks:\n  closed:\n    internal: true\n' > compose.yml
 say compose "$(yes_no docker compose up --exit-code-from web)"
 say docker_seconds "$(( SECONDS - began ))"
