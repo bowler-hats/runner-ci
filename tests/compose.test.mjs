@@ -218,6 +218,7 @@ test('builder: same runner version and job-started hook as the runner image, its
   assert.doesNotMatch(job, /PRINT_LOG_TO_STDOUT/, "the runner's diagnostic log quotes the job");
   assert.match(entrypoint.match(/^as_vm\(\)[\s\S]*?; \}$/m)[0], / ALLOWED_ACTORS=/, 'the allowed logins reach vm.sh');
   assert.match(entrypoint, /^if \[ "\$\{RUNNER_LAUNCH:-\}" = vm \]; then watch_vm "\$pid" /m, 'every machine is watched');
+  assert.match(vm, /while \[ ! -e "\$dir\/started" \] && [^\n]*sleep 0\.1; done\nrm -f "\$disk" /, 'the files go only once QEMU has opened them');
   assert.match(vm, /<\/dev\/null >"\$dir\/console" & machine=\$!/, "the console goes through the filter, never straight to Docker's log");
   assert.match(vm, /-cpu host,vmx=off,svm=off /, 'no nested virtualization');
   assert.match(vm, /-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny /);

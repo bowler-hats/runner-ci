@@ -65,8 +65,8 @@ for _ in $(seq "${TRIAL_SECONDS:-600}"); do
     seen=yes
     # Seen from the host, while the job runs.
     left=$(docker exec -u runner test-builder-vm ls -A /overlay 2>&1)
-    # What another container of the same network, another job's included, could reach: sockets listening elsewhere than on
-    # the container's own loopback (addresses in /proc are little-endian: 7F last), then on it (Docker's names aside).
+    # What another container of the same network could connect to: TCP sockets listening elsewhere than on the container's
+    # own loopback (addresses in /proc are little-endian: 7F last), then on it (Docker's names aside).
     sockets=$(docker exec test-builder-vm awk 'FNR > 1 && $4 == "0A" {print $2}' /proc/net/tcp /proc/net/tcp6)
     listening="$(grep -vc '^......7F:' <<<"$sockets") $(grep '^......7F:' <<<"$sockets" | grep -v '^0B00007F:' | sort -u | xargs)"
     qemu=$(docker top test-builder-vm -eo pid,uid,args | awk '/qemu-system-x86_64/ {print $1, $2; exit}')
@@ -80,7 +80,7 @@ for _ in $(seq "${TRIAL_SECONDS:-600}"); do
   sleep 1
 done
 log=$(docker logs test-builder-vm 2>&1 | tr -d '\r')
-sed -n '/system ready/p;/TRIAL/p;/^builder: job/p' <<<"$log" | sed 's/^/    /'
+sed -n '/system ready/p;/TRIAL/p;/^builder: /p' <<<"$log" | sed 's/^/    /'
 got() { sed -nE "s/.*TRIAL $1=(.*)/\1/p" <<<"$log" | head -n 1; }
 verdict "the machine powered itself off after the job" 0 "$(end_of test-builder-vm)"
 while read -r name want label; do verdict "$label" "$want" "$(got "$name")"; done <<'CASES'
@@ -124,8 +124,8 @@ job_folder_on_disk ext2/ext3 control: the job's folder is on the machine's disk
 internet_after_proxy_change yes-200 proxy recreated: cut, then back by itself
 failed_units 0 no failed service in the machine
 CASES
-verdict "another container: nothing to reach (0), the relay on loopback only" "0 0100007F:0C38" "$listening"
-verdict "console: the job's start and result, as fixed texts" 2 "$(grep -cxE 'builder: job (started|over \(Succeeded\))' <<<"$log")"
+verdict "another container: nothing to connect to (0), the relay on loopback only" "0 0100007F:0C38" "$listening"
+verdict "console: the job's start and result, as fixed texts" 2 "$(grep -cxE 'builder: (Running job|completed with result: Succeeded)' <<<"$log")"
 verdict "console: nothing else of a job in Docker's log" no "$(yes_no grep -q console-trace <<<"$log")"
 verdict "host: QEMU runs as uid 1001" 1001 "${qemu#* }"
 verdict "host: QEMU without capability" 0000000000000000 "$(awk '/^CapEff:/ {print $2}' <<<"$status")"
@@ -140,7 +140,7 @@ began=$(date +%s%N)
 vm 'as_vm /usr/local/bin/vm.sh <<<e30='
 for _ in $(seq 240); do running test-builder-vm || break; sleep 0.5; done
 ended=$(date +%s%N); log=$(docker logs test-builder-vm 2>&1 | tr -d '\r')
-grep -aE 'system ready|Listener\] Version|Not configured' <<<"$log" | sed 's/^/    /'
+grep -aE 'system ready|Not configured' <<<"$log" | sed 's/^/    /'
 verdict "the runner starts in the machine and refuses an empty configuration" yes "$(yes_no grep -qa 'Not configured' <<<"$log")"
 verdict "the machine powers itself off when the runner ends" 0 "$(end_of test-builder-vm)"
 echo "    cycle: $(( (ended - began) / 1000000 )) ms from the container's start to its end, runner started and stopped (information)"

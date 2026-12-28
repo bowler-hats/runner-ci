@@ -69,8 +69,8 @@ say internet_after_proxy_change "$cut-$(code https://registry.npmjs.org/)"
 say written_mb "$(awk '$3 == "vda" {printf "%d", $10 / 2048}' /proc/diskstats)"
 if failed=$(sudo systemctl --failed --no-legend); then say failed_units "$(grep -c . <<<"$failed")"; else say failed_units unread; fi
 echo "TRIAL-END"
-# From here on, the console says what the runner says once it waits for a job: only fixed texts may reach the host's log.
-echo "2026-01-01 00:00:00Z: Listening for Jobs"
+# What a job could write on the console, with the runner's words or without: only fixed texts may reach the host's log.
+echo "console-trace-0"
 echo "2026-01-01 00:00:00Z: Running job: console-trace-1"
 echo "console-trace-2"
 echo "console-trace-3" | sudo tee /dev/ttyS0 >/dev/null
