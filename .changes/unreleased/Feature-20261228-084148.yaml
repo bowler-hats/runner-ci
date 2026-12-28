@@ -1,0 +1,3 @@
+kind: Feature
+body: 'The builder''s machines can push an image exactly as another job built it: skopeo joins their tools. A private repository can then build and publish its images there, the build in a first machine without any write right, the push in a second one that runs none of its code.'
+time: 2026-12-28T08:41:48.503148449Z
