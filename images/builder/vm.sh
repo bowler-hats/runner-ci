@@ -5,7 +5,7 @@
 # Docker's log until the system is ready, then only a few fixed texts do: nothing a job writes can be read back from the host's
 # disk, even after a power cut. (The proxy's own log keeps the addresses asked, as for the runners.)
 set -euo pipefail
-ulimit -c 0        # with dump-guest-core=off below: a crash of QEMU writes neither the machine's memory nor the key
+ulimit -c 0        # with dump-guest-core=off below: a crash of QEMU never writes the machine's memory
 dir=$(mktemp -d)   # in memory, 0700
 cat > "$dir/jit"
 printf 'actors=%s' "${ALLOWED_ACTORS:-}" > "$dir/actors"   # never empty: the machine tells an empty list from an unread one
