@@ -90,17 +90,6 @@
     "managerFilePatterns": [
       "/(^|/)(?:docker-)?compose[^/]*\\.ya?ml$/",
       "/^tests/[^/]+\\.ya?ml$/"
-    ],
-    "ignorePaths": [
-      "**/node_modules/**",
-      "**/bower_components/**",
-      "**/vendor/**",
-      "**/examples/**",
-      "**/__tests__/**",
-      "**/test/**",
-      "**/__fixtures__/**",
-      "**/.mise/locks/**",
-      "**/.config/mise/locks/**"
     ]
   },
   "pip-compile": {
