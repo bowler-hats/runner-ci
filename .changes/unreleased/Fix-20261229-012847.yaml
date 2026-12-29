@@ -1,3 +1,0 @@
-kind: Fix
-body: "The egress proxy now also refuses the public addresses that lead back to the local network, the connection's own first of all, and the runners check that refusal before they register: like the private addresses, they are no destination for a job, and one of your own services called by its public name is refused too. The proxy asks two public services (Cloudflare, Amazon) for that address, at its start then every 2 minutes, and does not start without it."
-time: 2026-12-29T01:28:47.194364347Z
