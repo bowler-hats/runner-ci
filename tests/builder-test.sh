@@ -45,6 +45,8 @@ verdict "no runner configuration obtained" no "$(yes_no grep -q 'just-in-time co
 verdict "token absent from the log" no "$(yes_no grep -q "$BUILDER_PAT" <<<"$log")"
 log=$(docker run --rm -e GH_REPO=test/test -e PAT=x "$IMAGE_BUILDER" 2>&1)
 verdict "without /dev/kvm: refused, and said" yes "$(yes_no grep -q '^/dev/kvm missing' <<<"$log")"
+log=$(BUILDER_NAME_SERVERS=https://192.168.1.53/dns-query "${C[@]}" run --rm builder 2>&1)
+verdict "DNS server on a private address: refused, and said" yes "$(yes_no grep -q 'private address refused' <<<"$log")"
 
 echo "== B. A machine doing Docker work"
 lan=$(docker inspect test-builder-lan-1 -f '{{(index .NetworkSettings.Networks "test-builder_egress").IPAddress}}')
@@ -140,11 +142,14 @@ verdict "host: the job's text is not readable in that file" 1 "$trace"
 
 echo "== C. The runner in the machine, and its end"
 began=$(date +%s%N)
+OPTS=(-e NAME_SERVERS=https://1.1.1.1/dns-query,https://192.0.2.1/dns-query)   # the second: an address that the proxy refuses
 vm 'as_vm /usr/local/bin/vm.sh <<<e30='
+OPTS=()
 for _ in $(seq 240); do running test-builder-vm || break; sleep 0.5; done
 ended=$(date +%s%N); log=$(docker logs test-builder-vm 2>&1 | tr -d '\r')
 grep -aE 'system ready|Not configured' <<<"$log" | sed 's/^/    /'
 verdict "the runner starts in the machine and refuses an empty configuration" yes "$(yes_no grep -qa 'Not configured' <<<"$log")"
+verdict "DNS servers given: the one that does not answer is named in the log" yes "$(yes_no grep -qaF 'builder: name servers that do not answer: https://192.0.2.1/dns-query' <<<"$log")"
 verdict "the machine powers itself off when the runner ends" 0 "$(end_of test-builder-vm)"
 echo "    cycle: $(( (ended - began) / 1000000 )) ms from the container's start to its end, runner started and stopped (information)"
 vm 'as_vm /usr/local/bin/vm.sh <<<e30='

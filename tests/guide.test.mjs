@@ -75,7 +75,7 @@ test('guide: a multi-stage Dockerfile shows its final stage, and what it copies 
 test('guide: the egress block follows the http_access rules, not only the acl lines', () => {
   const squid = files['images/egress/squid.conf'];
   assert.ok(egress(squid).refused.length > 0);
-  for (const rule of ['http_access deny private_addresses', 'http_access deny !web_ports', 'http_access deny to_localhost']) {
+  for (const rule of ['http_access deny private_addresses', 'http_access deny home_addresses', 'http_access deny !web_ports', 'http_access deny to_localhost']) {
     const changed = { ...files, 'images/egress/squid.conf': squid.replace(rule, '# ' + rule) };
     assert.notEqual(changed['images/egress/squid.conf'], squid, rule);
     assert.match(problems(guide, changed).join('\n'), /squid\.conf: .* missing/, rule);

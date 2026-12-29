@@ -9,7 +9,8 @@ ulimit -c 0        # with dump-guest-core=off below: a crash of QEMU never write
 dir=$(mktemp -d)   # in memory, 0700
 cat > "$dir/jit"
 printf 'actors=%s' "${ALLOWED_ACTORS:-}" > "$dir/actors"   # never empty: the machine tells an empty list from an unread one
-given=(-fw_cfg "name=opt/runner-ci/jit,file=$dir/jit" -fw_cfg "name=opt/runner-ci/actors,file=$dir/actors")
+printf '%s' "${NAME_SERVERS:?DNS servers of the machine}" > "$dir/name-servers"
+given=(-fw_cfg "name=opt/runner-ci/jit,file=$dir/jit" -fw_cfg "name=opt/runner-ci/actors,file=$dir/actors" -fw_cfg "name=opt/runner-ci/name-servers,file=$dir/name-servers")
 [ -z "${VM_TRIAL:-}" ] || given+=(-fw_cfg "name=opt/runner-ci/trial,file=$VM_TRIAL")
 # 1 GB of the container's limit is left to QEMU itself and to the relay.
 limit=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || cat /sys/fs/cgroup/memory/memory.limit_in_bytes)
