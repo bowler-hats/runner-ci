@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.12.1 (2026-12-29)
+The builder's machine asks Cloudflare and Google for names, no longer Quad9, which has refused every name from France since November 2026, and leaves out at each start any DNS server that does not answer. A refusal was taken for an answer, so in France image builds failed at random and a machine could stay five minutes without reaching GitHub.
+
 ## v1.12.0 (2026-12-28)
 The builder's machines can push an image exactly as another job built it: skopeo joins their tools. A private repository can then build and publish its images there, the build in a first machine without any write right, the push in a second one that runs none of its code.
 
