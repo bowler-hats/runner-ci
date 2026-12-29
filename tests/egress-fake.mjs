@@ -6,9 +6,10 @@ import http from 'node:http';
 import https from 'node:https';
 
 const tls = { key: fs.readFileSync('/work/key.pem'), cert: fs.readFileSync('/work/cert.pem') };
+const answers = { cloudflare: '/work/www.cloudflare.com', amazon: '/work/checkip.amazonaws.com' };
 https.createServer(tls, (req, res) => {
   let body;
-  try { body = fs.readFileSync(`/work/${req.headers.host}`, 'utf8'); } catch { req.socket.destroy(); return; }
+  try { body = fs.readFileSync(req.headers.host === 'www.cloudflare.com' ? answers.cloudflare : answers.amazon, 'utf8'); } catch { req.socket.destroy(); return; }
   if (body.trim() === 'hang') return;
   res.writeHead(body.startsWith('500') ? 500 : 200, { 'content-type': 'text/plain' });
   res.end(body);
