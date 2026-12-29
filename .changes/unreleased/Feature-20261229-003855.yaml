@@ -1,3 +1,0 @@
-kind: Feature
-body: "Builder: the DNS servers of the virtual machines are a stack variable, `BUILDER_NAME_SERVERS`, checked at every start; nothing to set by default. They were written in the image, so changing them took a new version."
-time: 2026-12-29T00:38:55.284784075Z
