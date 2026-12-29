@@ -2,10 +2,6 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
-## v1.13.0 (2026-12-29)
-Builder: the DNS servers of the virtual machines are a stack variable, `BUILDER_NAME_SERVERS`, checked at every start; nothing to set by default. They were written in the image, so changing them took a new version.
-The egress proxy also refuses the public addresses that lead back to the local network, and the runners check it before they register. It asks two public services (Cloudflare, Amazon) for the connection's own address and does not start without it; a service of yours called by its public name is refused too.
-
 ## v1.12.1 (2026-12-29)
 The builder's machine asks Cloudflare and Google for names, no longer Quad9, which has refused every name from France since November 2026, and leaves out at each start any DNS server that does not answer. A refusal was taken for an answer, so in France image builds failed at random and a machine could stay five minutes without reaching GitHub.
 
