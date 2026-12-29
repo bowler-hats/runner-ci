@@ -60,6 +60,7 @@ verdict "the connection's address, tunnel" "000/403" "$(get "https://$P.60/")"
 verdict "a name that points to it" "403/000" "$(get http://home.example.com/)"
 verdict "a name that points to it, tunnel" "000/403" "$(get https://home.example.com/)"
 raw() { printf '%s HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' "$1" | docker exec -i $NET-job nc -w 5 $P.10 3128 2>/dev/null | awk 'NR == 1 {print $2; exit}'; }   # curl would rewrite the address
+verdict "a name that points to it, another port" "000/403" "$(get https://home.example.com:8443/)"
 verdict "the address written in hexadecimal" 403 "$(raw 'GET http://0x0506073c/')"
 verdict "the address written as one number, tunnel" 403 "$(raw 'CONNECT 84281148:443')"
 verdict "the address inside an IPv6 one, tunnel" 403 "$(raw "CONNECT [::ffff:$P.60]:443")"
@@ -77,7 +78,7 @@ wait $slow; verdict "a transfer open during the change goes to its end" "first l
 rm "$work"/www.cloudflare.com "$work"/checkip.amazonaws.com; sleep 5
 verdict "services silent afterwards: the Internet stays open" "200/000" "$(get "http://$P.50/")"
 verdict "services silent afterwards: the address stays refused" "403/000" "$(get "http://$P.60/")"
-verdict "no address of the home in the log, refusals included" "0 yes" "$(docker logs $NET-proxy 2>&1 | grep -cE '5\.6\.7\.6|home\.example|212\.27\.') $(yes_no test "$(said '(address that leads back to the local network)')" -ge 8)"
+verdict "no address of the home in the log, refusals included" "0 14 yes" "$(docker logs $NET-proxy 2>&1 | grep -cE '5\.6\.7\.6|home\.example|212\.27\.') $(said '(address that leads back to the local network)') $(yes_no test "$(said "http://$P.50/")" -gt 0)"
 echo "== Certificate, stop and end"
 answer www.cloudflare.com hang; answer checkip.amazonaws.com hang; sleep 3
 began=$SECONDS; docker stop -t 9 $NET-proxy >/dev/null
