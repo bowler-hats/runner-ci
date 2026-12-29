@@ -191,6 +191,11 @@ jobs:
         env:
           IMAGE_EGRESS: runner-ci-egress:test
         run: tests/network-test.sh
+      - name: Egress test (the connection's public address learned, refused and followed)
+        if: steps.v.outputs.build == 'yes'
+        env:
+          IMAGE_EGRESS: runner-ci-egress:test
+        run: tests/egress-test.sh
       - name: Token test
         if: steps.v.outputs.build == 'yes'
         env:

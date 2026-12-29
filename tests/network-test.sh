@@ -17,6 +17,7 @@ C=(docker compose -p test-network --env-file .env.example -f docker-compose.yml 
 trap '"${C[@]}" down -v >/dev/null 2>&1; kill "$srv" 2>/dev/null' EXIT
 python3 -m http.server 8099 --bind 0.0.0.0 >/dev/null 2>&1 & srv=$!
 sleep 4
+for _ in $(seq 30); do docker exec test-network-repo-1-1 curl -s -m 2 --noproxy "*" -o /dev/null http://egress:3128/ && break; sleep 1; done   # the proxy starts once it knows the address to refuse
 ip_of() { docker inspect "$1" -f "{{(index .NetworkSettings.Networks \"$2\").IPAddress}}"; }
 LAN=$(ip_of test-network-lan-1 test-network_egress)
 NEIGHBOR=$(ip_of test-network-neighbor-1 test-network_runners-2)
@@ -53,6 +54,14 @@ done
 # address the proxy resolves, in plain HTTP and through a tunnel.
 verdict "proxy name of a private address" "403/*|*/403" "$(job http://private-target.example.com/)"
 verdict "proxy tunnel to a name of a private address" "403/*|*/403" "$(job https://private-target.example.com/)"
+# Public addresses that lead back to the local network: the one some routers answer, and this connection's own, learned by the
+# proxy when it started (tests/egress-test.sh plays its changes and the silence of the services).
+OWN=$(docker exec test-network-repo-1-1 curl -sSk --fail -m 10 https://checkip.amazonaws.com/ 2>/dev/null)
+verdict "control: this connection's public address read" yes "$([[ "$OWN" =~ ^[0-9]+(\.[0-9]+){3}$ ]] && echo yes || echo no)"
+for target in "212.27.38.253" "$OWN"; do
+  verdict "proxy public address leading home, HTTP" "403/*" "$(job "http://$target/")"
+  verdict "proxy public address leading home, tunnel" "*/403" "$(job "https://$target/")"
+done
 verdict "proxy public port 22 refused" "403/*|*/403" "$(job -p http://1.1.1.1:22/)"
 verdict "proxy tunnel to public port 80 refused" "403/*|*/403" "$(job -p http://1.1.1.1:80/)"
 # Squid's cache manager answers on any host's /squid-internal-mgr/ path: refused like the rest (first rule of squid.conf),

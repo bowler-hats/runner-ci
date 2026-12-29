@@ -198,20 +198,31 @@ if awk -v ip="$host" '$1 == ip && $3 != "0x0" { t = 1 } END { exit !t }' /proc/n
 fi
 # Proxy reachable: it answers by itself (400, invalid URL) to a direct request, forwarding nothing.
 alive=""
-for _ in 1 2 3; do   # the proxy may start after the runner (depends_on only waits for its launch)
+for _ in {1..15}; do   # the proxy may start after the runner (depends_on only waits for its launch), once it knows the address to refuse
   [ -n "${http_proxy:-}" ] && as_runner curl --noproxy '*' -s -m 5 -o /dev/null "$http_proxy" 2>/dev/null && { alive=1; break; }
   sleep 2
 done
-[ -n "$alive" ] || mismatch "the egress proxy does not answer (egress service stopped, or proxy missing from the environment)"
+[ -n "$alive" ] || mismatch "the egress proxy does not answer (egress service stopped or still looking for the public address, see its log; or proxy missing from the environment)"
 # 192.0.2.1 (reserved for examples): no device answers there; a proxy that forwards the request therefore gets no answer.
-response=$(as_runner curl -sS -m 10 -o /dev/null -D - http://192.0.2.1/ 2>/dev/null || true)
 # Refusal by the proxy itself (squid header), and not a 403 that the targeted device would have returned through a permissive proxy.
-printf '%s\n' "$response" | head -n 1 | grep -q '^HTTP/[0-9.]* 403' \
-  && printf '%s\n' "$response" | grep -qi '^X-Squid-Error: ERR_ACCESS_DENIED' \
+refused() {
+  response=$(as_runner curl -sS -m 10 -o /dev/null -D - "http://$1/" 2>/dev/null || true)
+  printf '%s\n' "$response" | head -n 1 | grep -q '^HTTP/[0-9.]* 403' \
+    && printf '%s\n' "$response" | grep -qi '^X-Squid-Error: ERR_ACCESS_DENIED'
+}
+refused 192.0.2.1 \
   || mismatch "the proxy did not refuse the local network ($(printf '%s' "$response" | head -n 1 | tr -d '\r' | grep . || echo 'request forwarded, no answer'))"
 # And public Internet accepted (otherwise registration would fail later with a misleading message about the token).
 as_runner curl -sS -m 10 -o /dev/null https://api.github.com/zen 2>/dev/null \
   || mismatch "the proxy refuses public Internet too (api.github.com): proxy rules to review"
+# Public addresses that lead back to the local network (images/egress/squid.conf): the one some routers answer, and the
+# connection's own, which this runner asks for itself, through the proxy, rather than trust what the proxy learned.
+home=$({ as_runner curl -sS --fail -m 10 https://www.cloudflare.com/cdn-cgi/trace | sed -n 's/^ip=//p'
+         as_runner curl -sS --fail -m 10 https://checkip.amazonaws.com/; } 2>/dev/null | tr -d '\r' | grep -xE '[0-9]{1,3}(\.[0-9]{1,3}){3}' | sort -u || true)
+[ -n "$home" ] || mismatch "public address of this connection unknown (www.cloudflare.com and checkip.amazonaws.com give none): its refusal by the proxy cannot be checked"
+for address in 212.27.38.253 $home; do   # the address itself is never printed: a log is easily pasted
+  refused "$address" || mismatch "the proxy does not refuse a public address that leads back to the local network (older proxy image, or an address that changed less than two minutes ago)"
+done
 echo "Network: direct egress closed, local network refused and public Internet accepted by the proxy (startup check)"
 
 # Never on a public repository: the code of a pull request from a fork would run on the host (GitHub docs, security of

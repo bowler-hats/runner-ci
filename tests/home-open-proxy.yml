@@ -1,0 +1,5 @@
+# Overlay of token-test.sh (counter-test): the proxy's rules as they are in the image, without egress.pl: private addresses are
+# refused, the connection's own public address is not.
+services:
+  egress:
+    entrypoint: ["/usr/sbin/squid-gnutls", "-N", "-f", "/etc/squid/egress.conf"]

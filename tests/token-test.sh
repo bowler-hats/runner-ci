@@ -136,7 +136,8 @@ docker rm -f test-token-job >/dev/null 2>&1; "${C[@]}" down -v >/dev/null 2>&1
 
 echo "== C. Counter-tests: the startup check stops a badly isolated runner"
 for case in "no-isolation|the host answers on the runners network" "not-internal|route to the outside without the proxy" \
-  "no-proxy|the egress proxy does not answer" "permissive-proxy|the proxy did not refuse the local network"; do
+  "no-proxy|the egress proxy does not answer" "permissive-proxy|the proxy did not refuse the local network" \
+  "home-open-proxy|the proxy does not refuse a public address that leads back"; do
   overlay=${case%%|*}; expected=${case#*|}
   "${C[@]}" -f "tests/$overlay.yml" up -d egress repo-1 >/dev/null 2>&1 || { echo "stack $overlay not started"; exit 2; }
   for _ in $(seq 30); do [ "$(docker inspect -f '{{.State.Running}}' test-token-repo-1-1)" = false ] && break; sleep 2; done

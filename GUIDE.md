@@ -25,6 +25,7 @@ All five images are built by this repository's CI from `images/`; the runner has
 | `runner-ci` | Copied file | `entrypoint.sh job-started.sh` to `/usr/local/bin/` |
 | `runner-ci-egress` | Base image | `ubuntu/squid:7.2-26.04_stable` |
 | `runner-ci-egress` | Copied file | `squid.conf` to `/etc/squid/egress.conf` |
+| `runner-ci-egress` | Copied file | `egress.pl` to `/usr/local/lib/egress.pl` |
 | `runner-ci-clock` | Base image | `node:24.24.0-alpine3.25` |
 | `runner-ci-clock` | Copied file | `*.mjs` to `/app/` |
 | `runner-ci-backup` | Base image | `node:24.24.0-alpine3.25` |
@@ -350,14 +351,14 @@ Egress rules of the proxy (`images/egress/squid.conf`):
 
 <!-- BEGIN GENERATED: egress -->
 - Ports allowed: `80`, `443`, and only `443` through a tunnel (`CONNECT`); any other port is refused.
-- Destinations refused, checked on the address the proxy resolves itself: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `192.0.2.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/3`, `::/128`, `::1/128`, `64:ff9b::/96`, `fc00::/7`, `fe80::/10`, `ff00::/8`, and the proxy's own addresses.
+- Destinations refused, checked on the address the proxy resolves itself: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `192.0.2.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/3`, `::/128`, `::1/128`, `64:ff9b::/96`, `fc00::/7`, `fe80::/10`, `ff00::/8`, `212.27.38.253`, the connection's own public address (learned at the start, then followed), and the proxy's own addresses.
 - Everything else, that is the public Internet, is allowed.
 <!-- END GENERATED: egress -->
 
 | Guaranteed (tests replayed by the CI on every pull request and before every publication: `tests/network-test.sh`, `tests/token-test.sh`) | Not guaranteed |
 |---|---|
 | A job reaches neither the local network, nor the host, nor other containers (including the jobs of the other service: one network per service), even when ignoring the proxy (internal IPv4-only network, Docker 28 isolated mode). Beyond one runner per service (`RUNNERS_1`), the runners of the same service can reach each other | A container's isolation is not that of a virtual machine: a kernel flaw remains a risk; keep the kernel and Docker up to date |
-| Through the proxy, public Internet over HTTP(S) only; every private address refused, even behind a public name | A service the router exposes on the Internet, and the router itself through its public address, stay reachable as from the Internet |
+| Through the proxy, public Internet over HTTP(S) only; every private address refused, even behind a public name. So are the public addresses that lead back home: the connection's own, with every name that points to it, and the one some routers answer. The proxy asks two public services (Cloudflare, Amazon) for the connection's address before it starts, then every 2 minutes, and every runner checks the refusal before it registers. A job that calls one of your own services by its public name is therefore refused too (`tests/egress-test.sh`) | A service of yours published through a third party (a tunnel, a content network), or reached through a server elsewhere, stays reachable as from the Internet: its own sign-in protects it. After a change of address, the new one is refused within 2 minutes or so |
 | The code of the jobs does not read the runner token (fresh environment under the `runner` user) | A job's code sees that job's GitHub token and the secrets the workflow passes it, as on GitHub |
 | Nothing from a job survives into the next: work folder in memory, read-only filesystem, container restarted, just-in-time runner valid for one job | A job sent to the runner when it goes down right after the choice waits in the queue (up to 24 h): rerun it |
 | Before every job, the job-started hook of the image refuses a public repository, a pull request or a run coming from another repository (a fork), and any actor outside `ALLOWED_ACTORS` when it is set; the workflow cannot change it. A runner whose registration GitHub dropped before any job is stopped and restarted fresh | In organization mode, the runners of one service serve every private repository of the organization: above one runner (`RUNNERS_1`), jobs of different repositories can reach each other. A workflow started by a comment on a fork's pull request runs the default branch's code and passes the hook (unless `ALLOWED_ACTORS` filters the commenter): it must not check out the fork's code |

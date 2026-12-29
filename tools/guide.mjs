@@ -270,8 +270,9 @@ export function egress(squid) {
   const tunnels = rules.filter((r) => r.length === 2 && r[0] === 'CONNECT' && r[1].startsWith('!')).flatMap((r) => of(r[1].slice(1), 'port'));
   const refused = rules.filter((r) => r.length === 1).flatMap((r) => of(r[0], 'dst'));
   const localhost = rules.some((r) => r.length === 1 && r[0] === 'to_localhost');
-  if (!ports.length || !refused.length || !localhost) {
-    throw new Error('squid.conf: "http_access deny !<ports>", "deny <private addresses>" or "deny to_localhost" missing before the first allow');
+  const lists = ['private_addresses', 'home_addresses'].every((n) => acls.has(n) && rules.some((r) => r.length === 1 && r[0] === n));
+  if (!ports.length || !lists || !localhost) {
+    throw new Error('squid.conf: "http_access deny !<ports>", "deny private_addresses", "deny home_addresses" or "deny to_localhost" missing before the first allow');
   }
   return { ports, tunnels, refused };
 }
@@ -282,7 +283,7 @@ function egressBlock(files) {
     `- Ports allowed: ${ports.map(code).join(', ')}` +
       (tunnels.length && tunnels.join() !== ports.join() ? `, and only ${tunnels.map(code).join(', ')} through a tunnel (\`CONNECT\`)` : '') +
       '; any other port is refused.',
-    `- Destinations refused, checked on the address the proxy resolves itself: ${refused.map(code).join(', ')}, and the proxy's own addresses.`,
+    `- Destinations refused, checked on the address the proxy resolves itself: ${refused.map(code).join(', ')}, the connection's own public address (learned at the start, then followed), and the proxy's own addresses.`,
     '- Everything else, that is the public Internet, is allowed.',
   ].join('\n');
 }
