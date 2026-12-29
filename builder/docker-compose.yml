@@ -10,7 +10,7 @@ x-logging: &logging                   # Docker's "local" driver: rotated and com
 
 services:
   egress:                             # way out of the virtual machines: public Internet only (images/egress/squid.conf)
-    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.12.1@sha256:0139169775f6ce2fd46ee14c4744cecb568eee1f60a4a99c86a1720dc1efb1a8}
+    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.13.0@sha256:7526f538af0a5a4841f19fa25c327bb63f721ac11b771e499422d80ea743da55}
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp, /run, /var/spool/squid, /var/log/squid]
@@ -24,7 +24,7 @@ services:
     networks: [builder, egress]
 
   builder:
-    image: ${IMAGE_BUILDER:-ghcr.io/bowler-hats/runner-ci-builder:1.12.1@sha256:d0004b7b97c0e8f30a4dec3ca51fff044e41fd10cf9700ca09bc4748f2f0dfe8}
+    image: ${IMAGE_BUILDER:-ghcr.io/bowler-hats/runner-ci-builder:1.13.0@sha256:3acbe55b2b8e721bea1f03bd222b22f44231360bfbdb94b8599fb19bf718d8c3}
     restart: unless-stopped           # restarts after each job (one machine, one job), unless deliberately stopped
     stop_grace_period: 30s            # time to stop the machine and unregister its runner
     read_only: true
@@ -55,6 +55,7 @@ services:
       RUNNER_GROUP: ${BUILDER_GROUP:-Default}   # organization only: runner group, which must refuse public repositories
       JOB_TIMEOUT_MINUTES: ${BUILDER_JOB_TIMEOUT_MINUTES:-60}   # longest job before the machine is stopped
       ALLOWED_ACTORS: ${BUILDER_ALLOWED_ACTORS:-}   # empty: any actor of the served repositories; otherwise comma-separated logins
+      NAME_SERVERS: ${BUILDER_NAME_SERVERS:-https://1.1.1.1/dns-query,https://8.8.8.8/dns-query}   # asked over HTTPS by the machine; public addresses only
       VM_CPUS: ${BUILDER_CPUS:-4}     # whole number: a machine has no half core
       http_proxy: http://egress:3128
       https_proxy: http://egress:3128
