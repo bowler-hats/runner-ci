@@ -1,8 +1,8 @@
 # Start of the egress proxy: squid never runs without refusing the connection's own public address. Behind most routers, that
 # address leads back to the local network (services the router exposes, sometimes the router itself), like the private ones.
 # Two public services are asked for it over HTTPS, certificate checked. Every valid address either of them gives is refused,
-# and stays refused until the container ends: one wrong answer cannot open anything, and two connections that take turns are
-# both covered. No answer at all: squid is not started and the question is asked again; later on, what is known is kept.
+# and stays refused until the container ends: a wrong answer adds a refusal and removes none, and two connections that take
+# turns are both covered. No answer at all: squid is not started and the question is asked again; later on, what is known is kept.
 # No address is ever printed (a log is easily pasted in a public place), only what happens.
 use strict;
 use warnings;
@@ -31,9 +31,11 @@ $SIG{TERM} = $SIG{INT} = sub {
 sub public_address {
   my ($ip) = @_;
   my $byte = qr/(0|[1-9]\d?|1\d\d|2[0-4]\d|25[0-5])/;
-  my ($first, $second) = $ip =~ /\A$byte\.$byte\.$byte\.$byte\z/ or return 0;
+  my ($first, $second, $third) = $ip =~ /\A$byte\.$byte\.$byte\.$byte\z/ or return 0;
   return !($first == 0 || $first == 10 || $first == 127 || $first >= 224 || ($first == 100 && $second >= 64 && $second <= 127) || ($first == 169 && $second == 254)
-    || ($first == 172 && $second >= 16 && $second <= 31) || ($first == 192 && $second == 168) || ($first == 198 && ($second == 18 || $second == 19)));
+    || ($first == 172 && $second >= 16 && $second <= 31) || ($first == 192 && $second == 168)
+    || ($first == 192 && $second == 0 && ($third == 0 || $third == 2)) || ($first == 198 && $second == 51 && $third == 100) || ($first == 203 && $second == 0 && $third == 113)
+    || ($first == 198 && ($second == 18 || $second == 19)));
 }
 
 # The address one service gives, or nothing. openssl is the only HTTPS client of the image.
@@ -108,6 +110,7 @@ while (1) {
     my $pid = fork // die "fork: $!\n";
     if (!$pid) {
       $SIG{TERM} = $SIG{INT} = 'DEFAULT';
+      POSIX::_exit(0) if $stopping;   # stop asked before the line above
       exec '/usr/sbin/squid-gnutls', '-N', '-f', $config;
       POSIX::_exit(1);
     }
@@ -115,8 +118,8 @@ while (1) {
     print "public address known and refused: proxy started\n";
   }
   print "public address unknown: proxy not started, trying again\n" if !$squid && !$told++;
-  my $next = time + ($squid ? $period : 5);
-  while (time < $next && !$stopping) {
+  for (1 .. 2 * ($squid ? $period : 5)) {   # half-seconds counted, not read on a clock that may be set back
+    last if $stopping;
     if ($squid && waitpid($squid, WNOHANG) == $squid) {
       print "squid ended by itself: stopping (restarted by Docker)\n";
       exit 1;

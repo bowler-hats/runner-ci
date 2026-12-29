@@ -38,7 +38,7 @@ check_name_servers() {
       || { echo "BUILDER_NAME_SERVERS \"$server\": https://<IPv4 address>/<path> expected, as https://1.1.1.1/dns-query, comma-separated without spaces" >&2; return 1; }
     o1=${BASH_REMATCH[1]} o2=${BASH_REMATCH[2]} o3=${BASH_REMATCH[3]} o4=${BASH_REMATCH[4]}
     (( o1 <= 255 && o2 <= 255 && o3 <= 255 && o4 <= 255 )) || { echo "BUILDER_NAME_SERVERS \"$server\": not an IPv4 address" >&2; return 1; }
-    # The addresses the proxy refuses (images/egress/squid.conf).
+    # The private addresses the proxy refuses (images/egress/squid.conf).
     if (( o1 == 0 || o1 == 10 || o1 == 127 || o1 >= 224 || (o1 == 100 && o2 >= 64 && o2 <= 127) || (o1 == 169 && o2 == 254) \
        || (o1 == 172 && o2 >= 16 && o2 <= 31) || (o1 == 192 && o2 == 168) || (o1 == 198 && (o2 == 18 || o2 == 19)) \
        || (o1 == 192 && o2 == 0 && (o3 == 0 || o3 == 2)) || (o1 == 198 && o2 == 51 && o3 == 100) || (o1 == 203 && o2 == 0 && o3 == 113) )); then
