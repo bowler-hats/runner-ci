@@ -14,6 +14,7 @@ say disk_gb "$(df --output=size -BG / | tail -n 1 | tr -dc 0-9)"
 
 # The network: public Internet without any setting, nothing private, even for root and even by naming the proxy.
 say internet "$(code https://registry.npmjs.org/)"
+say name_servers "$(yes_no pgrep -f "dnsproxy .*--upstream-mode=parallel --upstream=https://")"   # those vm-dns.sh kept, handed to the service
 say plain_http "$(code http://example.com/)"
 say lan "$(code "http://$LAN/")"
 say lan_root "$(sudo curl -sS -m 8 -o /dev/null -w '%{http_code}' "http://$LAN/" 2>/dev/null)"

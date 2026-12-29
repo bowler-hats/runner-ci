@@ -54,7 +54,7 @@ RUN groupadd --gid 1001 runner && useradd --uid 1001 --gid 1001 --groups docker 
  && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner && chmod 0440 /etc/sudoers.d/runner
 COPY --from=upstream --chown=1001:1001 /files/runner /home/runner
 COPY builder/guest/etc/ /etc/
-COPY --chmod=0755 builder/guest/vm-network.sh builder/guest/vm-job.sh runner/job-started.sh /usr/local/bin/
+COPY --chmod=0755 builder/guest/vm-network.sh builder/guest/vm-dns.sh builder/guest/vm-job.sh runner/job-started.sh /usr/local/bin/
 # Docker Hub limits anonymous pulls per address: Google's public mirror first, for Docker and for the builders buildx creates.
 COPY --chown=1001:1001 builder/guest/buildkitd.default.toml /home/runner/.docker/buildx/buildkitd.default.toml
 RUN chown 1001:1001 /home/runner/.docker /home/runner/.docker/buildx \

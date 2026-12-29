@@ -89,6 +89,7 @@ root 0 the job can be root in its machine (sudo)
 virtualization_flags 0 no nested virtualization offered (vmx, svm)
 kvm no no /dev/kvm in the machine
 internet 200 public Internet over HTTPS, without any setting
+name_servers yes the DNS servers chosen at start reach the service
 plain_http 200 public Internet over HTTP
 lan 000 local network: refused
 lan_root 000 local network, as root: refused
@@ -126,6 +127,7 @@ internet_after_proxy_change yes-200 proxy recreated: cut, then back by itself
 failed_units 0 no failed service in the machine
 CASES
 verdict "another container: nothing to connect to (0), the relay on loopback only" "0 0100007F:0C38" "$listening"
+verdict "no DNS server left out at the start" 0 "$(grep -c 'name servers that do not answer' <<<"$log")"
 verdict "console: the job's start and result, as fixed texts" 2 "$(grep -cxE 'builder: (Running job|completed with result: Succeeded)' <<<"$log")"
 verdict "console: nothing else of a job in Docker's log" no "$(yes_no grep -q console-trace <<<"$log")"
 verdict "host: QEMU runs as uid 1001" 1001 "${qemu#* }"
