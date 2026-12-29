@@ -25,10 +25,32 @@ fi
 timeout_minutes=${JOB_TIMEOUT_MINUTES:-360}
 [[ "$timeout_minutes" =~ ^[1-9][0-9]*$ ]] || { echo "JOB_TIMEOUT_MINUTES \"$timeout_minutes\": whole number of minutes expected: stopping" >&2; exit 1; }
 labels='["self-hosted", "Linux", "X64", "docker"]'
+# DNS servers of the virtual machine: comma-separated https:// addresses, each on a public IPv4 address (a name could not be
+# looked up yet; the local network is out of the machine's reach, by design). check_name_servers LIST: says what is wrong.
+check_name_servers() {
+  local server o1 o2 o3 o4 list byte='(0|[1-9][0-9]{0,2})'   # no leading zero: curl would read it as octal, another address
+  [[ "$1" != *$'\n'* ]] || { echo "BUILDER_NAME_SERVERS: one line expected, servers separated by commas" >&2; return 1; }
+  IFS=, read -ra list <<<"$1"
+  # Four at most: each silent one costs the machine's start several seconds.
+  (( ${#list[@]} >= 1 && ${#list[@]} <= 4 )) || { echo "BUILDER_NAME_SERVERS: 1 to 4 DNS servers expected, ${#list[@]} given" >&2; return 1; }
+  for server in "${list[@]}"; do
+    [[ "$server" =~ ^https://$byte\.$byte\.$byte\.$byte/[A-Za-z0-9._/-]*$ ]] \
+      || { echo "BUILDER_NAME_SERVERS \"$server\": https://<IPv4 address>/<path> expected, as https://1.1.1.1/dns-query, comma-separated without spaces" >&2; return 1; }
+    o1=${BASH_REMATCH[1]} o2=${BASH_REMATCH[2]} o3=${BASH_REMATCH[3]} o4=${BASH_REMATCH[4]}
+    (( o1 <= 255 && o2 <= 255 && o3 <= 255 && o4 <= 255 )) || { echo "BUILDER_NAME_SERVERS \"$server\": not an IPv4 address" >&2; return 1; }
+    # The addresses the proxy refuses (images/egress/squid.conf).
+    if (( o1 == 0 || o1 == 10 || o1 == 127 || o1 >= 224 || (o1 == 100 && o2 >= 64 && o2 <= 127) || (o1 == 169 && o2 == 254) \
+       || (o1 == 172 && o2 >= 16 && o2 <= 31) || (o1 == 192 && o2 == 168) || (o1 == 198 && (o2 == 18 || o2 == 19)) \
+       || (o1 == 192 && o2 == 0 && (o3 == 0 || o3 == 2)) || (o1 == 198 && o2 == 51 && o3 == 100) || (o1 == 203 && o2 == 0 && o3 == 113) )); then
+      echo "BUILDER_NAME_SERVERS \"$server\": private address refused: the virtual machine never reaches the local network, a DNS server there included; give a public one" >&2; return 1
+    fi
+  done
+}
 if [ "${RUNNER_LAUNCH:-}" = vm ]; then
   # Its own label, alone: a job lands here only by asking for it (never through "self-hosted" or "docker").
   labels='["docker-vm"]'
   [ -c /dev/kvm ] || { echo "/dev/kvm missing: hardware virtualization is off on this host (firmware setting), or the device is not given to the container: stopping" >&2; exit 1; }
+  check_name_servers "${NAME_SERVERS:-}" || { echo "stopping" >&2; exit 1; }
 fi
 pid="" runner_id=""
 api() {   # api METHOD path jq-filter [JSON body file] ; return code: that of curl or jq (token refused: stop before any registration)
@@ -63,7 +85,7 @@ as_runner() { setpriv --reuid=runner --regid=runner --init-groups --reset-env --
 # Virtual machine of the builder image: QEMU as the runner user, with the group of /dev/kvm and nothing else; the runner's
 # configuration goes through its standard input. In a subshell replaced by the command: the background process is vm.sh itself.
 as_vm() { exec setpriv --reuid=runner --regid=runner --groups "$(stat -c %g /dev/kvm)" --reset-env -- \
-  env PATH="$PATH" http_proxy="${http_proxy:-}" ALLOWED_ACTORS="${ALLOWED_ACTORS:-}" VM_CPUS="${VM_CPUS:-4}" "$@"; }
+  env PATH="$PATH" http_proxy="${http_proxy:-}" ALLOWED_ACTORS="${ALLOWED_ACTORS:-}" VM_CPUS="${VM_CPUS:-4}" NAME_SERVERS="${NAME_SERVERS:-}" "$@"; }
 
 # Unregister a runner: unregister ID REASON ; prints GitHub's answer (204 deleted, 404 already gone).
 unregister() {

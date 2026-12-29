@@ -331,6 +331,7 @@ A job asks for it by its own label, alone: `runs-on: docker-vm`. Private reposit
 | `BUILDER_CPUS` | `4` | CPU cores of each machine (a whole number). |
 | `BUILDER_MEMORY_MAX` | `9g` | Memory limit of each container; its machine gets 1 GB less (8 GB by default, as GitHub's own runners for private repositories). |
 | `BUILDER_JOB_TIMEOUT_MINUTES` | `60` | Longest job, in minutes: beyond it, the machine is stopped. |
+| `BUILDER_NAME_SERVERS` | `https://1.1.1.1/dns-query,https://8.8.8.8/dns-query` | DNS servers the machines ask, over HTTPS: comma-separated, 4 at most, each on a public IPv4 address, port 443, with a certificate valid for that address (not only for a name). At each start, a server that does not answer, refuses or shows another certificate is left out and named in the log (`name servers that do not answer`). A private address is refused: a machine never reaches the local network. |
 | `IMAGE_BUILDER` | `ghcr.io/bowler-hats/runner-ci-builder:<version>@<digest>` | Builder image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
 | `IMAGE_EGRESS` | `ghcr.io/bowler-hats/runner-ci-egress:<version>@<digest>` | Proxy image, the same as the runners', pinned likewise; set only to roll back. |
 <!-- END GENERATED: builder-variables -->
