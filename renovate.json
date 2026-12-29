@@ -3,52 +3,7 @@
   "extends": [
     "github>bowler-hats/.github:renovate-config"
   ],
-  "ignoreDeps": [
-    "runner-ci-test"
-  ],
-  "vulnerabilityAlerts": {
-    "automerge": false
-  },
   "packageRules": [
-    {
-      "description": "Images published by this repository: the sources tag them `unreleased`; their version and digest is only written in the compose attached to each GitHub release (tools/render-version.mjs).",
-      "matchPackageNames": [
-        "ghcr.io/bowler-hats/runner-ci",
-        "ghcr.io/bowler-hats/runner-ci-egress",
-        "ghcr.io/bowler-hats/runner-ci-clock",
-        "ghcr.io/bowler-hats/runner-ci-backup",
-        "ghcr.io/bowler-hats/runner-ci-builder"
-      ],
-      "enabled": false
-    },
-    {
-      "description": "Base images of the runner, the proxy and the builder: grouped, every Monday.",
-      "matchDepNames": [
-        "ghcr.io/actions/actions-runner",
-        "mcr.microsoft.com/dotnet/runtime-deps",
-        "ubuntu/squid",
-        "ubuntu",
-        "adguard/dnsproxy",
-        "playwright"
-      ],
-      "groupName": "base images",
-      "schedule": [
-        "before 6am on monday"
-      ]
-    },
-    {
-      "description": "Base image of the clock and the builder's Node (Node, version and digest of its Dockerfile): grouped with the other base images, every Monday.",
-      "matchManagers": [
-        "dockerfile"
-      ],
-      "matchDepNames": [
-        "node"
-      ],
-      "groupName": "base images",
-      "schedule": [
-        "before 6am on monday"
-      ]
-    },
     {
       "description": "The runner image keeps the .NET base of the official runner image (its images/Dockerfile): a major of runtime-deps is created from the dashboard only, when the official image moves to it. It waits there as renovate/major-dotnet-runtime.",
       "matchDepNames": [
@@ -59,58 +14,9 @@
       ],
       "groupName": "dotnet runtime",
       "dependencyDashboardApproval": true
-    },
-    {
-      "description": "Compiled Python files (zizmor, backup image): updated by pip-compile (source file and hashes together), not by pip_requirements.",
-      "matchManagers": [
-        "pip_requirements"
-      ],
-      "matchFileNames": [
-        ".github/zizmor-requirements.txt",
-        "images/backup/requirements.txt"
-      ],
-      "enabled": false
-    },
-    {
-      "description": "Never an automatic merge here, whatever the shared preset merges by itself (non-major groups, npm lock file maintenance): every update of this repository is reviewed, then merged by hand together with a repository version (changie fragment, tools/pret.sh).",
-      "matchUpdateTypes": [
-        "major",
-        "minor",
-        "patch",
-        "pin",
-        "pinDigest",
-        "digest",
-        "lockFileMaintenance",
-        "rollback",
-        "bump",
-        "replacement"
-      ],
-      "automerge": false
     }
   ],
-  "docker-compose": {
-    "managerFilePatterns": [
-      "/(^|/)(?:docker-)?compose[^/]*\\.ya?ml$/",
-      "/^tests/[^/]+\\.ya?ml$/"
-    ]
-  },
-  "pip-compile": {
-    "managerFilePatterns": [
-      "/^\\.github/zizmor-requirements\\.txt$/",
-      "/^images/backup/requirements\\.txt$/"
-    ]
-  },
   "customManagers": [
-    {
-      "customType": "regex",
-      "description": "Versions announced by a \"# renovate: datasource=... depName=...\" comment above an ARG of the Dockerfiles.",
-      "managerFilePatterns": [
-        "/(^|/)Dockerfile$/"
-      ],
-      "matchStrings": [
-        "# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>\\S+)\\nARG [A-Z_]+=(?<currentValue>\\S+)"
-      ]
-    },
     {
       "customType": "regex",
       "description": "CI Trivy: image pinned by version and digest in a workflow variable.",

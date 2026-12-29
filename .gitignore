@@ -1,6 +1,8 @@
 .DS_Store
 # Local environment of a test run: sources keep the .env.example template only
 .env
+.env.*
+!.env.example
 dist/
 trivy-sarif/
 node_modules/
