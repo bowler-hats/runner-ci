@@ -13,7 +13,7 @@ x-logging: &logging                   # Docker's "local" driver: rotated and com
 
 services:
   backup:
-    image: ${IMAGE_BACKUP:-ghcr.io/bowler-hats/runner-ci-backup:1.12.0@sha256:692ad90b2d75f5e5ed78985995a87d7418da2d49f8e0d6ec5b3fbcca7b6a5745}
+    image: ${IMAGE_BACKUP:-ghcr.io/bowler-hats/runner-ci-backup:1.12.1@sha256:f8a4d8a6a180ee02f230d82cd01ddce1cfc7c116e466656f0a187d55a9efb530}
     restart: unless-stopped
     user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"   # the image's "node" user; any other id works (the image needs no passwd entry), to write a host folder (never 0)
     read_only: true
