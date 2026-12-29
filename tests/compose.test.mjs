@@ -277,8 +277,10 @@ test('backup image: pinned base (the clock\'s), no npm dependency, restic checke
   assert.match(dockerfile, /sha256sum -c restic\.sha256/, 'the release binary is verified against the release SHA256SUMS');
   assert.match(dockerfile, /--require-hashes --only-binary :all: -r \/tmp\/requirements\.txt/);
   const requirements = read('images/backup/requirements.txt');
-  assert.match(requirements, /^github-backup==\d+\.\d+\.\d+(?: \\\n {4}--hash=sha256:[0-9a-f]{64})+\n?$(?![^])/m, 'one pinned package, ending the file with its hashes and nothing else');
+  // Printable characters only in comments: pip also ends a line at \r or \f, which would hide a second requirement.
+  assert.match(requirements, /^(?:#[ -~]*\n)*github-backup==\d+\.\d+\.\d+(?: \\\n {4}--hash=sha256:[0-9a-f]{64})+(?:\n {4}#[ -~]*)*\n?$/, 'comments, then one pinned package with its hashes, and nothing else but comments');
   assert.equal([...requirements.matchAll(/^[A-Za-z]/gm)].length, 1, 'github-backup has no runtime dependency to pin');
+  assert.equal(read('images/backup/requirements.in').match(/^github-backup==(\S+)$/m)?.[1], requirements.match(/^github-backup==(\S+)/m)[1], 'the source file and the compiled file name the same version');
   assert.doesNotMatch(dockerfile.replace(/^#.*$/gm, ''), /\bnpm\b|package(-lock)?\.json|\bcurl\b/);
   assert.match(dockerfile, /^COPY clock\/github\.mjs clock\/redact\.mjs clock\/healthchecks\.mjs clock\/app\.mjs clock\/server\.mjs \/app\/clock\/$/m, 'the clock\'s modules, not copies');
   assert.match(dockerfile, /^COPY backup\/\*\.mjs \/app\/backup\/$/m);

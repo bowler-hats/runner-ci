@@ -60,12 +60,13 @@
       "dependencyDashboardApproval": true
     },
     {
-      "description": "zizmor: updated by pip-compile (hashes), not by pip_requirements.",
+      "description": "Compiled Python files (zizmor, backup image): updated by pip-compile (source file and hashes together), not by pip_requirements.",
       "matchManagers": [
         "pip_requirements"
       ],
       "matchFileNames": [
-        ".github/zizmor-requirements.txt"
+        ".github/zizmor-requirements.txt",
+        "images/backup/requirements.txt"
       ],
       "enabled": false
     },
@@ -94,7 +95,8 @@
   },
   "pip-compile": {
     "managerFilePatterns": [
-      "/^\\.github/zizmor-requirements\\.txt$/"
+      "/^\\.github/zizmor-requirements\\.txt$/",
+      "/^images/backup/requirements\\.txt$/"
     ]
   },
   "customManagers": [

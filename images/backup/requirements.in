@@ -1,0 +1,3 @@
+# github-backup (no runtime dependency), installed with pip --require-hashes in the image.
+# Compiled into requirements.txt with its hashes; Renovate updates both.
+github-backup==0.69.2
