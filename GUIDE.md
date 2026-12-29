@@ -47,7 +47,7 @@ All five images are built by this repository's CI from `images/`; the runner has
 | `runner-ci-builder`, virtual machine | Copied from `adguard/dnsproxy:v0.87.1` | `/opt/dnsproxy/dnsproxy` to `/usr/local/bin/dnsproxy` |
 | `runner-ci-builder`, virtual machine | Copied from `ghcr.io/actions/actions-runner:2.339.1` | `/files/runner` to `/home/runner` |
 | `runner-ci-builder`, virtual machine | Copied file | `builder/guest/etc/` to `/etc/` |
-| `runner-ci-builder`, virtual machine | Copied file | `builder/guest/vm-network.sh builder/guest/vm-job.sh runner/job-started.sh` to `/usr/local/bin/` |
+| `runner-ci-builder`, virtual machine | Copied file | `builder/guest/vm-network.sh builder/guest/vm-dns.sh builder/guest/vm-job.sh runner/job-started.sh` to `/usr/local/bin/` |
 | `runner-ci-builder`, virtual machine | Copied file | `builder/guest/buildkitd.default.toml` to `/home/runner/.docker/buildx/buildkitd.default.toml` |
 <!-- END GENERATED: images -->
 

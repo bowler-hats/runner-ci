@@ -30,7 +30,7 @@ socat "TCP-LISTEN:3128,bind=127.0.0.1,reuseaddr,fork,nodelay" "TCP:${proxy%/},no
 mkfifo "$dir/console"
 # shellcheck disable=SC2016 # awk's own variables
 mawk -W interactive -v started="$dir/started" -v trial="${VM_TRIAL:+yes}" '
-  BEGIN { n = split("Connected to GitHub|Listening for Jobs|Running job|completed with result: Succeeded|completed with result: Failed|completed with result: Canceled|Not configured|Runner connect error|cannot receive messages|Kernel panic|Out of memory", text, "|") }
+  BEGIN { n = split("Connected to GitHub|Listening for Jobs|Running job|completed with result: Succeeded|completed with result: Failed|completed with result: Canceled|Not configured|Runner connect error|Runner reconnected|cannot receive messages|Kernel panic|Out of memory", text, "|") }
   NR == 1 { printf "" > started; close(started) }
   !ready { print; if (/builder: system ready|Listening for Jobs|Running job/) ready = 1; next }
   trial && /TRIAL/ { print; next }
