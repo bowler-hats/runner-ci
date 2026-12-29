@@ -53,7 +53,7 @@ answer www.cloudflare.com $'500\nip=5.6.7.60'; sleep 6
 verdict "address given with an error status rejected" "000/000" "$(get "http://$P.50/")"
 echo "== One service answers: it is enough"
 rm "$work/www.cloudflare.com"; answer checkip.amazonaws.com $P.60
-wait_said "proxy started"; sleep 1
+wait_said "proxy started"; for _ in $(seq 40); do [ "$(get "http://$P.50/")" = 200/000 ] && break; sleep 0.5; done   # squid listens a moment after its launch
 verdict "the rest of the Internet" "200/000" "$(get "http://$P.50/")"
 verdict "the connection's address, HTTP" "403/000" "$(get "http://$P.60/")"
 verdict "the connection's address, tunnel" "000/403" "$(get "https://$P.60/")"
