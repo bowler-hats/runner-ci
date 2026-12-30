@@ -6,7 +6,7 @@
 // - every minute: the runs of the default branch, the merged pull requests (version released), the report issue, the clock;
 // - every 5 minutes: the list of repositories, the registers of the projects (the only files the App may read).
 import { machineOf } from './machines.mjs';
-import { readReport, readDue } from './report.mjs';
+import { readReport, readDue, readAlert } from './report.mjs';
 import { readRegister } from './registers.mjs';
 
 const MINUTE = 60_000;
@@ -47,6 +47,12 @@ export function hasFailed(checks, draft) {
 const VALIDATE = /^À valider par [^:\n]{1,40}:[ \t]*(.+)$/m;
 export const askOf = (body) => VALIDATE.exec(body ?? '')?.[1].trim() ?? null;
 export const riskOf = (body) => /^Risk:[ \t]*(.+)$/m.exec(body ?? '')?.[1].trim() ?? null;
+
+// What a pull request of a public repository does, in French: the first sentence of its French section.
+export function frenchOf(body) {
+  const line = /^## Détail \(français\)[ \t]*\r?\n([^]*)/m.exec(body ?? '')?.[1].split(/\r?\n/).find((l) => l.trim() && !/^\s*(#|<!--|[A-Z][a-zé]+:)/.test(l));
+  return line?.replace(/^\s*[-*]\s+/, '').replace(/[*`]/g, '').split(/(?<=[.!?])\s/)[0].trim().slice(0, 200) || null;
+}
 
 // Where a pull request was made: the thread and the project its body links to (written by the sessions that open them).
 const THREAD = /https:\/\/claude\.ai\/code\/project\/(chan_[A-Za-z0-9]+)\?thread=(cmsg_[A-Za-z0-9]+)/;
@@ -219,7 +225,7 @@ export function createReader({ config, client, tokens, machines, log, versions =
       if (found) {
         reportRepo = r; report = readReport(found); lostReport = !report;
         due = readDue(found, config.dueFile ? await fileOf(r, config.dueFile) : null);
-        alerts = l.filter((i) => !i.pull_request && /^Urgent\b/.test(i.title)).map((i) => ({ title: i.title, url: i.html_url }));
+        alerts = l.filter((i) => !i.pull_request && /^Urgent\b/.test(i.title)).map(readAlert);
         return;
       }
     }
@@ -311,8 +317,8 @@ export function createReader({ config, client, tokens, machines, log, versions =
       }
       const prs = r.pulls.map((p) => {
         const c = r.checks.get(p.head.sha), ask = askOf(p.body);
-        if (c?.sign) signatures.push({ repo: r.name, n: p.number, sha: p.head.sha, title: p.title, at: c.sign, why: ask ?? riskOf(p.body), link: config.signPage ? `${config.signPage}/#v=1&repo=${encodeURIComponent(r.full)}&rid=${r.id}&pr=${p.number}&sha=${p.head.sha}` : p.html_url, act: config.signPage ? 'sign' : 'read' });
-        else if (ask && c && !c.judged) signatures.push({ repo: r.name, n: p.number, sha: p.head.sha, title: p.title, at: p.updated_at, why: ask, link: p.html_url, act: 'read' });
+        if (c?.sign) signatures.push({ repo: r.name, n: p.number, sha: p.head.sha, title: p.title, at: c.sign, why: ask ?? riskOf(p.body), says: ask ?? frenchOf(p.body), link: config.signPage ? `${config.signPage}/#v=1&repo=${encodeURIComponent(r.full)}&rid=${r.id}&pr=${p.number}&sha=${p.head.sha}` : p.html_url, act: config.signPage ? 'sign' : 'read' });
+        else if (ask && c && !c.judged) signatures.push({ repo: r.name, n: p.number, sha: p.head.sha, title: p.title, at: p.updated_at, why: ask, says: ask, link: p.html_url, act: 'read' });
         return { n: p.number, title: p.title, thread: madeIn(p.body)?.thread ?? null, draft: p.draft, bot: botName(p.user), failed: !!c && !c.sign && (c.refused || hasFailed(c.list, p.draft)) };
       });
       for (const x of r.mains?.values() ?? []) if (FAILED.has(x.conclusion) && now() - Date.parse(x.updated_at) < WEEK) broken.push({ key: `main:${r.name}:${x.workflow_id}`, what: `${r.name} : échec sur la branche principale`, detail: x.name, at: x.updated_at, repo: r.name, url: x.html_url });
@@ -326,7 +332,7 @@ export function createReader({ config, client, tokens, machines, log, versions =
     if (report && now() - Date.parse(report.at) > 7 * 60 * MINUTE) broken.push({ what: 'Contrôle à l’arrêt', detail: 'aucun passage depuis plus de 7 h', todo: 'Regarder le dernier passage du contrôle sur GitHub.', url: report.url });
     if (lostReport) broken.push({ what: 'Contrôle introuvable', detail: `le ticket « ${config.reportTitle} » est fermé, ou a changé de forme`, todo: 'Regarder le dernier passage du contrôle sur GitHub.' });
     // An urgent gap is a line of the report, which the board already counts, and an issue: said once.
-    if (!report?.list.some((g) => g.urgent)) for (const a of alerts) broken.push({ what: a.title, detail: 'alerte ouverte par le contrôle', url: a.url });
+    if (!report?.list.some((g) => g.urgent)) for (const { repo, why, ...a } of alerts) broken.push({ ...a, alert: true, todo: 'Ouvrir le ticket : il dit quoi vérifier.', ...(why && { why }), ...(repo && { repo }) });
     signatures.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     jobs.sort((a, b) => Date.parse(a.started ?? a.created) - Date.parse(b.started ?? b.created) || a.id - b.id);
     return { org: config.org, server: config.server, repos: out, machines: { ...machines.state(), ...(refused && { unread: true }) }, jobs, signatures, broken, services: services(), gaps: report, due, topics: topics(all), projects: projects(all) };

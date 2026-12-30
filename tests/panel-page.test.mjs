@@ -34,6 +34,8 @@ test('verdict: all well, slowed, stopped; a machine gone is named, one that cann
   p.render(state({ machines: { runners: [null, null], builders: [null], expected: { runners: 2, builders: 1 }, unread: true } }));
   assert.equal(says()[0], 'Tout roule', 'the server says by itself that the list is refused');
   assert.match(p.one('#runners').innerHTML, /état inconnu/);
+  p.render(state({ machines: { runners: [], builders: [], expected: { runners: 0, builders: 0 }, unread: true } }));
+  assert.match(p.one('#builder').innerHTML, /état inconnu : liste illisible/);
 });
 
 test('no news: the verdict is the silence and its reason', () => {
@@ -127,4 +129,15 @@ test('the start page says why nothing is read yet', async () => {
   vm.runInNewContext(live, { document: { getElementById: () => why }, fetch: async () => ({ ok: true, status: 200, json: async () => stage }), location: { reload() { throw new Error('reloaded'); } }, setTimeout() {}, clearTimeout() {}, Date });
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(why.textContent, 'GitHub ne répond pas');
+});
+
+test('the foot of the page: the same urgent count as the problems, what waits for a decision, what Claude is on', () => {
+  const p = page(), foot = () => p.one('#services').innerHTML, pr = (open) => ({ repo: 'widget', n: 1, title: 't', open, at: at() });
+  const base = { gaps: { at: at(), url: 'https://x', total: 63, list: [] }, projects: [{ repo: 'widget', name: 'widget', done: 1, todo: 2, later: 0, owner: [{ id: 'A-1', title: 'Choose' }, { id: 'A-2', title: 'Sign' }], lots: [], week: 1 }], topics: [{ url: 'https://a', at: at(), prs: [pr(false)] }, { url: 'https://b', at: at(), prs: [pr(true)] }] };
+  p.render(state(base));
+  assert.match(foot(), /63 écarts, aucun urgent.*1 sujet en cours.*À décider<\/b><span>2 points/);
+  p.render(state({ ...base, broken: [{ what: 'Dépôt x absent', detail: 'alerte urgente du contrôle', alert: true, url: 'https://x' }] }));
+  assert.match(foot(), /svc soon" data-k="gaps:"><b>Contrôle<\/b><span>63 écarts, 1 alerte urgente/);
+  assert.match(p.run('detail("mine:", true)'), /widget · Choose.*A-1/);
+  assert.match(p.one('#topics').innerHTML, /https:\/\/b.*https:\/\/a/, 'what goes on first');
 });

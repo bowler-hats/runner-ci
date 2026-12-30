@@ -2,12 +2,19 @@
 // expiry dates read at their source; the file it is made from gives, for each, the page and the gesture that renews it.
 const ROW = /^\| (écart|urgent) \| \w+ \| (\S+) \| (.*?) \| (?:\[[^\]]*\]\((https:\/\/[^\s)]+)\))?\s*\|$/gm;
 
+const rowsOf = (body) => [...body.matchAll(ROW)].map(([, grade, repo, text, url]) => ({ urgent: grade === 'urgent', repo: repo === '(org)' ? 'organisation' : repo, text: text.replace(/\\\|/g, '|').replace(/`/g, ''), url: url ?? null }));
+
 export function readReport(issue) {
   const body = issue?.body ?? '', total = /(\d+) écart\(s\) \(dont (\d+) urgent\(s\)\)/.exec(body);
   if (!total) return null;
   const at = /Passage du (\d{4}-\d\d-\d\d) (\d\d:\d\d) UTC/.exec(body);
-  const list = [...body.matchAll(ROW)].map(([, grade, repo, text, url]) => ({ urgent: grade === 'urgent', repo: repo === '(org)' ? 'organisation' : repo, text: text.replace(/\\\|/g, '|').replace(/`/g, ''), url: url ?? null }));
-  return { at: at ? `${at[1]}T${at[2]}:00Z` : issue.updated_at, url: issue.html_url, total: Number(total[1]), list };
+  return { at: at ? `${at[1]}T${at[2]}:00Z` : issue.updated_at, url: issue.html_url, total: Number(total[1]), list: rowsOf(body) };
+}
+
+// An urgent issue of the same check: its title names a kind of trouble, the first row of its table what is concerned.
+export function readAlert(issue) {
+  const [row, ...others] = rowsOf(issue.body ?? ''), title = issue.title.replace(/^Urgent\s*:\s*/, ''), what = row ? row.text.split(' : ')[0] : title;
+  return { what: what.charAt(0).toUpperCase() + what.slice(1), detail: `alerte urgente du contrôle${others.length ? `, et ${others.length} de plus dans le ticket` : ''}`, why: row?.text ?? null, repo: row && row.repo !== 'organisation' ? row.repo : null, url: issue.html_url };
 }
 
 const iso = (t) => (Number.isFinite(t) ? new Date(t).toISOString() : null);

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createClient, createTokens } from '../images/clock/github.mjs';
 import { readConfig, PERMISSIONS, FILES } from '../images/clock/panel/config.mjs';
 import { createMachines, machineOf, GRACE } from '../images/clock/panel/machines.mjs';
-import { createReader, pace, awaitsSignature, hasFailed, askOf, riskOf, madeIn, roundSleep, FAST, IDLE, SLOWEST } from '../images/clock/panel/reader.mjs';
+import { createReader, pace, awaitsSignature, hasFailed, askOf, riskOf, frenchOf, madeIn, roundSleep, FAST, IDLE, SLOWEST } from '../images/clock/panel/reader.mjs';
 import { readRegister, statusOf, shortTitle } from '../images/clock/panel/registers.mjs';
 import { readReport, readDue } from '../images/clock/panel/report.mjs';
 import { world, fakeFetch, KEYS, REGISTER, ARCHIVE, REPORT, WANTED, THREAD } from './panel-fake.mjs';
@@ -60,6 +60,9 @@ test('words of a pull request: signature awaited, reason, thread, failure', () =
   assert.ok(!awaitsSignature([...a("needs the owner's approval of its head commit"), ...a('sensitive draft: not asked yet')]));
   assert.equal(askOf('À valider par Alice : adds a right\nmore'), 'adds a right');
   assert.equal(riskOf('Risk: low'), 'low');
+  assert.equal(frenchOf('What: x\n\n## Détail (français)\n\n- **Un** `outil` de plus. Et la suite.\nRelecture: y'), 'Un outil de plus.');
+  assert.equal(frenchOf('## Détail (français)\n\nRelecture: y'), null);
+  assert.equal(frenchOf('no section'), null);
   assert.deepEqual(madeIn(`x ${THREAD})`), { thread: THREAD, project: 'https://claude.ai/code/project/chan_01Abc' });
   assert.equal(madeIn('https://claude.ai.evil.example/code/project/chan_1?thread=cmsg_1'), null);
   assert.ok(hasFailed([{ name: 'check', conclusion: 'failure' }], false));
@@ -290,7 +293,8 @@ test('a report closed or changed is said, and found again within minutes; the ur
   w.issues.tower = [{ ...kept[0], body: REPORT.replace('| urgent |', '| écart |') }, kept[1]];
   w.now += 5 * 60_000; await r.round();
   assert.ok(!whats(r).includes('Contrôle introuvable'));
-  assert.ok(whats(r).includes('Urgent : something'));
+  const alert = r.state().broken.find((b) => b.alert);
+  assert.deepEqual([alert.what, alert.why], ['Repository gone is missing', 'repository gone is missing : deleted or moved'], 'what is concerned, not the kind of trouble');
   w.issues.tower = [{ ...kept[0], body: 'another form' }];
   w.now += 61_000; await r.round();
   assert.ok(whats(r).includes('Contrôle introuvable'));

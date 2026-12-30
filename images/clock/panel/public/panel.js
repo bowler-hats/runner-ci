@@ -22,7 +22,7 @@ const WORDS = { check: "contrôles", ci: "contrôles", common: "règles communes
 const word = (n) => WORDS[n.toLowerCase()] || n;
 const jobOf = (j) => { const n = word(j.name.split(" / ")[0]), w = word(j.wf); return imageOf(j) ? `image « ${imageOf(j)} »` : n === w ? w : `${w} · ${n}`; };
 const STEPS = [[/^Set up /, "Préparation"], [/^Build every platform/, "Construction de l’image"], [/^Trivy/, "Recherche de failles"], [/^(Push|Publish)/, "Envoi de l’image"], [/^(Post |Complete job)/, "Rangement"], [/^Run actions\/checkout/, "Copie du code"], [/^Scripts at|^Source of|^Paths of/, "Préparation"], [/^QEMU|setup-buildx/, "Préparation de la construction"], [/^Pull request \(read as data\)/, "Lecture de la PR"], [/^Pinned tools/, "Installation des outils"], [/^Run actions\/setup-/, "Installation des outils"], [/login-action/, "Connexion au dépôt d’images"], [/attest/, "Preuve d’origine"], [/upload-artifact|download-artifact/, "Transfert de fichiers"], [/build-push-action/, "Construction de l’image"]];
-const stepOf = (s) => { for (const [re, w] of STEPS) if (re.test(s.name)) return w; return s.name.replace(/^Run /, "").replace(/@[0-9a-f]{40}/, "").replace(/ \([^)]*\)$/, ""); };
+const stepOf = (s) => { for (const [re, w] of STEPS) if (re.test(s.name)) return w; return s.name.replace(/^Run /, "").replace(/@[0-9a-f]{40}/, "").replace(/ \([^)]*\)$/, "").replace(/^[\w.-]+\/[\w./-]*?([\w.-]+)\/?$/, "$1"); };
 // Neighbouring steps that read the same are one step on the panel (four setup steps in a row say nothing more).
 const merge = (steps) => steps.reduce((out, s) => { const w = stepOf(s), p = out.at(-1); if (p && p.word === w) { p.end = s.end; p.start ||= s.start; } else out.push({ ...s, word: w }); return out; }, []);
 const cur = (j) => { const i = j.steps.findIndex((s) => s.start && !s.end); return i < 0 ? j.steps.filter((s) => s.end).length : i; };
@@ -62,6 +62,13 @@ function problems(s) {
   return out.map((b) => ({ ...b, key: b.key ?? [b.what, b.url, b.detail].join("|") })).sort((a, b) => !!b.stop - !!a.stop);
 }
 
+// Urgent gaps of the report, or the alerts opened beside it: the foot of the page says what the problems above say.
+const CALM = "aucun urgent";
+function urgents() {
+  const gaps = S.gaps.list.filter((g) => g.urgent).length, alerts = S.broken.filter((b) => b.alert).length;
+  return gaps ? `dont ${many(gaps, "urgent")}` : alerts ? many(alerts, "alerte urgente", "alertes urgentes") : CALM;
+}
+
 function render(state) {
   delete cache["#verdict"];                               // a lost link wrote its own words there
   S = { ...state, gaps: state.gaps ?? { list: [], total: 0 }, broken: problems(state), jobs: state.jobs.map((j) => ({ ...j, steps: merge(j.steps) })) }; skew = Date.now() - ms(state.now ?? state.at);
@@ -81,32 +88,34 @@ function render(state) {
   // Every repository of the organization is listed, always at the same place, the quiet ones toned down. Past ROWS they
   // are folded into one line that counts them and opens their list.
   const quiet = (r) => !color(r.name) && !r.prs.length && !r.unread, fold = S.repos.length > ROWS ? S.repos.filter(quiet) : [];
-  put("#count", `${S.repos.length} dont ${S.repos.filter((r) => color(r.name)).length} en activité`);
+  put("#count", `${S.repos.length} dont ${new Set(run.map((j) => j.repo)).size} au travail`);
   put("#repos", S.repos.filter((r) => !fold.includes(r)).map((r) => { const c = color(r.name), n = r.prs.length; return `<button class="repo ${c ? "active" : quiet(r) ? "quiet" : ""}" style="--c:var(--${c || "line"})" data-k="repo:${esc(r.name)}" data-repo="${esc(r.name)}">${r.private ? LOCK : "<span></span>"}<span class="n">${esc(r.name)}</span><span class="p">${r.unread ? "non lu" : n ? `${n} PR` : ""}</span></button>`; }).join("") + (fold.length ? `<button class="repo quiet" data-k="quiet:"><span></span><span class="n">+ ${many(fold.length, "dépôt")} au repos</span><span></span></button>` : ""));
   put("#queue", wait.length > 3 ? chips(wait) : wait.length ? wait.map((j) => `<button data-k="job:${j.id}" data-repo="${esc(j.repo)}">${esc(j.repo)} · ${esc(jobOf(j))} · <span data-since="${esc(j.created)}"></span></button>`).join("") : "<em>vide</em>");
   const at = (list, id) => run.find((j) => j.slot === id && list.includes(id));
   const busy = (l) => l.filter((id) => id && at(l, id)).length;
-  put("#runners", `<div class="head"><h2>Runners du ${esc(S.server)}</h2><span>${R.length ? `${busy(R)} sur ${R.length} au travail` : ""}</span></div>` + (R.length ? R.map((id, i) => row(`Runner ${i + 1}`, at(R, id), "", !!id)).join("") : '<p class="empty">aucune machine vue en ligne</p>'));
-  put("#builder", `<div class="head"><h2>Builder du ${esc(S.server)} <small>constructeur d’images</small></h2><span>${B.length ? `${busy(B)} sur ${B.length} au travail` : ""}</span></div>` + (B.length ? B.map((id, i) => row(B.length > 1 ? `Machine ${i + 1}` : "Machine", at(B, id), "build", !!id)).join("") : '<p class="empty">aucune machine vue en ligne</p>'));
+  const none = `<p class="empty">${S.machines.unread ? "état inconnu : liste illisible" : "aucune machine vue en ligne"}</p>`;
+  put("#runners", `<div class="head"><h2>Runners du ${esc(S.server)}</h2><span>${R.length ? `${busy(R)} sur ${R.length} au travail` : ""}</span></div>` + (R.length ? R.map((id, i) => row(`Runner ${i + 1}`, at(R, id), "", !!id)).join("") : none));
+  put("#builder", `<div class="head"><h2>Builder du ${esc(S.server)} <small>constructeur d’images</small></h2><span>${B.length ? `${busy(B)} sur ${B.length} au travail` : ""}</span></div>` + (B.length ? B.map((id, i) => row(B.length > 1 ? `Machine ${i + 1}` : "Machine", at(B, id), "build", !!id)).join("") : none));
   const G = run.filter((j) => where(j) === "github");
   put("#github", `<div class="head"><h2>Machines de GitHub</h2><span>${G.length ? `${G.length} au travail` : ""}</span></div>` + (G.length ? `<div class="rows ${G.length > 4 ? "many" : ""} ${G.length > 8 ? "crowd" : ""}">${G.map((j) => row("GitHub", j)).join("")}</div>` : '<p class="empty">au repos</p>'));
   $("#sign").classList.toggle("on", !!S.signatures.length);
   $("#sign").classList.toggle("many", S.signatures.length > 3);
-  put("#sign", `<div class="head"><h2>Signatures attendues</h2></div>` + (S.signatures.length ? S.signatures.map((s) => `<div class="sig" data-repo="${esc(s.repo)}"><button class="open" data-k="sign:${esc(s.repo)}:${s.n}"><b>${esc(s.repo)} · PR ${s.n}</b><span class="what">${esc(s.title)}</span><span class="age">${ago(s.at)}</span></button><a class="go" target="_blank" rel="noreferrer noopener" href="${esc(s.link)}">${ACT[s.act] || "Signer"}</a></div>`).join("") + MORE("signs:") : '<p class="empty">aucune</p>'));
+  put("#sign", `<div class="head"><h2>Signatures attendues</h2></div>` + (S.signatures.length ? S.signatures.map((s) => `<div class="sig" data-repo="${esc(s.repo)}"><button class="open" data-k="sign:${esc(s.repo)}:${s.n}"><b>${esc(s.repo)} · PR ${s.n}</b><span class="what">${esc(s.says || s.title)}</span><span class="age">${ago(s.at)}</span></button><a class="go" target="_blank" rel="noreferrer noopener" href="${esc(s.link)}">${ACT[s.act] || "Signer"}</a></div>`).join("") + MORE("signs:") : '<p class="empty">aucune</p>'));
   $("#broken").hidden = !S.broken.length;
   put("#broken", `<div class="head"><h2>Problèmes</h2></div>` + S.broken.map((b) => `<button class="bad ${b.stop ? "" : "soft"}" data-k="bad:${esc(b.key)}" data-repo="${esc(b.repo || "")}"><b>${esc(b.what)}</b><span>${esc(b.detail)}</span></button>`).join("") + MORE("bads:"));
   // Open pull requests whose checks failed: to be taken up again, not a breakdown.
   const F = S.repos.map((r) => [r.name, r.prs.filter((p) => p.failed)]).filter(([, p]) => p.length);
   $("#failed").hidden = !F.length;
-  put("#failed", `<div class="head"><h2>PR en échec</h2><span>à reprendre, rien d’arrêté</span></div>` + F.map(([n, p]) => `<div class="f" data-repo="${esc(n)}"><b>${esc(n)}</b><span>${p.map((x) => `<button data-k="pr:${esc(n)}:${x.n}" data-repo="${esc(n)}">${x.n}</button>`).join("")}</span></div>`).join("") + MORE("fails:"));
+  put("#failed", `<div class="head"><h2>PR en échec</h2><span>à reprendre par Claude, rien d’arrêté</span></div>` + F.map(([n, p]) => `<div class="f" data-repo="${esc(n)}"><b>${esc(n)}${p.every((x) => x.bot) ? ` <i>${esc([...new Set(p.map((x) => x.bot))].join(", "))}</i>` : ""}</b><span>${p.map((x) => `<button data-k="pr:${esc(n)}:${x.n}" data-repo="${esc(n)}">${x.n}</button>`).join("")}</span></div>`).join("") + MORE("fails:"));
   put("#out", `<div class="head"><h2>Dernières versions sorties</h2></div>` + S.repos.filter((r) => r.version).sort((a, b) => ms(b.version.at) - ms(a.version.at)).slice(0, 8).map((r) => `<div class="o" data-repo="${esc(r.name)}"><b>${esc(r.name)}</b><span>${esc(r.version.tag)}</span><span>${ago(r.version.at)}</span></div>`).join(""));
-  const bots = S.repos.flatMap((r) => r.prs.filter((p) => p.bot === "Renovate")), due = S.due.find((d) => d.at), urgent = S.gaps.list.filter((g) => g.urgent).length;
+  const bots = S.repos.flatMap((r) => r.prs.filter((p) => p.bot === "Renovate")), due = S.due.find((d) => d.at), urgent = urgents(), mine = S.projects.filter((p) => p.owner.length), points = mine.reduce((n, p) => n + p.owner.length, 0), going = S.topics.filter((t) => t.prs.some((p) => p.open)).length;
   const foot = (k, name, text, c = "") => `<button class="svc ${c}" data-k="${k}"><b>${name}</b><span>${text}</span></button>`;
   put("#services", S.services.map((s, i) => foot(`svc:${i}`, esc(s.name), esc(s.text), s.ko ? "ko" : "")).join("")
-    + (S.gaps.url ? foot("gaps:", "Contrôle", `${many(S.gaps.total ?? S.gaps.list.length, "écart")}, ${urgent ? `dont ${many(urgent, "urgent")}` : "aucun urgent"}`, urgent ? "ko" : "") : "")
-    + foot("bots:", "Renovate", bots.length ? `${many(bots.length, "mise à jour", "mises à jour")}${bots.some((p) => p.failed) ? `, ${bots.filter((p) => p.failed).length} en échec` : ""}` : "aucune mise à jour")
+    + (S.gaps.url ? foot("gaps:", "Contrôle", `${many(S.gaps.total ?? S.gaps.list.length, "écart")}, ${urgent}`, urgent === CALM ? "" : "soon") : "")
+    + foot("bots:", "Renovate", bots.length ? `${many(bots.length, "PR", "PR")}${bots.some((p) => p.failed) ? `, ${bots.filter((p) => p.failed).length} en échec` : ""}` : "aucune mise à jour")
     + (S.due.length ? foot("due:", "Échéances", due ? `${esc(due.name)} ${when(due)}` : "aucune date connue", due && ms(due.at) < now() ? "ko" : due && left(due) <= SOON ? "soon" : "") : "")
-    + foot("topics:", "Claude", S.topics.length ? `${many(S.topics.length, "sujet")} depuis 24 h` : "aucun sujet depuis 24 h"));
+    + foot("topics:", "Claude", going ? `${many(going, "sujet")} en cours` : "aucun sujet en cours")
+    + (S.projects.length ? foot("mine:", "À décider", points ? many(points, "point") : "rien", points ? "sign" : "") : ""));
   projects();
   fit();
   tick(); if (tipFor) showTip(tipFor); else wires(null);
@@ -138,13 +147,15 @@ const topicState = (t) => { const open = t.prs.filter((p) => p.open); return t.p
 // The pull request that best names a topic: not one that only keeps the notes.
 const topicName = (t) => (t.prs.find((p) => !/^(registre|contexte|passation)\b/i.test(p.title)) || t.prs[0]).title;
 const topicRow = (t) => { const [c, w] = topicState(t); return `<a class="st topic ${c}" target="_blank" rel="noreferrer noopener" href="${esc(t.url)}"><span><b>${esc(topicName(t))}</b><i>${w} · ${esc([...new Set(t.prs.map((p) => p.repo))].join(", "))}</i></span><span>${ago(t.at)}</span></a>`; };
+// Those going on first, then the finished ones, newest first in each.
+const topicsNow = () => [...S.topics].sort((a, b) => b.prs.some((p) => p.open) - a.prs.some((p) => p.open));
 const lotsOf = (p, ...st) => p.lots.filter((l) => st.includes(l.state));
 function projects() {
-  put("#plans", `<div class="plan th"><span>Projet</span><span>Avancement du registre</span><span>Lots en cours</span><span>Attend le propriétaire</span><span>Terminé en 7 jours</span></div>` + S.projects.map((p) => {
+  put("#plans", `<div class="plan th"><span>Projet</span><span>Avancement du registre</span><span>Lots en cours</span><span>À décider</span><span>Terminé en 7 jours</span></div>` + S.projects.map((p) => {
     const run = lotsOf(p, "run"), all = p.done + p.todo || 1;
     return `<button class="plan" data-k="plan:${esc(p.repo)}"><span class="n">${esc(p.name)}</span><span class="bar"><span><i style="width:${100 * p.done / all}%"></i></span><em>${p.todo ? `${p.done} faites, ${p.todo} à faire` : "tout est fait"}</em></span><span class="l">${run.length ? `${esc(run[0].title)}${run.length > 1 ? ` <em>+ ${run.length - 1}</em>` : ""}` : '<em class="none">aucun</em>'}</span><span class="o ${p.owner.length ? "on" : ""}">${p.owner.length || "0"}</span><span class="o">${p.week ?? "–"}</span></button>`;
   }).join("") + (S.projects.length ? "" : '<p class="empty">Aucun registre lisible : l’appli du panneau n’a pas le droit de les lire, ou pas encore.</p>'));
-  const shown = S.topics.slice(0, S.topics.length > 9 ? 8 : 9);
+  const shown = topicsNow().slice(0, S.topics.length > 9 ? 8 : 9);
   put("#topics", `<div class="head"><h2>Sujets chez Claude</h2><span>depuis 24 h</span></div>` + (shown.length ? shown.map(topicRow).join("") : '<p class="empty">aucun</p>') + (S.topics.length > shown.length ? `<button class="more" data-k="topics:">+ ${many(S.topics.length - shown.length, "autre")}</button>` : ""));
 }
 function view(v) { document.body.dataset.view = v; if (S) fit(); $$("#views button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === v)); hideTip(); try { localStorage.setItem("panel-view", v); } catch { /* private window */ } }
@@ -197,8 +208,8 @@ function detail(key, full) {
   }
   if (kind === "gaps" && id) return wrap(`Écarts de réglage · ${esc(id)}`, `<ul>${gapsOf(id).map((g) => `<li class="st gap ${g.urgent ? "f" : ""}"><span>${esc(g.text)}</span><span>${/^https:/.test(g.url) ? gh(g.url, "Ouvrir") : ""}</span></li>`).join("")}</ul><div class="acts"><button data-k="gaps:">Tous les écarts</button></div>`);
   if (kind === "gaps") {
-    const by = [...new Set(S.gaps.list.map((g) => g.repo))].map((n) => [n, gapsOf(n)]).sort((a, b) => b[1].length - a[1].length), hot = S.gaps.list.filter((g) => g.urgent).length;
-    return wrap("Contrôle", `<p>${many(S.gaps.total ?? S.gaps.list.length, "écart")} entre les réglages et ce qui est voulu, ${hot ? `dont ${many(hot, "urgent")}` : "aucun urgent"}.</p><p class="mut">Dernier passage ${ago(S.gaps.at)}.</p>` + (full ? `<ul>${by.map(([n, l]) => `<li class="st go2 ${l.some((g) => g.urgent) ? "f" : "q"}" data-k="gaps:${esc(n)}" tabindex="0"><span>${esc(n)}</span><span>${many(l.length, "écart")}</span></li>`).join("")}</ul><div class="acts">${gh(S.gaps.url, "Ticket sur GitHub")}</div>` : ""));
+    const by = [...new Set(S.gaps.list.map((g) => g.repo))].map((n) => [n, gapsOf(n)]).sort((a, b) => b[1].length - a[1].length);
+    return wrap("Contrôle", `<p>${many(S.gaps.total ?? S.gaps.list.length, "écart")} entre les réglages et ce qui est voulu, ${urgents()}.</p><p class="mut">Dernier passage ${ago(S.gaps.at)}.</p>` + (full ? `<ul>${by.map(([n, l]) => `<li class="st go2 ${l.some((g) => g.urgent) ? "f" : "q"}" data-k="gaps:${esc(n)}" tabindex="0"><span>${esc(n)}</span><span>${many(l.length, "écart")}</span></li>`).join("")}</ul><div class="acts">${gh(S.gaps.url, "Ticket sur GitHub")}</div>` : ""));
   }
   if (kind === "bots") {
     const l = S.repos.flatMap((r) => r.prs.filter((p) => p.bot === "Renovate").map((p) => [r.name, p]));
@@ -207,20 +218,24 @@ function detail(key, full) {
   if (kind === "due" && id) { const d = S.due.find((x) => x.name === id); return d && wrap(`${d.kind === "domain" ? "Nom de domaine" : "Jeton"} · ${esc(d.name)}`, `<p>${d.at ? `Date d’expiration : ${day(d.at)}, ${when(d)}.` : "Date d’expiration inconnue."}</p>${d.todo ? `<p><b>À faire :</b> ${esc(d.todo)}</p>` : ""}<div class="acts">${d.page ? gh(d.page, "Ouvrir la page") : ""}<button data-k="due:">Toutes les échéances</button></div>`); }
   if (kind === "due") {
     const known = S.due.filter((d) => d.at), rest = S.due.length - known.length;
-    return full ? wrap("Échéances", `<ul>${S.due.map((d) => `<li class="st go2 ${!d.at || left(d) <= SOON ? "q" : ""}" data-k="due:${esc(d.name)}" tabindex="0"><span>${esc(d.name)} <i>${d.kind === "domain" ? "nom de domaine" : "jeton"}</i></span><span>${d.at ? `${day(d.at)}, ${when(d)}` : "date inconnue"}</span></li>`).join("")}</ul>`) : wrap("Prochaines échéances", known.slice(0, 3).map((d) => `<p>${esc(d.name)} : ${when(d)}</p>`).join("") + (rest ? `<p class="mut">${many(rest, "date inconnue", "dates inconnues")}</p>` : ""));
+    return full ? wrap("Échéances", `<ul>${S.due.map((d) => `<li class="st go2 ${d.at && ms(d.at) < now() ? "f" : !d.at || left(d) <= SOON ? "q" : ""}" data-k="due:${esc(d.name)}" tabindex="0"><span>${esc(d.name)} <i>${d.kind === "domain" ? "nom de domaine" : "jeton"}</i></span><span>${d.at ? `${day(d.at)}, ${when(d)}` : "date inconnue"}</span></li>`).join("")}</ul>`) : wrap("Prochaines échéances", known.slice(0, 3).map((d) => `<p>${esc(d.name)} : ${when(d)}</p>`).join("") + (rest ? `<p class="mut">${many(rest, "date inconnue", "dates inconnues")}</p>` : ""));
   }
-  if (kind === "topics") return wrap("Sujets chez Claude", `<p class="mut">Un sujet se voit dès sa première PR ; les dépôts publics ne nomment pas leur fil.</p>` + (full ? `<div class="list">${S.topics.map(topicRow).join("")}</div>` : ""));
+  if (kind === "topics") return wrap("Sujets chez Claude", `<p>${many(S.topics.filter((t) => !t.prs.some((p) => p.open)).length, "sujet fini", "sujets finis")} depuis 24 h.</p><p class="mut">Un sujet se voit dès sa première PR ; les dépôts publics ne nomment pas leur fil.</p>` + (full ? `<div class="list">${topicsNow().map(topicRow).join("")}</div>` : ""));
+  if (kind === "mine") {
+    const l = S.projects.filter((p) => p.owner.length);
+    return wrap("À décider", `<p class="mut">Ce que les registres laissent au propriétaire : une décision ou un geste.</p><ul>${l.map((p) => (full ? p.owner.map((x) => `<li class="st go2 w" data-k="plan:${esc(p.repo)}" tabindex="0"><span>${esc(p.name)} · ${esc(x.title || x.id)}</span><span>${esc(x.title ? x.id : "")}</span></li>`).join("") : `<li class="st w"><span>${esc(p.name)}</span><span>${many(p.owner.length, "point")}</span></li>`)).join("")}</ul>`);
+  }
   if (kind === "plan") {
     const p = S.projects.find((x) => x.repo === id); if (!p) return null;
     const lots = (t, c, l) => (l.length ? `<div><h4>${t} <em>${l.length}</em></h4><ul>${l.map((x) => `<li class="st ${c}"><span>${esc(x.id)}${x.title && x.title !== x.id ? ` · ${esc(x.title)}` : ""}</span></li>`).join("")}</ul></div>` : "");
-    return wrap(esc(p.name), `<p>${p.done} lignes faites, ${p.todo} à faire${p.later ? `, ${p.later} pour plus tard` : ""}.</p>${p.week === null ? '<p class="mut">Registre suivi depuis moins de 7 jours.</p>' : ""}` + (full ? `<div class="flow">${lots("En cours", "c", lotsOf(p, "run"))}${lots("Commencés, à finir", "q", lotsOf(p, "part"))}${lots("Ensuite", "", lotsOf(p, "ready", "idea"))}${lots("Attend le propriétaire", "w", p.owner)}</div><div class="acts">${gh(p.url, "Registre sur GitHub")}${p.claude ? gh(p.claude, "Projet Claude") : ""}</div>` : p.owner.length ? `<p class="mut">${many(p.owner.length, "ligne attend", "lignes attendent")} le propriétaire</p>` : ""));
+    return wrap(esc(p.name), `<p>${p.done} lignes faites, ${p.todo} à faire${p.later ? `, ${p.later} pour plus tard` : ""}.</p>${p.week === null ? '<p class="mut">Registre suivi depuis moins de 7 jours.</p>' : ""}` + (full ? `<div class="flow">${lots("En cours", "c", lotsOf(p, "run"))}${lots("Commencés, à finir", "q", lotsOf(p, "part"))}${lots("Ensuite", "", lotsOf(p, "ready", "idea"))}${lots("À décider", "w", p.owner)}</div><div class="acts">${gh(p.url, "Registre sur GitHub")}${p.claude ? gh(p.claude, "Projet Claude") : ""}</div>` : p.owner.length ? `<p class="mut">${many(p.owner.length, "ligne attend", "lignes attendent")} une décision</p>` : ""));
   }
   if (kind === "quiet") return wrap("Dépôts au repos", `<ul>${S.repos.filter((r) => !r.prs.length && !r.unread && !S.jobs.some((j) => j.repo === r.name) && !S.signatures.some((s) => s.repo === r.name) && !S.broken.some((b) => b.repo === r.name)).map((r) => `<li class="st go2" data-k="repo:${esc(r.name)}" tabindex="0"><span>${esc(r.name)}</span><span>${r.private ? "privé" : "public"}</span></li>`).join("")}</ul>`);
   if (kind === "queue") return wrap("File d’attente", `<ul>${S.jobs.filter((j) => j.state === "queue").map((j) => `<li class="st"><span>${esc(j.repo)} · ${esc(jobOf(j))}</span><span>${since(j.created)}</span></li>`).join("")}</ul>`);
   if (kind === "signs") return full && wrap("Signatures attendues", `<ul>${S.signatures.map((s) => `<li class="st go2 w" data-k="sign:${esc(s.repo)}:${s.n}" tabindex="0"><span>${esc(s.repo)} · PR ${s.n} · ${esc(s.title)}</span><a class="go" target="_blank" rel="noreferrer noopener" href="${esc(s.link)}">${ACT[s.act] || "Signer"}</a></li>`).join("")}</ul>`);
   if (kind === "bads") return full && wrap("Problèmes", `<ul>${S.broken.map((b) => `<li class="st go2 ${b.stop ? "f" : "q"}" data-k="bad:${esc(b.key)}" tabindex="0"><span>${esc(b.what)} <i>${esc(b.detail)}</i></span><span></span></li>`).join("")}</ul>`);
   if (kind === "fails") return full && wrap("PR en échec", `<ul>${S.repos.flatMap((r) => r.prs.filter((p) => p.failed).map((p) => `<li class="st go2 q" data-k="pr:${esc(r.name)}:${p.n}" tabindex="0"><span>${esc(r.name)} · PR ${p.n} · ${esc(p.title)}</span><span></span></li>`)).join("")}</ul>`);
-  if (kind === "bad") { const b = S.broken.find((x) => x.key === id); return b && wrap(esc(b.what), `<p>${esc(b.detail)}</p>${b.todo ? `<p><b>À faire :</b> ${esc(b.todo)}</p>` : ""}` + (full && b.url ? `<div class="acts">${gh(b.url, "Voir sur GitHub")}</div>` : "")); }
+  if (kind === "bad") { const b = S.broken.find((x) => x.key === id); return b && wrap(esc(b.what), `<p>${esc(b.detail)}</p>${b.why ? `<p>${esc(b.why)}</p>` : ""}${b.todo ? `<p><b>À faire :</b> ${esc(b.todo)}</p>` : ""}` + (full && b.url ? `<div class="acts">${gh(b.url, "Voir sur GitHub")}</div>` : "")); }
   if (kind === "svc") { const s = S.services[+id]; return s && wrap(esc(s.name), `<p>${esc(s.role)}</p><p class="mut">${esc(s.text)}</p>` + (full && s.url ? `<div class="acts">${gh(s.url, "Voir sur GitHub")}</div>` : "")); }
   return null;
 }

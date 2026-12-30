@@ -64,7 +64,7 @@ export function world() {
       { id: 2, name: 'tests', status: 'queued', runner_name: null, labels: ['self-hosted'], created_at: T, started_at: T, html_url: 'https://github.com/acme/widget/actions/runs/501/job/2', steps: [] },
       { id: 3, name: 'done', status: 'completed', runner_name: 'x', labels: [], created_at: T, started_at: T, steps: [] },
     ] },
-    issues: { widget: [], tower: [{ title: 'Écarts', body: REPORT, html_url: 'https://github.com/acme/tower/issues/1', updated_at: T }, { title: 'Urgent : something', html_url: 'https://github.com/acme/tower/issues/2' }] },
+    issues: { widget: [], tower: [{ title: 'Écarts', body: REPORT, html_url: 'https://github.com/acme/tower/issues/1', updated_at: T }, { title: 'Urgent : a kind of trouble', body: '| urgent | LIST | (org) | repository `gone` is missing : deleted or moved | [x](https://github.com/acme) |', html_url: 'https://github.com/acme/tower/issues/2' }] },
     clock: { problems: 0 },
     fail: () => undefined,
   };
