@@ -351,6 +351,19 @@ test('ci: the clock, backup and builder images are built, tested, scanned, expor
   assert.doesNotMatch(jobs['weekly-scan'], /^\s+run:|actions\/checkout/m, 'the job that writes to the Security tab runs no file of the repository');
 });
 
+test('workflows: images to publish built without the shared build cache, deploy branch files downloaded by artifact id', () => {
+  const jobs = Object.fromEntries(jobsOf(read('.github/workflows/ci.yml')));
+  const from = [...jobs.images.matchAll(/cache-from: (.*)/g)].map((m) => m[1]);
+  assert.equal(from.length, 8, 'four images, built then exported');
+  for (const c of from) assert.match(c, /^\$\{\{ steps\.v\.outputs\.publish != 'yes' && 'type=gha,scope=\w+' \|\| '' \}\}$/, c);
+  for (const [n, j] of Object.entries(jobs)) if (n !== 'images') assert.doesNotMatch(j, /cache-from|actions\/cache/, `${n}: no build cache`);
+  assert.match(jobs['deploy-files'], /artifact: \$\{\{ steps\.files\.outputs\.artifact-id \}\}/);
+  assert.match(jobs['deploy-files'], /- id: files\n {8}uses: actions\/upload-artifact@/);
+  assert.match(jobs.deploy, /artifact-ids: \$\{\{ needs\.deploy-files\.outputs\.artifact \|\| 'none' \}\}/);
+  assert.match(jobs.publish, /^ {4}needs: \[checks, images, common\]/m, 'published once every check is done');
+  assert.doesNotMatch(jobs.deploy, /^ {10}name: /m, 'never by name');
+});
+
 test('workflows: never on a self-hosted runner, actions pinned by digest, permissions closed at the top', () => {
   for (const [f, t] of workflows) {
     assert.doesNotMatch(t, /self-hosted|runs-on:\s*\[?\s*docker|fromJSON/, `${f}: this public repository only runs on GitHub`);
