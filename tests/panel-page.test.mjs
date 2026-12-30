@@ -174,6 +174,16 @@ test('the queue: one chip per repository and machine, since the oldest wait, and
   assert.match(p.run('detail("queue:", false)'), /<span>d · /);
 });
 
+test('a line from each repository to its machines is there without any hover; a crowd of jobs on GitHub shares one per repository', () => {
+  const p = page(), run = (id, repo, where) => ({ id, repo, where, wf: 'check', name: 'tests', title: 't', state: 'run', created: at(), started: at(), slot: null, steps: [], pr: null, url: 'https://x' });
+  const lines = (many, ...jobs) => { p.known.set('#github .many', many); p.render(state({ jobs })); return [...p.one('#wires').innerHTML.matchAll(/<g class="(\w*)">/g)].map((m) => m[1]); };
+  assert.deepEqual(lines(null, run(1, 'widget', 'runner'), run(2, 'widget', 'github'), run(3, 'other', 'github'), { ...run(4, 'other', 'runner'), state: 'queue' }), ['', '', '']);
+  p.run('focusRepo("widget")');
+  assert.deepEqual([...p.one('#wires').innerHTML.matchAll(/<g class="(\w*)">/g)].map((m) => m[1]), ['on', 'on', 'off']);
+  assert.deepEqual(lines({}, run(1, 'widget', 'runner'), run(2, 'widget', 'github'), run(3, 'widget', 'github'), run(4, 'other', 'github')), ['', '', '']);
+  assert.deepEqual(lines(null), []);
+});
+
 test('projects: a register read wrong is said, and none is ever called finished; a long reason is cut at its first sense', () => {
   const p = page(), base = { repo: 'widget', name: 'widget', done: 5, todo: 0, later: 0, unread: null, owner: [], lots: [], week: 1 }, plans = () => p.one('#plans').innerHTML;
   p.render(state({ projects: [{ ...base, unread: 'forme non reconnue' }] }));

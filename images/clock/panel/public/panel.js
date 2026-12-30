@@ -176,15 +176,16 @@ function projects() {
 }
 function view(v) { document.body.dataset.view = v; if (S) fit(); $$("#views button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === v)); hideTip(); try { localStorage.setItem("panel-view", v); } catch { /* private window */ } }
 
-// Conduits: only while a repository or a job is pointed at, from that repository to its machines at work; none at rest.
+// From each repository at work to its machines, always there: on a wall, nobody hovers. The repository looked at stands out.
+// Past four jobs, GitHub's machines share a line per repository, to the head of their zone: one per job would cross the first column.
 function wires(repo) {
-  const box = $("main").getBoundingClientRect(), a = repo && $(`.repo[data-repo="${CSS.escape(repo)}"]`);
-  $("#wires").innerHTML = !a ? "" : S.jobs.filter((j) => j.state === "run" && j.repo === repo).map((j) => {
-    const b = $(`.row[data-k="job:${CSS.escape(String(j.id))}"]`); if (!b) return "";
+  const box = $("main").getBoundingClientRect(), many = $("#github .many"), ends = new Map();
+  for (const j of S.jobs) if (j.state === "run") { const all = many && where(j) === "github"; ends.set(`${j.repo} ${all || j.id}`, [j.repo, all ? "#github .head" : `.row[data-k="job:${CSS.escape(String(j.id))}"]`]); }
+  $("#wires").innerHTML = [...ends.values()].map(([name, end]) => {
+    const a = $(`.repo[data-repo="${CSS.escape(name)}"]`), b = $(end); if (!a || !b) return "";
     const p = a.getBoundingClientRect(), q = b.getBoundingClientRect();
-    if (q.left > p.right + box.width / 4) return "";         // second column of a crowded zone: a line would cross the first
     const x1 = p.right - box.left, y1 = p.top + p.height / 2 - box.top, x2 = q.left - box.left, y2 = q.top + q.height / 2 - box.top, m = (x1 + x2) / 2;
-    return `<path d="M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}"/><circle cx="${x1}" cy="${y1}" r="4"/><circle cx="${x2}" cy="${y2}" r="4"/>`;
+    return `<g class="${!repo ? "" : name === repo ? "on" : "off"}"><path d="M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}"/><circle cx="${x1}" cy="${y1}" r="3"/><circle cx="${x2}" cy="${y2}" r="3"/></g>`;
   }).join("");
 }
 
@@ -269,7 +270,7 @@ function showTip(el) {
   const [l, o] = el.matches(".repo") ? [x, under] : r.right + g + t.width < W ? [r.right + g, y] : r.left - g - t.width > 0 ? [r.left - g - t.width, y] : r.bottom + g + t.height < H ? [x, r.bottom + g] : [x, r.top - g - t.height];
   tip.style.left = `${l}px`; tip.style.top = `${o}px`;
 }
-function hideTip() { tipFor = null; $("#tip").hidden = true; focusRepo(null); }
+function hideTip() { tipFor = null; $("#tip").hidden = true; if (S) focusRepo(null); }
 // An open window follows what it shows, and says when it is over; the place of the keyboard and of the reading is kept.
 const OVER = { job: "Travail terminé", pr: "PR fermée ou fusionnée", sign: "Signature plus attendue", bad: "Problème disparu" };
 function follow() {
@@ -282,10 +283,10 @@ function follow() {
 function open(key) { const h = detail(key, true); if (!h) return; hideTip(); $("#body").innerHTML = h; cache.dlg = h; runClocks($("#body")); $("dialog").dataset.k = key; if (!$("dialog").open) $("dialog").showModal(); }
 addEventListener("pointerdown", (e) => { touch = e.pointerType !== "mouse"; }, true);
 document.addEventListener("pointerover", (e) => { if (e.pointerType !== "mouse" || $("dialog").open) return; const el = e.target.closest("[data-k]"); if (el && el.tagName !== "DIALOG") { if (el !== tipFor) showTip(el); } else if (tipFor) hideTip(); });
-document.addEventListener("focusin", (e) => { const el = e.target.closest("[data-k]"); if (el && !touch && el.matches(":focus-visible") && !$("dialog").open) showTip(el); });
+document.addEventListener("focusin", (e) => { if (touch || !e.target.matches(":focus-visible") || $("dialog").open) return; const el = e.target.closest("[data-k]"); if (el) showTip(el); else if (tipFor) hideTip(); });
 document.addEventListener("click", (e) => { if (e.target === $("dialog") || e.target.closest(".x")) return $("dialog").close(); const el = e.target.closest("[data-k]"); if (el && el.tagName !== "DIALOG" && !e.target.closest("a")) open(el.dataset.k); });
 document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches("li[data-k]")) open(e.target.dataset.k); });
-addEventListener("resize", () => { if (S) { hideTip(); fit(); } });
+addEventListener("resize", () => { if (S) { fit(); hideTip(); } });
 function tick() {
   if (!S) return;
   const s = Math.round((now() - ms(S.at)) / 1000), lost = s > Math.max(30, 2 * (S.every || 0) + 15) && Date.now() - opened > 30000;
