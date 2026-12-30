@@ -164,7 +164,9 @@ test('an urgent case comes before what only slows, named by its repository; a si
 test('the queue: one chip per repository and machine, since the oldest wait, and a true count of the others', () => {
   const p = page(), T = (n) => `2026-12-30T00:0${n}:00Z`;
   const wait = (id, repo, where, n) => ({ id, repo, where, wf: 'check', name: 'tests', title: 't', state: 'queue', created: T(n), started: null, slot: null, steps: [], pr: null, url: 'https://x' });
-  const chips = (...jobs) => { p.render(state({ jobs })); return [...p.one('#queue').innerHTML.matchAll(/<button data-k="([^"]*)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[1], m[2].replace(/<span data-since="([^"]*)"><\/span>/, '$1').replace(/<[^>]*>/g, '')]); };
+  // What is written between the tags, read rather than obtained by erasing them.
+  const text = (html) => [...html.matchAll(/(?:^|>)([^<]*)/g)].map((m) => m[1]).join('');
+  const chips = (...jobs) => { p.render(state({ jobs })); return [...p.one('#queue').innerHTML.matchAll(/<button data-k="([^"]*)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[1], text(m[2].replace(/<span data-since="([^"]*)"><\/span>/, '$1'))]); };
   assert.deepEqual(chips(wait(1, 'widget', 'builder', 5), wait(2, 'gone', 'github', 4)), [['job:2', `gone → GitHub · ${T(4)}`], ['job:1', `widget → builder · ${T(5)}`]]);
   assert.deepEqual(chips(wait(1, 'widget', 'runner', 6), wait(2, 'widget', 'runner', 3)), [['queue:', `widget × 2 → runner · ${T(3)}`]]);
   assert.deepEqual(chips(wait(1, 'widget', 'runner', 1), wait(2, 'widget', 'builder', 2)), [['job:1', `widget → runner · ${T(1)}`], ['job:2', `widget → builder · ${T(2)}`]]);
