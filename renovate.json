@@ -57,6 +57,7 @@
       "matchUpdateTypes": [
         "major"
       ],
+      "groupName": "dotnet runtime",
       "dependencyDashboardApproval": true
     },
     {
