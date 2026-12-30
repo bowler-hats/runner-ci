@@ -2,6 +2,8 @@
 // status |`), one line per batch (`| Lot | Items | ... | Statut |`). Read the way the maintainers' own progress view reads
 // them, so that both say the same thing. Only what the board shows is kept.
 const ID = /^[A-Z]{2,4}-[A-Z]?\d+$/;
+// Who does it, read by its first word: Claude (C, a thread) or, any other name, the owner.
+const OWNER = /^(?!(claude|c|fil)(?![a-zà-ÿ])|[—–-])\S/i;
 const FIND = /\b[A-Z]{2,4}-[A-Z]?\d+\b/g;
 const RANGE = /\b([A-Z]{2,4})-([A-Z]?)(\d+) à \1-\2(\d+)\b/g;
 
@@ -39,13 +41,17 @@ export function shortTitle(text, max = 80) {
   return t;
 }
 
+// `unread`: why the counts cannot be trusted (no table of items at all, or lines of one whose id is not one), else null:
+// a register read wrong must never look finished.
 export function readRegister(text, archive = '') {
   const lines = new Map(), batches = [];
+  let known = false, odd = 0, told = false;
   for (const { section, head, rows, first } of tables(text)) {
     const col = (...names) => head.findIndex((h) => names.some((n) => h.startsWith(n)));
     if (first === 'ID') {
-      const p = col('p'), who = col('qui'), kind = col('genre'), body = p === 1 ? 2 : 1;
-      for (const r of rows) if (ID.test(r[0])) lines.set(r[0], { id: r[0], section: section.toLowerCase(), p: p === 1 ? r[1] : '', text: r[body] ?? '', who: r[who] ?? '', kind: (r[kind] ?? '').toLowerCase(), state: statusOf(r.at(-1)) });
+      const p = head.findIndex((h) => /^(p|prio|priorité)$/.test(h)), who = col('qui', 'exécutant'), kind = col('genre'), named = col('ligne', 'item'), body = named > 0 ? named : p === 1 ? 2 : 1;
+      known = true; told ||= who >= 0 || kind >= 0 || section.toLowerCase().includes('décision');
+      for (const r of rows) if (!ID.test(r[0])) odd++; else lines.set(r[0], { id: r[0], section: section.toLowerCase(), p: r[p] ?? '', text: r[body] ?? '', who: r[who] ?? '', kind: (r[kind] ?? '').toLowerCase(), state: statusOf(r.at(-1)) });
     } else if (first === 'Lot') {
       const items = col('items'), status = col('statut');
       for (const r of rows) { const state = batchState(r[status] ?? ''); if (state) batches.push({ id: r[0], state, items: ids(r[items]) }); }
@@ -58,11 +64,12 @@ export function readRegister(text, archive = '') {
     if (l.state === 'closed') { count.done++; continue; }
     const kinds = { 'tâche': 'work', 'décision': 'owner', attente: 'owner', 'plus tard': 'later' };
     let later = l.p === 'V' || l.state === 'later' || /idée|veille|conditionnel/.test(l.section);
-    let kind = l.section.includes('décision') ? 'owner' : later ? 'later' : l.section.includes('geste') || l.who === 'R' || l.who === 'R→C' ? 'owner' : 'work';
+    let kind = l.section.includes('décision') ? 'owner' : later ? 'later' : l.section.includes('geste') || OWNER.test(l.who) ? 'owner' : 'work';
     if (kinds[l.kind]) { kind = kinds[l.kind]; later = kind === 'later' || l.state === 'later'; }
     if (later && !member.has(l.id)) { count.later++; continue; }
     count.todo++;
     if (kind === 'owner') owner.push({ id: l.id, title: shortTitle(l.text) });
   }
-  return { ...count, owner, lots: batches.map((b) => ({ id: b.id, state: b.state, title: shortTitle(lines.get(b.items[0])?.text) })) };
+  // `told`: the register says who does what; without it, nothing to decide is not "nothing" but "not said".
+  return { ...count, told, unread: !known ? 'forme non reconnue' : odd ? `${odd} ligne${odd > 1 ? 's' : ''} non reconnue${odd > 1 ? 's' : ''}` : null, owner, lots: batches.map((b) => ({ id: b.id, state: b.state, title: shortTitle(lines.get(b.items[0])?.text) })) };
 }

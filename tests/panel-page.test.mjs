@@ -160,3 +160,15 @@ test('an urgent case comes before what only slows, named by its repository; a si
   assert.match(p.run('detail("sign:widget:1", false)'), /Une &lt;phrase&gt;.*t1/);
   assert.match(p.one('#failed').innerHTML, /widget <i>Renovate<\/i>/);
 });
+
+test('projects: a register read wrong is said, and none is ever called finished; a long reason is cut at its first sense', () => {
+  const p = page(), base = { repo: 'widget', name: 'widget', done: 5, todo: 0, later: 0, unread: null, owner: [], lots: [], week: 1 }, plans = () => p.one('#plans').innerHTML;
+  p.render(state({ projects: [{ ...base, unread: 'forme non reconnue' }] }));
+  assert.match(plans(), /width:0%.*registre illisible<\/b> : forme non reconnue/);
+  p.render(state({ projects: [{ ...base, later: 1 }] }));
+  assert.match(plans(), /5 faites, aucune ouverte, 1 pour plus tard/);
+  assert.match(plans(), /class="o ">–<\/span>/, 'a register that does not say who decides is not a zero');
+  p.render(state({ broken: [{ what: 'Dépôt gone absent de la liste de l’organisation : supprimé, transféré, ou sorti de l’accès', detail: '' }] }));
+  assert.equal(p.one('#why').innerHTML, 'Dépôt gone absent de la liste de l’organisation');
+  assert.match(p.one('#broken').innerHTML, /sorti de l’accès/);
+});

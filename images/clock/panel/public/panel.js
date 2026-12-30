@@ -70,6 +70,13 @@ function urgents() {
   return alerts ? many(gaps + alerts, "alerte urgente", "alertes urgentes") : gaps ? `dont ${many(gaps, "urgent")}` : CALM;
 }
 
+// The reason beside the verdict holds on two lines: a long one stops at its first full sense, the zone below gives it whole.
+function brief(t, max = 64) {
+  if (t.length <= max) return t;
+  for (const s of [" : ", " ; ", ", ", " ("]) { const i = t.lastIndexOf(s, max); if (i >= 24) return t.slice(0, i); }
+  return `${t.slice(0, max - 1).replace(/\s+\S*$/, "")}…`;
+}
+
 function render(state) {
   delete cache["#verdict"];                               // a lost link wrote its own words there
   S = { ...state, gaps: state.gaps ?? { list: [], total: 0 }, broken: problems(state), jobs: state.jobs.map((j) => ({ ...j, steps: merge(j.steps) })) }; skew = Date.now() - ms(state.now ?? state.at);
@@ -81,7 +88,7 @@ function render(state) {
   if (S.broken.length) $("#name").dataset.k = `bad:${S.broken[0].key}`; else delete $("#name").dataset.k;
   // The reason under the verdict: the worst problem, else why failed pull requests change nothing.
   const failed = S.repos.reduce((n, r) => n + r.prs.filter((p) => p.failed).length, 0);
-  put("#why", esc(S.broken.length ? S.broken[0].what : failed ? `${failed} PR à reprendre, rien d’arrêté` : "aucun problème"));
+  put("#why", esc(S.broken.length ? brief(S.broken[0].what) : failed ? `${failed} PR à reprendre, rien d’arrêté` : "aucun problème"));
   const R = slots(S.machines.runners, S.machines.expected.runners), B = slots(S.machines.builders, S.machines.expected.builders);
   const num = (v, l, c) => `<div class="num ${v ? "on" : ""}" style="--c:var(--${c})"><b>${v}</b><span>${l}</span></div>`;
   put("#nums", num(S.signatures.length, S.signatures.length > 1 ? "signatures<br>attendues" : "signature<br>attendue", "sign") + num(run.length, run.length > 1 ? "travaux<br>en cours" : "travail<br>en cours", "run") + num(wait.length, "en file<br>d’attente", "queue") + num(S.broken.length, S.broken.length > 1 ? "problèmes" : "problème", level === "stop" ? "bad" : "queue"));
@@ -151,10 +158,12 @@ const topicRow = (t) => { const [c, w] = topicState(t); return `<a class="st top
 // Those going on first, then the finished ones, newest first in each.
 const topicsNow = () => [...S.topics].sort((a, b) => b.prs.some((p) => p.open) - a.prs.some((p) => p.open));
 const lotsOf = (p, ...st) => p.lots.filter((l) => st.includes(l.state));
+// "All done" is never said: a register only tells the lines written on the main branch.
+const progress = (p) => (p.unread ? `<b class="unread">registre illisible</b> : ${esc(p.unread)}` : `${many(p.done, "faite")}, ${p.todo ? `${p.todo} à faire` : `aucune ouverte${p.later ? `, ${p.later} pour plus tard` : ""}`}`);
 function projects() {
   put("#plans", `<div class="plan th"><span>Projet</span><span>Avancement du registre</span><span>Lots en cours</span><span>À décider</span><span>Terminé en 7 jours</span></div>` + S.projects.map((p) => {
     const run = lotsOf(p, "run"), all = p.done + p.todo || 1;
-    return `<button class="plan" data-k="plan:${esc(p.repo)}"><span class="n">${esc(p.name)}</span><span class="bar"><span><i style="width:${100 * p.done / all}%"></i></span><em>${p.todo ? `${p.done} faites, ${p.todo} à faire` : "tout est fait"}</em></span><span class="l">${run.length ? `${esc(run[0].title)}${run.length > 1 ? ` <em>+ ${run.length - 1}</em>` : ""}` : '<em class="none">aucun</em>'}</span><span class="o ${p.owner.length ? "on" : ""}">${p.owner.length || "0"}</span><span class="o">${p.week ?? "–"}</span></button>`;
+    return `<button class="plan" data-k="plan:${esc(p.repo)}"><span class="n">${esc(p.name)}</span><span class="bar"><span><i style="width:${p.unread ? 0 : 100 * p.done / all}%"></i></span><em>${progress(p)}</em></span><span class="l">${run.length ? `${esc(run[0].title)}${run.length > 1 ? ` <em>+ ${run.length - 1}</em>` : ""}` : '<em class="none">aucun</em>'}</span><span class="o ${p.owner.length ? "on" : ""}">${p.owner.length || (p.told && !p.unread ? "0" : "–")}</span><span class="o">${p.week ?? "–"}</span></button>`;
   }).join("") + (S.projects.length ? "" : '<p class="empty">Aucun registre lisible : l’appli du panneau n’a pas le droit de les lire, ou pas encore.</p>'));
   const shown = topicsNow().slice(0, S.topics.length > 9 ? 8 : 9);
   put("#topics", `<div class="head"><h2>Sujets chez Claude</h2><span>depuis 24 h</span></div>` + (shown.length ? shown.map(topicRow).join("") : '<p class="empty">aucun</p>') + (S.topics.length > shown.length ? `<button class="more" data-k="topics:">+ ${many(S.topics.length - shown.length, "autre")}</button>` : ""));
@@ -229,7 +238,7 @@ function detail(key, full) {
   if (kind === "plan") {
     const p = S.projects.find((x) => x.repo === id); if (!p) return null;
     const lots = (t, c, l) => (l.length ? `<div><h4>${t} <em>${l.length}</em></h4><ul>${l.map((x) => `<li class="st ${c}"><span>${esc(x.id)}${x.title && x.title !== x.id ? ` · ${esc(x.title)}` : ""}</span></li>`).join("")}</ul></div>` : "");
-    return wrap(esc(p.name), `<p>${p.done} lignes faites, ${p.todo} à faire${p.later ? `, ${p.later} pour plus tard` : ""}.</p>${p.week === null ? '<p class="mut">Registre suivi depuis moins de 7 jours.</p>' : ""}` + (full ? `<div class="flow">${lots("En cours", "c", lotsOf(p, "run"))}${lots("Commencés, à finir", "q", lotsOf(p, "part"))}${lots("Ensuite", "", lotsOf(p, "ready", "idea"))}${lots("À décider", "w", p.owner)}</div><div class="acts">${gh(p.url, "Registre sur GitHub")}${p.claude ? gh(p.claude, "Projet Claude") : ""}</div>` : p.owner.length ? `<p class="mut">${many(p.owner.length, "ligne attend", "lignes attendent")} une décision</p>` : ""));
+    return wrap(esc(p.name), `<p>${p.unread ? `${progress(p)}. Les nombres lus ne comptent pas.` : `${many(p.done, "ligne faite", "lignes faites")}, ${p.todo} à faire${p.later ? `, ${p.later} pour plus tard` : ""}.`}</p>${p.week === null ? '<p class="mut">Registre suivi depuis moins de 7 jours.</p>' : ""}` + (full ? `<div class="flow">${lots("En cours", "c", lotsOf(p, "run"))}${lots("Commencés, à finir", "q", lotsOf(p, "part"))}${lots("Ensuite", "", lotsOf(p, "ready", "idea"))}${lots("À décider", "w", p.owner)}</div><div class="acts">${gh(p.url, "Registre sur GitHub")}${p.claude ? gh(p.claude, "Projet Claude") : ""}</div>` : p.owner.length ? `<p class="mut">${many(p.owner.length, "ligne attend", "lignes attendent")} une décision</p>` : ""));
   }
   if (kind === "quiet") return wrap("Dépôts au repos", `<ul>${S.repos.filter((r) => !r.prs.length && !r.unread && !S.jobs.some((j) => j.repo === r.name) && !S.signatures.some((s) => s.repo === r.name) && !S.broken.some((b) => b.repo === r.name)).map((r) => `<li class="st go2" data-k="repo:${esc(r.name)}" tabindex="0"><span>${esc(r.name)}</span><span>${r.private ? "privé" : "public"}</span></li>`).join("")}</ul>`);
   if (kind === "queue") return wrap("File d’attente", `<ul>${S.jobs.filter((j) => j.state === "queue").map((j) => `<li class="st"><span>${esc(j.repo)} · ${esc(jobOf(j))}</span><span>${since(j.created)}</span></li>`).join("")}</ul>`);

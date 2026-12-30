@@ -34,7 +34,15 @@ test('register: counts, batches and what waits for the owner', () => {
   assert.deepEqual([r.done, r.todo, r.later], [2, 2, 1], 'a line found in both files counts once');
   assert.deepEqual(r.owner, [{ id: 'AB-2', title: 'Choose a colour' }]);
   assert.deepEqual(r.lots, [{ id: 'L1', state: 'run', title: 'First thing to do : with a long tail that is cut' }]);
-  assert.deepEqual(readRegister(''), { done: 0, todo: 0, later: 0, owner: [], lots: [] });
+  assert.deepEqual(readRegister(''), { done: 0, todo: 0, later: 0, told: false, unread: 'forme non reconnue', owner: [], lots: [] });
+  assert.equal(r.unread, null);
+  assert.equal(readRegister(REGISTER.replaceAll('| ID |', '| Code |'), ARCHIVE).unread, 'forme non reconnue', 'closed lines of the archive do not make it finished');
+  assert.equal(readRegister(REGISTER.replace('| AB-1 |', '| 12 |')).unread, '1 ligne non reconnue');
+  assert.equal(readRegister('| ID | Ligne | Statut |\n|---|---|---|\n', ARCHIVE).unread, null, 'a table with no line left is read');
+  const other = readRegister('| ID | P | Nature | Ligne | Exécutant | Statut |\n|---|---|---|---|---|---|\n| AB-1 | V | sécurité | Watch it | Claude | ouvert |\n| AB-2 | P1 | image | Sign the thing | Alice (signature) | ouvert |');
+  assert.deepEqual([other.todo, other.later, other.owner], [1, 1, [{ id: 'AB-2', title: 'Sign the thing' }]], 'columns are found by their name');
+  for (const [w, n] of [['C puis R', 0], ['Claude ; Alice', 0], ['R→C', 1], ['maintainer', 1], ['—', 0]]) assert.equal(readRegister(`| ID | Ligne | Qui | Statut |\n|---|---|---|---|\n| AB-1 | x | ${w} | ouvert |`).owner.length, n, w);
+  assert.deepEqual([r.told, readRegister('| ID | Ligne | Statut |\n|---|---|---|\n| AB-1 | x | ouvert |').told], [true, false]);
   for (const [s, w] of [['fait #1', 'closed'], ['tranché en partie', 'open'], ['tranché', 'closed'], ['veille', 'later'], ['en attente de X', 'waiting'], ['à faire', 'open']]) assert.equal(statusOf(s), w, s);
   assert.equal(shortTitle('Make the thing work everywhere : details'), 'Make the thing work everywhere');
   assert.ok(shortTitle('word '.repeat(40)).length <= 80);

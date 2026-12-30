@@ -94,3 +94,4 @@ button.plan:hover,button.plan:focus-visible,.topic:hover{background:var(--sunk)}
 .svc{flex:1 1 auto}
 .topic b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.plan .n{font-size:1.05rem;white-space:normal;overflow-wrap:anywhere;line-height:1.2}
 .flow .st{color:var(--fg);font-weight:400}dialog:has(.flow){width:min(88rem,94vw)}.flow{grid-template-columns:repeat(auto-fit,minmax(15rem,1fr))}
+.plan .unread{color:var(--queue);font-weight:600}
