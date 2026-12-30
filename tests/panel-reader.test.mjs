@@ -43,6 +43,16 @@ test('register: counts, batches and what waits for the owner', () => {
   assert.deepEqual([other.todo, other.later, other.owner], [1, 1, [{ id: 'AB-2', title: 'Sign the thing' }]], 'columns are found by their name');
   for (const [w, n] of [['C puis R', 0], ['Claude ; Alice', 0], ['R→C', 1], ['maintainer', 1], ['—', 0]]) assert.equal(readRegister(`| ID | Ligne | Qui | Statut |\n|---|---|---|---|\n| AB-1 | x | ${w} | ouvert |`).owner.length, n, w);
   assert.deepEqual([r.told, readRegister('| ID | Ligne | Statut |\n|---|---|---|\n| AB-1 | x | ouvert |').told], [true, false]);
+  // A register read in part is said too: each of these hides open lines behind a table that is read.
+  const H = '| ID | Prio | Ligne | Qui | Statut |\n|---|---|---|---|---|\n', L = '| AB-7 | P1 | b | R | ouvert |', A = '| ID | Ligne | Statut |\n|---|---|---|\n| AB-9 | x | fait |\n';
+  for (const [t, why, a = A] of [[`${H}\n${L}`, '1 ligne non reconnue'], [`${H}<!-- x -->\n${L}\n${L}`, '2 lignes non reconnues'], [`${H}\n${H.replace('ID', 'Code')}${L}`, '1 ligne non reconnue'], [`${H}\n${H.replace('ID', '**ID**')}| **AB-7** | P1 | b | R | ouvert |`, '1 ligne non reconnue'], [`${H}\n- AB-7 : b, ouvert`, '1 ligne non reconnue'], [`${H}| **AB-7** | P1 | b | R | ouvert |`, '1 ligne non reconnue'],
+    [H + L, 'archive non trouvée', null], [H + L, 'archive non reconnue', '# Archive'], [H + L, '1 ligne de l’archive non reconnue', A.replace('AB-9', '**AB-9**')], [H + L, null], [`${H}${L}\n\nAB-7 waits, see \`AB-9\`.\n- Batch of AB-7`, null]]) {
+    const x = readRegister(t, a); assert.equal(x.unread, why, t);
+    assert.equal(x.owner.length, why ? 0 : 1, 'nothing to decide is taken from a register that is not read');
+  }
+  const last = readRegister(H.replace('Statut |', 'Statut | Note |') + '| AB-7 | V | b | C | à décider : proposed | fait hier |\n| AB-8 | P1 | c | C | à décider | x |');
+  assert.deepEqual([last.done, last.later, last.owner.map((x) => x.id)], [0, 1, ['AB-8']], 'the status is found by its name, and says what is to be decided');
+  assert.equal(readRegister('| ID | Ligne | Genre | Statut |\n|---|---|---|---|\n').told, true);
   for (const [s, w] of [['fait #1', 'closed'], ['tranché en partie', 'open'], ['tranché', 'closed'], ['veille', 'later'], ['en attente de X', 'waiting'], ['à faire', 'open']]) assert.equal(statusOf(s), w, s);
   assert.equal(shortTitle('Make the thing work everywhere : details'), 'Make the thing work everywhere');
   assert.ok(shortTitle('word '.repeat(40)).length <= 80);

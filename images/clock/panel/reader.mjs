@@ -197,7 +197,8 @@ export function createReader({ config, client, tokens, machines, log, versions =
     const [file, archive] = config.registers, text = await fileOf(r, file);
     if (text === null) r.register = null;
     else {
-      const read = async (ref) => readRegister(ref ? await fileOf(r, file, ref) : text, await fileOf(r, archive, ref) ?? '');
+      // A week ago, the archive may not have existed yet; today, its absence makes the count wrong.
+      const read = async (ref) => { const kept = await fileOf(r, archive, ref); return readRegister(ref ? await fileOf(r, file, ref) : text, ref ? kept ?? undefined : kept); };
       const register = await read(), day = Math.floor(now() / (24 * 60 * MINUTE));
       if (r.register?.day === day) register.before = r.register.before;
       else {
@@ -208,7 +209,8 @@ export function createReader({ config, client, tokens, machines, log, versions =
           if (l.length < 100) break;
         }
         const last = old.sort((a, b) => Date.parse(b.merged_at) - Date.parse(a.merged_at))[0];
-        register.before = last ? (await read(last.merge_commit_sha)).done : null;
+        const then = last && await read(last.merge_commit_sha);
+        register.before = then && !then.unread ? then.done : null;
       }
       r.register = { ...register, day };
     }
@@ -359,7 +361,7 @@ export function createReader({ config, client, tokens, machines, log, versions =
     return all.filter((r) => r.register).map((r) => {
       const { day, before, ...x } = r.register, base = r.name.replace(/-dev$/, ''), count = new Map();
       for (const p of [...r.pulls, ...r.merged]) { const u = madeIn(p.body)?.project; if (u) count.set(u, (count.get(u) ?? 0) + 1); }
-      return { ...x, repo: r.name, name: names.has(base) ? base : names.has(`.${base}`) ? `.${base}` : r.name, url: `${r.url}/blob/${r.branch}/${config.registers[0]}`, claude: [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null, week: before === null ? null : Math.max(0, x.done - before) };
+      return { ...x, repo: r.name, name: names.has(base) ? base : names.has(`.${base}`) ? `.${base}` : r.name, url: `${r.url}/blob/${r.branch}/${config.registers[0]}`, claude: [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null, week: before === null || x.unread ? null : Math.max(0, x.done - before) };
     }).sort((a, b) => b.todo - a.todo || a.name.localeCompare(b.name));
   }
   function services() {

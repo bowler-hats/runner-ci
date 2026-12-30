@@ -165,10 +165,18 @@ test('projects: a register read wrong is said, and none is ever called finished;
   const p = page(), base = { repo: 'widget', name: 'widget', done: 5, todo: 0, later: 0, unread: null, owner: [], lots: [], week: 1 }, plans = () => p.one('#plans').innerHTML;
   p.render(state({ projects: [{ ...base, unread: 'forme non reconnue' }] }));
   assert.match(plans(), /width:0%.*registre illisible<\/b> : forme non reconnue/);
+  assert.match(plans(), /class="none">–<.*class="o ">–<\/span>/, 'nothing is counted from it');
   p.render(state({ projects: [{ ...base, later: 1 }] }));
   assert.match(plans(), /5 faites, aucune ouverte, 1 pour plus tard/);
   assert.match(plans(), /class="o ">–<\/span>/, 'a register that does not say who decides is not a zero');
   p.render(state({ broken: [{ what: 'Dépôt gone absent de la liste de l’organisation : supprimé, transféré, ou sorti de l’accès', detail: '' }] }));
   assert.equal(p.one('#why').innerHTML, 'Dépôt gone absent de la liste de l’organisation');
   assert.match(p.one('#broken').innerHTML, /sorti de l’accès/);
+  // Never a bare name, never half a clause: at worst whose problem it is, and where to read it.
+  const long = 'a-repository-with-a-long-name', why = (what, repo) => { p.render(state({ broken: [{ what, detail: '', repo }] })); return p.one('#why').innerHTML; };
+  assert.equal(why(`${long} : privé au passage du contrôle précédent, maintenant public`, long), `${long} : alerte, voir les problèmes`);
+  assert.equal(why('L’exigence de double authentification de l’organisation est passée de active à inactive', 'organisation'), 'Alerte, voir les problèmes');
+  assert.equal(why('gone : alerte n°12 de classification malware : @scope/some-package-with-a-long-name', 'gone'), 'gone : alerte n°12 de classification malware');
+  assert.equal(why('Liste des noms (names.txt) absente ou vide : le contrôle et la fusion sont aveugles', 'organisation'), 'Alerte, voir les problèmes');
+  assert.equal(why('gone : maintenant public', 'gone'), 'gone : maintenant public');
 });

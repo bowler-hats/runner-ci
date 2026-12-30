@@ -73,7 +73,7 @@ test('headers: no inline script, no frame, no index; only the listed files are s
   const p = await start(), cookie = await p.cookie(), r = await p.ask('/', { headers: { cookie } });
   assert.match(r.headers['content-security-policy'], /default-src 'none'; script-src 'self';.*frame-ancestors 'none'/);
   assert.equal(r.headers['x-robots-tag'], 'noindex, nofollow');
-  assert.doesNotMatch(r.text, /<script>|<script(?![^>]*src=)|\son\w+=/);
+  assert.doesNotMatch(r.text, /<script(?![^>]*src=)|\son\w+=/i);
   for (const u of ['/server.mjs', '/../main.mjs', '/%2e%2e/main.mjs', '/salt', '/app.json']) assert.equal((await p.ask(u, { headers: { cookie } })).status, 404, u);
   p.close();
 });
