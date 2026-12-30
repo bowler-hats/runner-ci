@@ -104,7 +104,6 @@ jobs:
   assert.deepEqual(readTriggers('on: push\n'), { crons: [], schedules: [], dispatch: false, schedule: false, problems: [] });
   assert.equal(readTriggers('on: [push, workflow_dispatch]\n').dispatch, true);
   assert.equal(readTriggers('on: workflow_dispatch\n').dispatch, true);
-  assert.deepEqual(readTriggers('on: {schedule: [{cron: "5 4 * * *"}], workflow_dispatch: {}}\n').crons, ['5 4 * * *']);
   assert.equal(readTriggers('"on":\n  - push\n  - workflow_dispatch\n').dispatch, true);
   assert.deepEqual(readTriggers('on:\n  schedule:\n  - cron: 0 1 * * *\n').crons, ['0 1 * * *'], 'list at the indentation of its key, plain scalar');
   assert.equal(readTriggers('on:\n  pull_request:\n  workflow_dispatch:\n').schedule, false);
@@ -112,14 +111,13 @@ jobs:
   assert.equal(readTriggers('# on:\n#  schedule:\n#    - cron: "0 0 * * *"\non: push\n').schedule, false, 'comments');
 });
 
-test('workflow file: the timezone of a schedule item, in the block and the inline forms', () => {
+test('workflow file: the timezone of a schedule item', () => {
   const tz = (text) => readTriggers(text).schedules;
   const Z = { cron: '30 5 * * 1-5', timezone: 'America/New_York' };
   assert.deepEqual(tz(`on:\n  schedule:\n    - cron: '30 5 * * 1-5'\n      timezone: "America/New_York"\n`), [Z]);
   assert.deepEqual(tz(`on:\n  schedule:\n    - timezone: America/New_York\n      cron: '30 5 * * 1-5'\n`), [Z], 'timezone first');
   assert.deepEqual(tz(`on:\n  schedule:\n  - cron: '30 5 * * 1-5'\n    timezone: 'America/New_York' # comment\n  - cron: '0 0 * * *'\n`), [Z, { cron: '0 0 * * *', timezone: null }], 'the next item has none');
-  assert.deepEqual(tz(`on: {schedule: [{cron: '30 5 * * 1-5', timezone: 'America/New_York'}], workflow_dispatch: {}}\n`), [Z]);
-  assert.deepEqual(tz(`on:\n  schedule: [{cron: "30 5 * * 1-5", timezone: America/New_York}]\n`), [Z], 'inline, plain value');
+  assert.deepEqual(tz(`on:\n  schedule:\n    - cron: 30 5 * * 1-5\n      timezone: America/New_York\n`), [Z], 'plain values');
   assert.deepEqual(tz(`on:\n  schedule:\n    - cron: '0 9 * * *'\n      timezone: Europe/Paris\n    - cron: '0 9 * * *'\n`).map((x) => x.timezone), ['Europe/Paris', null], 'the same cron in two zones are two items');
   assert.match(readTriggers(`on:\n  schedule:\n    - cron: '0 9 * * *'\n      timezone: *tz\n`).problems.join(), /cannot read timezone/);
 });
@@ -131,35 +129,43 @@ test('workflow file: what cannot be read is reported, not guessed', () => {
   assert.match(readTriggers('on:\n  schedule:\n    - cron: >\n        0 0 * * *\n').problems.join(), /cannot read cron/);
 });
 
-test('workflow file (RC-79): an inline "on:" over several lines is read; a cron that no form ties to "schedule" is reported', () => {
-  const Z = [{ cron: '5 4 * * *', timezone: 'Europe/Paris' }];
-  const flow = readTriggers('on: {\n  push: {branches: [main]}, # comment }\n  schedule: [\n    {cron: "5 4 * * *", timezone: Europe/Paris},\n  ],\n  workflow_dispatch: {}\n}\njobs: {}\n');
-  assert.deepEqual([flow.schedules, flow.dispatch, flow.schedule, flow.problems], [Z, true, true, []]);
-  const list = readTriggers('on: [push,\n  workflow_dispatch]\njobs: {}\n');
-  assert.deepEqual([list.dispatch, list.schedule, list.problems], [true, false, []]);
-  assert.match(readTriggers('on: {\n  schedule: [{cron: "5 4 * * *"}],\njobs: x\n').problems.join(), /never closed/);
-  const net = (text) => readTriggers(text).problems.join();
-  assert.match(net('on: &t\n  schedule:\n    - cron: "5 4 * * *"\njobs: {}\n'), /a schedule under "on:"/, 'an anchor');
-  assert.match(net('on: &t {schedule: [{cron: "5 4 * * *"}]}\njobs: {}\n'), /a schedule under "on:"/);
-  assert.match(net('on: !!map\n  schedule:\n    - cron: &c >-\n        5 4 * * *\njobs: {}\n'), /a schedule under "on:"/, 'a tag, an anchored block scalar');
-  assert.match(net('on:\n  schedule: [\n    {cron: "5 4 * * *"},\n  ]\n'), /cannot read/, 'a list over several lines under its key');
-  assert.equal(net('on:\n  workflow_dispatch:\n    inputs:\n      cron:\n        description: "0 0 * * *"\njobs:\n  a:\n    env: {cron: "1"}\n'), '', 'an input or a job value named cron is not a schedule');
+test('workflow file (RC-79): a schedule in any other form than the documented block is reported, never dropped nor half read', () => {
+  const item = '[{cron: "5 4 * * *", timezone: Europe/Paris}]';
+  for (const on of [
+    `on: {schedule: ${item}, workflow_dispatch: {}}`,
+    `on: {\n  push: {branches: [main]}, # comment }\n  schedule: ${item},\n  workflow_dispatch: {}\n}`,
+    `on: {&k schedule: ${item}}`, `on: {!!str schedule: ${item}}`, `on: {"schedule":${item}}`,
+    `on: &t {schedule: ${item}}`, 'on: *t', 'on: [push, *t]', 'on: {push: {}, *t : x}', 'on: [push,\n  schedule]',
+    `on:\n  {schedule: ${item}}`, `on:\n  workflow_dispatch:\n  schedule: ${item}`,
+    'on:\n  workflow_dispatch:\n  schedule: [{cron: "5 4 * * *",\n    timezone: Europe/Paris}]',
+    'on: &t\n  schedule:\n    - cron: "5 4 * * *"', 'on: !!map\n  schedule:\n    - cron: "5 4 * * *"',
+    'on:\n  &k schedule:\n    - cron: "5 4 * * *"', 'on:\n  ? schedule\n  : - cron: "5 4 * * *"', 'on:\n  push:\n  <<: *t',
+    'on: {workflow_dispatch: {description: "a\n  # b" }, schedule: [{cron: "5 4 * * *"}]}',
+    'on:\n  schedule: &s\n    - cron: "5 4 * * *"', 'on:\n  schedule:\n    - &c cron: "5 4 * * *"', 'on:\n  schedule:\n    - {cron: "5 4 * * *"}',
+    'on:\n  schedule:\n    - cron: "5 4 * * *"\n    - *x', 'on:\n  schedule:\n    - cron: "5 4 * * *"\n    - timezone: Europe/Paris',
+    'on:\n  schedule:\n    - cron: 5 4 * *\n        *', 'on:\n  schedule:\n    - cron: "5 4 *\n        * *"', 'on:\n  schedule:\n    -',
+  ]) {
+    assert.notDeepEqual(readTriggers(`${on}\njobs: {}\n`).problems, [], on);
+  }
 });
 
-test('workflow file (RC-79): every item of an inline schedule is read or reported, whatever its quotes', () => {
-  const read = (items) => { const t = readTriggers(`on: {schedule: ${items}, workflow_dispatch: {}}\n`); return [t.schedules, t.dispatch, t.problems]; };
-  const A = { cron: '5 4 * * *', timezone: null };
-  const B = { cron: '6 5 * * *', timezone: 'Europe/Paris' };
-  assert.deepEqual(read('[{cron: "5 4 * * *"}, {cron: 6 5 * * *, timezone: Europe/Paris}]'), [[A, B], true, []], 'a plain cron');
-  assert.deepEqual(read(`[{"cron":"5 4 * * *"}, {'cron': '6 5 * * *', "timezone": "Europe/Paris"}]`), [[A, B], true, []], 'quoted keys: the zone is not lost');
-  assert.deepEqual(read('[cron: "5 4 * * *"]'), [[A], true, []], 'a pair without its braces');
-  for (const bad of ['*x', '{cron: *x}', '{cron: &c "6 5 * * *"}', '{cron: "6 5 * * *", timezone: *tz}', '{cron: }']) {
-    assert.match(read(`[{cron: "5 4 * * *"}, ${bad}]`)[2].join(), /cannot read/, bad);
+test('workflow file (RC-79): a file whose triggers hold no schedule is left alone, whatever its form', () => {
+  for (const on of [
+    'on: [push,\n  workflow_dispatch]', 'on: {push: {branches: [main]}}', 'on: {\n  push: {},\n}', 'on: !!str push', 'on:\n  [push]', 'on:\n- push', 'on:\n  push: {\n  }',
+    "on: {workflow_dispatch: {inputs: {a: {description: Don't run}}}}",
+    'on:\n  workflow_dispatch:\n    inputs:\n      schedule:\n        type: string\n      cron:\n        description: |\n          schedule:\n            - cron: "0 0 * * *"',
+  ]) {
+    const t = readTriggers(`${on}\njobs:\n  schedule:\n    env: {cron: "1"}\n`);
+    assert.deepEqual([t.schedule, t.problems], [false, []], on);
   }
-  assert.match(read('*x')[2].join(), /cannot read "\*x"/);
-  assert.match(readTriggers('on:\n  schedule: [{cron: "5 4 * * *"}, *x]\n').problems.join(), /cannot read/);
-  const quotes = readTriggers('on: {workflow_dispatch: {inputs: {a: {description: Don\'t run}, b: {description: "say \\"}\\""}, c: {description: \'it\'\'s ]\'}}}, schedule: [{cron: "5 4 * * *"}]}\n');
-  assert.deepEqual([quotes.schedules, quotes.problems], [[A], []], 'quotes and brackets inside the texts');
+  const ok = '\uFEFFon:\n  "schedule":\n    -\n      "cron": "5 4 * * *"\n      \'timezone\': Europe/Paris\n  workflow_dispatch:\n';
+  for (const text of [ok, ok.replaceAll('\n', '\r\n')]) assert.deepEqual([readTriggers(text).schedules, readTriggers(text).dispatch, readTriggers(text).problems], [[{ cron: '5 4 * * *', timezone: 'Europe/Paris' }], true, []]);
+});
+
+test('workflow file (RC-79): a very long file is read in a moment', () => {
+  const start = Date.now();
+  for (const text of [`on: [\n${'  push,\n'.repeat(1e5)}`, `on: &t\n${'\n'.repeat(1e5)}`, `on:\n${'  push:\n'.repeat(2e5)}`, `on:\n  push${' '.repeat(1e5)}x\n`, `on:\n  schedule:\n${'    - cron: "5 4 * * *"\n'.repeat(1e5)}`]) readTriggers(`${text}\n# schedule\n`);
+  assert.ok(Date.now() - start < 5000, `${Date.now() - start} ms`);
 });
 
 test('workflow file: comments are stripped outside quotes only', () => {

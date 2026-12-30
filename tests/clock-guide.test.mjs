@@ -55,6 +55,7 @@ test('guide (N2, M-c, M-d): what -late and -uncovered report, and the known limi
   assert.match(section, /cancel of a duplicate that keeps failing/);
   assert.match(section, /Only a `schedule` or a `workflow_dispatch` run on the default branch counts/);
   assert.match(section, /no scheduled workflow seen any more/);
+  assert.match(section, /a schedule written in another form than GitHub's documented one/);
   assert.match(section, /a key other than `cron:` and `timezone:` in a `schedule:` item/);
   assert.match(section, /\*\*Known limit:\*\* in that repeated hour.*cancels them if they are still queued or running.*not documented/);
 });

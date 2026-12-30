@@ -1,7 +1,8 @@
-// What the clock needs from a workflow file, read without a YAML library: the `cron:` lines of `on.schedule` and whether
-// `on` holds `workflow_dispatch`. Handles the forms workflows use: `on: push`, `on: [a, b]`, `on: {a: .., b: ..}`, `on:`
-// as a block of keys or of list items, quoted keys, comments. A schedule item is a `cron:` and an optional `timezone:` (IANA
-// name). Anything it cannot read comes back in `problems`, so that the workflow is reported instead of guessed.
+// What the clock needs from a workflow file, read without a YAML library: the `cron:` lines of `on.schedule` and whether `on`
+// holds `workflow_dispatch`. One form of schedule is read, the one GitHub documents: a `schedule:` key in the block under `on:`,
+// then a list of items, one `cron:` and an optional `timezone:` (IANA name) each on its line. Every other valid form (inline,
+// anchor, tag, alias..) comes back in `problems`, so that the workflow is reported, never guessed: the strict reader stays small,
+// and the file is rewritten in a minute.
 
 // A line without its comment: a "#" starts one at the line start or after a space, outside quotes.
 export function stripComment(line) {
@@ -31,157 +32,80 @@ const unquote = (s) => {
 const indentOf = (line) => line.length - line.trimStart().length;
 // "key: rest" with a plain or quoted key.
 const keyValue = (text) => {
-  const m = text.match(/^(?:"([^"]*)"|'([^']*)'|([^\s:#"'[\]{},&*!|>%@`-][^:#]*?|-[^\s:][^:#]*?))\s*:(?:\s+(.*)|\s*)$/);
-  return m ? { key: m[1] ?? m[2] ?? m[3].trim(), rest: (m[4] ?? '').trim() } : null;
+  const m = text.match(/^(?:"([\w-]+)"|'([\w-]+)'|([\w-]+)) *:(?:\s(.*))?$/);
+  return m && { key: m[1] ?? m[2] ?? m[3], rest: (m[4] ?? '').trim() };
 };
-
-const unknownKey = (key) => `unknown key "${key.slice(0, 30)}" under "schedule:" (a schedule item has "cron:" and "timezone:" only)`;
-
+// The event names of "push" or "[push, 'pull_request']", null for any other value.
+const eventNames = (value) => {
+  const names = (/^\[[^[\]]*\]$/.test(value) ? value.slice(1, -1).split(',') : [value]).map(unquote);
+  return names.every((n) => /^\w+$/.test(n)) ? names : null;
+};
 // A one-line value: unquoted, or null when it is a form the clock does not read (an alias, an anchor, a tag, a block scalar).
 const plain = (v) => (/^(["']).*\1$/.test(v) ? unquote(v) : /^[^\s"'|>&*!{[][^"']*$/.test(v) ? v : null);
-
-// The parts of an inline list or mapping ("[a, b]", "{a: .., b: ..}"), and whether its bracket is closed. As in stripComment, a
-// quote opens only after a separator: the one in "don't" is a letter.
-function flowItems(t) {
-  const items = [];
-  let depth = 0;
-  let start = 1;
-  let quote = null;
-  for (let i = 1; i < t.length; i++) {
-    const c = t[i];
-    if (quote) {
-      if (c === quote && quote === "'" && t[i + 1] === "'") i++;
-      else if (c === quote) quote = null;
-      else if (c === '\\' && quote === '"') i++;
-    } else if (c === '"' || c === "'") {
-      if (/[\s:,[{]/.test(t[i - 1])) quote = c;
-    } else if (c === '[' || c === '{') {
-      depth++;
-    } else if ((c === ']' || c === '}') && depth-- === 0) {
-      return { items: [...items, t.slice(start, i)].map((x) => x.trim()).filter(Boolean), closed: true };
-    } else if (c === ',' && depth === 0) {
-      items.push(t.slice(start, i));
-      start = i + 1;
-    }
-  }
-  return { items: [...items, t.slice(start)].map((x) => x.trim()).filter(Boolean), closed: false };
-}
-
-// "key: value" inside an inline value (a quoted key needs no space after its colon).
-const flowPair = (text) => {
-  const m = text.match(/^(?:"([^"]*)"\s*:|'([^']*)'\s*:|([\w-]+)\s*:(?=\s|$|[[{"']))\s*(.*)$/);
-  return m && { key: m[1] ?? m[2] ?? m[3], value: m[4] };
-};
-
-// The schedule items of an inline value: "[{cron: .., timezone: ..}, ..]". What is not such an item goes to `problems`, as a key
-// other than those two does: GitHub's own scheduler would not read it either.
-function flowSchedules(value, problems) {
-  const out = [];
-  for (const item of value.startsWith('[') ? flowItems(value).items : [value]) {
-    const read = { cron: null, timezone: null };
-    for (const part of item.startsWith('{') ? flowItems(item).items : [item]) {
-      const pair = flowPair(part);
-      const v = pair && plain(pair.value);
-      if (pair && pair.key !== 'cron' && pair.key !== 'timezone') problems.push(unknownKey(pair.key));
-      else if (!v) problems.push(`cannot read "${part.slice(0, 60)}" under "schedule:"`);
-      else read[pair.key] = v;
-    }
-    out.push(read);
-  }
-  return out;
-}
-
-// Triggers named by an inline value: "push", "[push, pull_request]", "{push: {}, schedule: [{cron: '0 0 * * *'}]}".
-function flowTriggers(t, problems) {
-  if (!/^[[{]/.test(t)) return { names: [unquote(t)], crons: [] };
-  const pairs = flowItems(t).items.map((x) => (t[0] === '{' && flowPair(x)) || { key: unquote(x), value: '' });
-  return { names: pairs.map((x) => x.key), crons: pairs.filter((x) => x.key === 'schedule' && x.value).flatMap((x) => flowSchedules(x.value, problems)) };
-}
-
-// Is `name` a key somewhere in this text (at the start of a line, of a list item or of an inline mapping)?
-const hasKey = (text, name) => new RegExp(`(?:^|[-{,])\\s*["']?${name}["']?\\s*:`, 'm').test(text);
+const unread = (text, where) => `cannot read "${text.slice(0, 60)}" under "${where}:"`;
 
 // A cheap test, before any reading: can this file hold a `schedule` trigger? (A superset: a comment or a job named
 // "schedule" passes too. A file that fails it is never scheduled.)
 export const mentionsSchedule = (yaml) => /\bschedule\b/.test(yaml);
 
 export function readTriggers(yaml) {
-  const problems = [];
-  const lines = yaml.replace(/\r/g, '').split('\n').map(stripComment);
-  const at = lines.findIndex((l) => l.trim() && indentOf(l) === 0 && keyValue(l)?.key === 'on');
+  const lines = yaml.replace(/^\uFEFF/, '').replace(/\r/g, '').split('\n').filter((l) => l.trim());
+  const isKey = (l) => indentOf(l) === 0 && keyValue(stripComment(l));
+  const at = lines.findIndex((l) => isKey(l)?.key === 'on');
   if (at < 0) return { crons: [], schedules: [], dispatch: false, schedule: false, problems: ['no top-level "on:" key'] };
-  let { rest } = keyValue(lines[at]);
-  // `on: {` or `on: [` closed on a later line: one inline value, its lines joined.
-  if (/^[[{]/.test(rest)) {
-    for (let i = at + 1; i < lines.length && !flowItems(rest).closed; i++) rest += ` ${lines[i].trim()}`;
-    if (!flowItems(rest).closed) problems.push('"on:" opens a bracket that is never closed');
-  }
+  const next = lines.findIndex((l, i) => i > at && isKey(l));
+  const section = lines.slice(at, next < 0 ? undefined : next);
+  const [first, ...block] = section.map(stripComment).filter((l, i) => !i || l);
+  const { rest } = keyValue(first);
   const names = new Set();
-  const crons = []; // {cron, timezone}
-  let schedule = false;
-  let item = null; // the schedule item being read
+  const items = []; // of the schedule: {cron, timezone}
+  let problems = [];
   if (rest) {
-    const t = flowTriggers(rest, problems);
-    t.names.forEach((n) => names.add(n));
-    crons.push(...t.crons);
-    schedule = names.has('schedule');
-  } else {
-    const block = [];
-    for (const l of lines.slice(at + 1)) {
-      if (l.trim() && indentOf(l) === 0) break;
-      if (l.trim()) block.push(l);
+    const events = block.length ? null : eventNames(rest);
+    if (events) events.forEach((n) => names.add(n));
+    else problems.push(unread(rest, 'on'));
+  } else if (!block.length) {
+    problems.push('"on:" has no value');
+  }
+  const base = rest || !block.length ? 0 : indentOf(block[0]);
+  let current = null; // the event whose value is being read
+  for (const l of rest ? [] : block) {
+    const text = l.trim();
+    const ind = indentOf(l);
+    const dash = /^-(?:\s|$)/.test(text);
+    // A list at the indentation of its key ("schedule:" then "- cron: .." below it) belongs to that key.
+    if (ind > base || (ind === base && current && dash)) {
+      if (current !== 'schedule') continue;
+      if (dash) items.push({ cron: null, timezone: null });
+      const pair = text.replace(/^-\s*/, '');
+      const kv = keyValue(pair);
+      if (!pair) continue;
+      if (!kv || !items.length) problems.push(unread(text, 'schedule'));
+      else if (kv.key !== 'cron' && kv.key !== 'timezone') problems.push(`unknown key "${kv.key.slice(0, 30)}" under "schedule:" (a schedule item has "cron:" and "timezone:" only)`);
+      else if (!plain(kv.rest)) problems.push(`cannot read ${kv.key} value "${kv.rest.slice(0, 60)}"`);
+      else items.at(-1)[kv.key] = plain(kv.rest);
+      continue;
     }
-    if (!block.length) problems.push('"on:" has no value');
-    const base = Math.min(...block.map(indentOf));
-    let current = null;
-    for (const l of block) {
-      const text = l.trim();
-      const ind = indentOf(l);
-      // A list item at the indentation of its key ("schedule:" then "- cron: .." below it) belongs to that key.
-      if (ind === base && !(current && text.startsWith('- '))) {
-        if (text.startsWith('- ')) {
-          // "on:" as a list of event names
-          names.add(unquote(text.slice(2)));
-          continue;
-        }
-        const kv = keyValue(text);
-        if (!kv) {
-          problems.push(`cannot read "${text.slice(0, 60)}" under "on:"`);
-          current = null;
-          continue;
-        }
-        names.add(kv.key);
-        current = kv.key;
-        if (kv.key === 'schedule') {
-          schedule = true;
-          if (kv.rest) crons.push(...flowSchedules(kv.rest, problems));
-        }
-        item = null;
-      } else if (current === 'schedule') {
-        const starts = /^-(?:\s|$)/.test(text);
-        if (starts) { item = { cron: null, timezone: null }; crons.push(item); }
-        const m = text.match(/^(?:-\s+)?([A-Za-z_-]+)\s*:\s*(.*)$/);
-        if (m && (m[1] === 'cron' || m[1] === 'timezone')) {
-          if (!item) { item = { cron: null, timezone: null }; crons.push(item); }
-          const v = plain(m[2].trim());
-          if (v === null || (m[1] === 'timezone' && !v)) problems.push(`cannot read ${m[1]} value "${m[2].trim().slice(0, 60)}"`);
-          else item[m[1]] = v;
-        } else if (m) {
-          problems.push(unknownKey(m[1]));
-        } else if (!/^-\s*$/.test(text)) {
-          problems.push(`cannot read "${text.slice(0, 60)}" under "schedule:"`);
-        }
-      }
+    const kv = ind === base && keyValue(text);
+    const event = ind === base && dash && eventNames(text.slice(1).trim()); // "on:" as a list of event names
+    if (kv) {
+      names.add(kv.key);
+      current = kv.key;
+      if (current === 'schedule' && kv.rest) problems.push(unread(text, 'on'));
+    } else if (event) {
+      event.forEach((n) => names.add(n));
+    } else {
+      problems.push(unread(text, 'on'));
+      current = null;
     }
   }
-  // The last net: a schedule that no form above read (behind an anchor or a tag, for example) is reported, never dropped.
-  if (!schedule && !problems.length) {
-    const next = lines.findIndex((l, i) => i > at && l.trim() && indentOf(l) === 0);
-    const section = `${rest}\n${lines.slice(at + 1, next < 0 ? undefined : next).join('\n')}`;
-    if (hasKey(section, 'schedule') && hasKey(section, 'cron')) problems.push('a schedule under "on:" that the clock cannot read');
-  }
+  const schedule = names.has('schedule');
+  if (schedule && !items.length) problems.push('"schedule" trigger without a readable cron line');
+  if (items.some((c) => c.cron === null)) problems.push('a schedule item without a readable cron line');
+  // What was not read matters only if a schedule may be behind it: named there, or through an alias. Comments included: inside a
+  // text over several lines, a " #" is not one.
+  if (!schedule && !/\bschedule\b|(?:^|[\s,:[{-])\*\w/.test(section.join('\n'))) problems = [];
   const seen = new Set();
-  const schedules = crons.filter((c) => c.cron !== null && !seen.has(`${c.cron}|${c.timezone}`) && seen.add(`${c.cron}|${c.timezone}`));
-  if (schedule && !schedules.length) problems.push('"schedule" trigger without a readable cron line');
+  const schedules = items.filter((c) => c.cron !== null && !seen.has(`${c.cron}|${c.timezone}`) && seen.add(`${c.cron}|${c.timezone}`));
   return { crons: [...new Set(schedules.map((c) => c.cron))], schedules, dispatch: names.has('workflow_dispatch'), schedule, problems };
 }
