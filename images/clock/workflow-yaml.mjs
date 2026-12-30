@@ -48,12 +48,15 @@ const unread = (text, where) => `cannot read "${text.slice(0, 60)}" under "${whe
 // "schedule" passes too. A file that fails it is never scheduled.)
 export const mentionsSchedule = (yaml) => /\bschedule\b/.test(yaml);
 
+// The other top-level keys of a workflow: only they end the value of "on:" (an inline one may hold any other text at the line start).
+const AFTER_ON = new Set(['name', 'run-name', 'permissions', 'env', 'defaults', 'concurrency', 'jobs']);
+
 export function readTriggers(yaml) {
-  const lines = yaml.replace(/^\uFEFF/, '').replace(/\r/g, '').split('\n').filter((l) => l.trim());
-  const isKey = (l) => indentOf(l) === 0 && keyValue(stripComment(l));
-  const at = lines.findIndex((l) => isKey(l)?.key === 'on');
+  const lines = yaml.replace(/^\uFEFF/, '').split(/\r\n?|\n/).filter((l) => l.trim());
+  const topKey = (l) => (indentOf(l) === 0 ? keyValue(stripComment(l))?.key : undefined);
+  const at = lines.findIndex((l) => topKey(l) === 'on');
   if (at < 0) return { crons: [], schedules: [], dispatch: false, schedule: false, problems: ['no top-level "on:" key'] };
-  const next = lines.findIndex((l, i) => i > at && isKey(l));
+  const next = lines.findIndex((l, i) => i > at && AFTER_ON.has(topKey(l)));
   const section = lines.slice(at, next < 0 ? undefined : next);
   const [first, ...block] = section.map(stripComment).filter((l, i) => !i || l);
   const { rest } = keyValue(first);
@@ -107,5 +110,5 @@ export function readTriggers(yaml) {
   if (!schedule && !/\bschedule\b|(?:^|[\s,:[{-])\*\w/.test(section.join('\n'))) problems = [];
   const seen = new Set();
   const schedules = items.filter((c) => c.cron !== null && !seen.has(`${c.cron}|${c.timezone}`) && seen.add(`${c.cron}|${c.timezone}`));
-  return { crons: [...new Set(schedules.map((c) => c.cron))], schedules, dispatch: names.has('workflow_dispatch'), schedule, problems };
+  return { crons: [...new Set(schedules.map((c) => c.cron))], schedules, dispatch: names.has('workflow_dispatch'), schedule, problems: problems.slice(0, 3) }; // the first ones say enough
 }

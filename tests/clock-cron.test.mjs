@@ -141,6 +141,7 @@ test('workflow file (RC-79): a schedule in any other form than the documented bl
     'on: &t\n  schedule:\n    - cron: "5 4 * * *"', 'on: !!map\n  schedule:\n    - cron: "5 4 * * *"',
     'on:\n  &k schedule:\n    - cron: "5 4 * * *"', 'on:\n  ? schedule\n  : - cron: "5 4 * * *"', 'on:\n  push:\n  <<: *t',
     'on: {workflow_dispatch: {description: "a\n  # b" }, schedule: [{cron: "5 4 * * *"}]}',
+    'on: {\nschedule: [{cron: "5 4 * * *"}],\nworkflow_dispatch: {}\n}', 'on: {push: {note: "a\nnote: b"}, schedule: [{cron: "5 4 * * *"}]}',
     'on:\n  schedule: &s\n    - cron: "5 4 * * *"', 'on:\n  schedule:\n    - &c cron: "5 4 * * *"', 'on:\n  schedule:\n    - {cron: "5 4 * * *"}',
     'on:\n  schedule:\n    - cron: "5 4 * * *"\n    - *x', 'on:\n  schedule:\n    - cron: "5 4 * * *"\n    - timezone: Europe/Paris',
     'on:\n  schedule:\n    - cron: 5 4 * *\n        *', 'on:\n  schedule:\n    - cron: "5 4 *\n        * *"', 'on:\n  schedule:\n    -',
@@ -159,10 +160,11 @@ test('workflow file (RC-79): a file whose triggers hold no schedule is left alon
     assert.deepEqual([t.schedule, t.problems], [false, []], on);
   }
   const ok = '\uFEFFon:\n  "schedule":\n    -\n      "cron": "5 4 * * *"\n      \'timezone\': Europe/Paris\n  workflow_dispatch:\n';
-  for (const text of [ok, ok.replaceAll('\n', '\r\n')]) assert.deepEqual([readTriggers(text).schedules, readTriggers(text).dispatch, readTriggers(text).problems], [[{ cron: '5 4 * * *', timezone: 'Europe/Paris' }], true, []]);
+  for (const text of [ok, ok.replaceAll('\n', '\r\n'), ok.replaceAll('\n', '\r')]) assert.deepEqual([readTriggers(text).schedules, readTriggers(text).dispatch, readTriggers(text).problems], [[{ cron: '5 4 * * *', timezone: 'Europe/Paris' }], true, []]);
 });
 
 test('workflow file (RC-79): a very long file is read in a moment', () => {
+  assert.equal(readTriggers(`on:\n  schedule:\n${'    - x\n'.repeat(1e4)}`).problems.length, 3, 'the reason stays short');
   const start = Date.now();
   for (const text of [`on: [\n${'  push,\n'.repeat(1e5)}`, `on: &t\n${'\n'.repeat(1e5)}`, `on:\n${'  push:\n'.repeat(2e5)}`, `on:\n  push${' '.repeat(1e5)}x\n`, `on:\n  schedule:\n${'    - cron: "5 4 * * *"\n'.repeat(1e5)}`]) readTriggers(`${text}\n# schedule\n`);
   assert.ok(Date.now() - start < 5000, `${Date.now() - start} ms`);
