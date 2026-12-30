@@ -97,40 +97,46 @@ unregister() {
   unregister_code=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' -X DELETE -H @"$d/h" -H "Accept: application/vnd.github+json" \
     -H "X-GitHub-Api-Version: 2022-11-28" "https://api.github.com$base/actions/runners/$1" 2>/dev/null || true)
   rm -rf "$d"
-  echo "runner $1 unregistered ($2): HTTP ${unregister_code:-no answer}"
+  echo "runner $1, unregistration asked ($2): HTTP ${unregister_code:-no answer}"
 }
 # Does this runner have a job? Its worker process says so; before it exists, or for a virtual machine, whose processes are not
-# visible from here, GitHub does: it shows the runner busy, or refuses to remove it. Removed: no job can reach it any more.
-# GitHub silent: no job for a runner without a worker, a job for a virtual machine, which cannot be seen.
+# visible from here, GitHub does: it shows the runner busy, or refuses to remove it (422, on which GitHub's own controller of
+# runners relies too: actions-runner-controller, runner_graceful_stop.go). Removed: no job can reach it any more.
+# GitHub silent: no job for a runner without a worker; perhaps one for a virtual machine, which cannot be seen (unsure: asked again).
+unsure=""
 has_job() {
+  unsure=""
   if [ "${RUNNER_LAUNCH:-}" != vm ] && grep -qsa 'Runner\.Worker' /proc/[0-9]*/cmdline; then return 0; fi
   [ "$(api GET "$base/actions/runners/$runner_id" '.busy | tostring' 2>/dev/null || true)" != true ] || return 0
   unregister "$runner_id" "container stopped"
   case "$unregister_code" in
     204 | 404) runner_id=""; return 1 ;;
     422) return 0 ;;
-    *) [ "${RUNNER_LAUNCH:-}" = vm ] ;;
+    *) unsure=yes; [ "${RUNNER_LAUNCH:-}" = vm ] ;;
   esac
 }
 # Wait for the end of the job, DRAIN_SECONDS from the stop at most (first argument: that moment, in SECONDS), and not once the
 # proxy is gone (three checks in a row, about 30 s): a job without the network does not end well. curl runs as root: a job cannot freeze it.
 drain() {
-  local missed=0
-  echo "Stop asked while a job runs: waiting for its end, $DRAIN_SECONDS s at most"
+  local missed=0 ask=$(( SECONDS + 30 ))
+  echo "Stop asked while a job ${unsure:+perhaps }runs: waiting for its end, $DRAIN_SECONDS s at most"
   while kill -0 "$pid" 2>/dev/null; do
     if (( SECONDS >= $1 )); then echo "Job still running $DRAIN_SECONDS s after the stop was asked: canceling it" >&2; return 0; fi
     if curl --noproxy '*' -s -m 5 -o /dev/null "${http_proxy:-}" 2>/dev/null; then missed=0; else missed=$(( missed + 1 )); fi
     if (( missed >= 3 )); then echo "Egress proxy gone while the job was ending: canceling it" >&2; return 0; fi
+    if [ -n "$unsure" ] && (( SECONDS >= ask && SECONDS + 30 < $1 )); then has_job || return 0; ask=$(( SECONDS + 30 )); fi
     sleep 5
   done
   echo "Job over: stopping"
 }
 # Stop requested (docker stop, or a new version of this stack): an idle runner is unregistered and stopped at once; a job in
 # progress first has DRAIN_SECONDS to end, and the runner takes no other. Then the runner is told (CAP_KILL: it runs under
-# another uid), which cancels its job and reports it to GitHub at once; whatever still runs after STOP_SECONDS is killed. Both,
+# another uid), which cancels its job and reports it to GitHub at once (a virtual machine is just ended: GitHub sees its job
+# lost some 10 minutes later); whatever still runs after STOP_SECONDS is killed. Both,
 # and the unregistration, fit in the compose's stop_grace_period (9 minutes), itself under the 15 minutes after which Dockhand
 # gives up a deployment, image download included. A runner left registered anyway (container killed, host restarted) is
-# deleted by a running container of the stack (leftovers, below).
+# deleted by a running container of the stack (leftovers, below): so is one stopped by hand with its whole stack, since the
+# proxy, through which GitHub is reached, stops first.
 DRAIN_SECONDS=${DRAIN_SECONDS:-480}
 STOP_SECONDS=20
 on_stop() {
@@ -263,7 +269,7 @@ if awk -v ip="$host" '$1 == ip && $3 != "0x0" { t = 1 } END { exit !t }' /proc/n
 fi
 # Proxy reachable: it answers by itself (400, invalid URL) to a direct request, forwarding nothing.
 alive=""
-for _ in {1..15}; do   # the proxy may start after the runner (depends_on only waits for its launch), once it knows the address to refuse
+for _ in {1..15}; do   # the proxy may start after the runner (compose starts it last), once it knows the address to refuse
   [ -n "${http_proxy:-}" ] && as_runner curl --noproxy '*' -s -m 5 -o /dev/null "$http_proxy" 2>/dev/null && { alive=1; break; }
   sleep 2
 done

@@ -112,6 +112,16 @@ container silent none registered
 CASES
 rm -f "$STOP_WORK/github"
 
+# GitHub silent when a virtual machine is told to stop, then back: an idle one does not wait to the end.
+echo silent > "$STOP_WORK/github"; ( sleep 15; echo idle > "$STOP_WORK/github" ) &
+took=$(docker run --rm --entrypoint bash -e RUNNER_LAUNCH=vm -v "$STOP_WORK:/work" -v "$here/stop-curl.sh:/usr/local/bin/curl:ro" runner-ci-test:stop -c '
+  PAT=x base=/repos/test/test runner_id=7 DRAIN_SECONDS=480 http_proxy=http://egress:3128 unsure=""
+  for f in api unregister has_job drain; do eval "$(sed -n "/^$f() {/,/^}/p" /usr/local/bin/entrypoint.sh)"; done
+  sleep 200 & pid=$!
+  if has_job >/dev/null; then drain 480 >/dev/null; fi; echo $SECONDS')
+verdict "machine, GitHub silent for 15 s then idle: over in less than a minute" yes "$(yes_no test "${took:-99}" -ge 15 -a "${took:-99}" -lt 60)"
+rm -f "$STOP_WORK/github"
+
 echo "== C. The end by itself, and what Docker's log keeps"
 echo failed > "$STOP_WORK/mode"; start ""; log | sed 's/^/    /'
 verdict "ended without a job: last lines of the diagnostic log" yes "$(yes_no grep -qx 'diagnostic line of the listener' <<<"$(log)")"
@@ -147,12 +157,22 @@ replaced() { # variables of the new version: brings the stack to them during a j
   docker events --since "$since" --until "$(date +%s.%N)" --filter type=container --filter event=die --filter event=start \
     --filter label=com.docker.compose.project=test-stop --format '{{.Action}} {{index .Actor.Attributes "com.docker.compose.service"}}' | xargs
 }
-for change in "IMAGE_EGRESS=runner-ci-test:proxy-b|die repo-1 die egress start repo-1 start egress" "RUNNER_PREFIX=other|die repo-1 start repo-1"; do
-  echo short > "$STOP_WORK/mode"; IMAGE_EGRESS=runner-ci-test:proxy-a; export IMAGE_EGRESS
-  "${C[@]}" down >/dev/null 2>&1; rm -f "$STOP_WORK/reported"; "${C[@]}" up -d >/dev/null 2>&1
+runners=("${C[@]}")
+builder=(docker compose -p test-stop --project-directory . -f builder/docker-compose.yml -f tests/stop-builder-test.yml)
+export BUILDER_REPO=test/test BUILDER_PAT=$PAT_1 IMAGE_EGRESS=runner-ci-test:proxy-a
+"${C[@]}" down >/dev/null 2>&1
+while IFS='|' read -r stack change expected; do
+  if [ "$stack" = builder ]; then C=("${builder[@]}") name=test-stop-builder-1; else C=("${runners[@]}") name=test-stop-repo-1-1; fi
+  echo short > "$STOP_WORK/mode"; rm -f "$STOP_WORK/reported"; "${C[@]}" up -d >/dev/null 2>&1
   for _ in $(seq 60); do grep -q "Running job" <<<"$(log)" && break; sleep 0.5; done
-  verdict "${change%%=*} changed: order" "${change#*|}" "$(replaced "${change%%|*}")"
-  verdict "${change%%=*} changed: the job finished" finished "$(content reported)"
-done
+  verdict "$stack, ${change%%=*} changed: order" "$expected" "$(replaced "$change")"
+  verdict "$stack, ${change%%=*} changed: the job finished" finished "$(content reported)"
+  "${C[@]}" down -v >/dev/null 2>&1
+done <<'CASES'
+runners|IMAGE_EGRESS=runner-ci-test:proxy-b|die repo-1 die egress start repo-1 start egress
+runners|RUNNER_PREFIX=other|die repo-1 start repo-1
+builder|IMAGE_EGRESS=runner-ci-test:proxy-b|die builder die egress start builder start egress
+builder|BUILDER_PREFIX=other|die builder start builder
+CASES
 echo "== $failures mismatch(es)"
 [ "$failures" -eq 0 ]

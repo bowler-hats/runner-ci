@@ -1,0 +1,19 @@
+# Overlay of stop-test.sh, part E: the real builder/docker-compose.yml, whose builder is played by the runner's image and
+# stop-listener.sh (no virtual machine, no /dev/kvm: only what compose replaces, and when, is tested here).
+services:
+  builder:
+    image: runner-ci-test:stop
+    restart: "no"
+    devices: !reset []
+    tmpfs: !override
+      - /tmp:exec
+      - /home/runner:exec,uid=1001,gid=1001,mode=0755
+    volumes: !override
+      - ./tests/stop-curl.sh:/usr/local/bin/curl:ro
+      - ./tests/stop-listener.sh:/opt/runner-image/bin/Runner.Listener:ro
+      - ${STOP_WORK:?folder shared with the test}:/work
+  egress:
+    image: ${IMAGE_EGRESS:-runner-ci-test:proxy-a}
+    entrypoint: [sleep, infinity]
+    init: true
+    restart: "no"
