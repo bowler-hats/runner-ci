@@ -158,6 +158,10 @@ test('blind (RC-79): one account lost among two is named; nothing ever seen, an 
   refused.state.seen = { org: 1 }; // a restart: nothing known, and the only repository refuses
   assert.equal((await refused.clock.round()).failure, null, 'reported as coverage unknown instead');
   assert.deepEqual(refused.state.seen, { org: 1 });
+  w.fail = (m, p) => (p === '/installation/repositories' ? new Response('{"message":"Forbidden"}', { status: 403 }) : undefined);
+  const unlisted = setup(w);
+  unlisted.state.seen = { org: 1 };
+  assert.equal((await unlisted.clock.round()).failure, null, 'the list of repositories refused: unknown, not lost');
 });
 
 test('after an outage only the last missed slot is caught up, not a burst', async () => {

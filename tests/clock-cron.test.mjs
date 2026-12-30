@@ -139,10 +139,27 @@ test('workflow file (RC-79): an inline "on:" over several lines is read; a cron 
   assert.deepEqual([list.dispatch, list.schedule, list.problems], [true, false, []]);
   assert.match(readTriggers('on: {\n  schedule: [{cron: "5 4 * * *"}],\njobs: x\n').problems.join(), /never closed/);
   const net = (text) => readTriggers(text).problems.join();
-  assert.match(net('on: &t\n  schedule:\n    - cron: "5 4 * * *"\njobs: {}\n'), /a cron under "on:"/, 'an anchor');
-  assert.match(net('on: &t {schedule: [{cron: "5 4 * * *"}]}\njobs: {}\n'), /a cron under "on:"/);
+  assert.match(net('on: &t\n  schedule:\n    - cron: "5 4 * * *"\njobs: {}\n'), /a schedule under "on:"/, 'an anchor');
+  assert.match(net('on: &t {schedule: [{cron: "5 4 * * *"}]}\njobs: {}\n'), /a schedule under "on:"/);
+  assert.match(net('on: !!map\n  schedule:\n    - cron: &c >-\n        5 4 * * *\njobs: {}\n'), /a schedule under "on:"/, 'a tag, an anchored block scalar');
   assert.match(net('on:\n  schedule: [\n    {cron: "5 4 * * *"},\n  ]\n'), /cannot read/, 'a list over several lines under its key');
   assert.equal(net('on:\n  workflow_dispatch:\n    inputs:\n      cron:\n        description: "0 0 * * *"\njobs:\n  a:\n    env: {cron: "1"}\n'), '', 'an input or a job value named cron is not a schedule');
+});
+
+test('workflow file (RC-79): every item of an inline schedule is read or reported, whatever its quotes', () => {
+  const read = (items) => { const t = readTriggers(`on: {schedule: ${items}, workflow_dispatch: {}}\n`); return [t.schedules, t.dispatch, t.problems]; };
+  const A = { cron: '5 4 * * *', timezone: null };
+  const B = { cron: '6 5 * * *', timezone: 'Europe/Paris' };
+  assert.deepEqual(read('[{cron: "5 4 * * *"}, {cron: 6 5 * * *, timezone: Europe/Paris}]'), [[A, B], true, []], 'a plain cron');
+  assert.deepEqual(read(`[{"cron":"5 4 * * *"}, {'cron': '6 5 * * *', "timezone": "Europe/Paris"}]`), [[A, B], true, []], 'quoted keys: the zone is not lost');
+  assert.deepEqual(read('[cron: "5 4 * * *"]'), [[A], true, []], 'a pair without its braces');
+  for (const bad of ['*x', '{cron: *x}', '{cron: &c "6 5 * * *"}', '{cron: "6 5 * * *", timezone: *tz}', '{cron: }']) {
+    assert.match(read(`[{cron: "5 4 * * *"}, ${bad}]`)[2].join(), /cannot read/, bad);
+  }
+  assert.match(read('*x')[2].join(), /cannot read "\*x"/);
+  assert.match(readTriggers('on:\n  schedule: [{cron: "5 4 * * *"}, *x]\n').problems.join(), /cannot read/);
+  const quotes = readTriggers('on: {workflow_dispatch: {inputs: {a: {description: Don\'t run}, b: {description: "say \\"}\\""}, c: {description: \'it\'\'s ]\'}}}, schedule: [{cron: "5 4 * * *"}]}\n');
+  assert.deepEqual([quotes.schedules, quotes.problems], [[A], []], 'quotes and brackets inside the texts');
 });
 
 test('workflow file: comments are stripped outside quotes only', () => {

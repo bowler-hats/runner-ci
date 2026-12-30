@@ -2,7 +2,7 @@
 // which slot is due, what to do about it, which runs are duplicates, which workflows are late. No network, no clock of
 // their own: every instant is passed in.
 import { parseCron, lastSlot } from './cron.mjs';
-import { readTriggers } from './workflow-yaml.mjs';
+import { mentionsSchedule, readTriggers } from './workflow-yaml.mjs';
 
 const MINUTE = 60_000;
 export const ACTIVE = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
@@ -40,6 +40,7 @@ export function selectInstallations(installations, accounts) {
 export function classifyWorkflow({ state, text }) {
   if (state !== 'active' && state !== 'disabled_inactivity') return { status: 'ignored', crons: [], reason: state };
   if (text == null) return { status: 'ignored', crons: [], reason: 'not on the default branch' };
+  if (!mentionsSchedule(text)) return { status: 'unscheduled', crons: [], reason: '' }; // whatever its form, nothing to launch
   const t = readTriggers(text);
   if (!t.schedule && !t.problems.length) return { status: 'unscheduled', crons: [], reason: '' };
   const problems = [...t.problems];

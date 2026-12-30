@@ -42,6 +42,14 @@ test('coverage: needs a cron, workflow_dispatch, and not disabled for inactivity
   assert.equal(classifyWorkflow({ state: 'active', text: null }).status, 'ignored', 'no file on the default branch: never scheduled by GitHub');
 });
 
+test('coverage (RC-79): a file without a readable "on:" is reported when it mentions a schedule, and ignored when it does not', () => {
+  const on = (text) => { const c = classifyWorkflow({ state: 'active', text }); return [c.status, c.reason]; };
+  assert.deepEqual(on('{"on": {"schedule": [{"cron": "5 4 * * *"}]}, "jobs": {}}\n'), ['uncovered', 'no top-level "on:" key']);
+  for (const text of ['{"on": {"push": {}}, "jobs": {}}\n', '? on\n: push\n', 'on: {push: \n', 'on:\n  workflow_dispatch:\n    inputs:\n      x:\n        description: "a cron: 5"\n']) {
+    assert.deepEqual(on(text), ['unscheduled', ''], text);
+  }
+});
+
 test('coverage (M-d): a key other than cron and timezone in a schedule item makes the workflow not covered, with the reason', () => {
   const classify = (on) => classifyWorkflow({ state: 'active', text: `name: x\non:\n${on}\njobs: {}\n` });
   for (const on of [
