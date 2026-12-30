@@ -36,7 +36,7 @@ vm() { # command run after the function's definition ; further docker options in
 }
 
 echo "== A. Real entrypoint, dummy token"
-{ "${C[@]}" up -d egress lan && "${C[@]}" up -d builder; } >/dev/null 2>&1 || { echo "test stack not started"; exit 2; }
+{ "${C[@]}" up -d --no-deps egress lan && "${C[@]}" up -d builder; } >/dev/null 2>&1 || { echo "test stack not started"; exit 2; }
 for _ in $(seq 30); do running test-builder-builder-1 || break; sleep 2; done
 log=$(docker logs test-builder-builder-1 2>&1); echo "$log" | sed 's/^/    /'
 verdict "startup network check passed" yes "$(yes_no grep -q 'Network: direct egress closed' <<<"$log")"

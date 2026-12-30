@@ -96,6 +96,22 @@ test('compose: one internal network per repository, the proxy on each', () => {
   for (const r of runners) assert.ok(proxy.includes(r), `${r}: the proxy is not on it`);
 });
 
+test('compose: a version that replaces the runners or their proxy lets the job in progress end', () => {
+  const drain = Number(entrypoint.match(/^DRAIN_SECONDS=\$\{DRAIN_SECONDS:-(\d+)\}$/m)[1]);
+  const kill = Number(entrypoint.match(/^STOP_SECONDS=(\d+)$/m)[1]);
+  for (const [file, text, services] of [['docker-compose.yml', compose, ['repo-1', 'repo-2']], ['builder/docker-compose.yml', builderCompose, ['builder']]]) {
+    const grace = [...text.matchAll(/^\s+stop_grace_period: (\S+)/gm)].map((m) => m[1]);
+    assert.deepEqual(grace, ['9m'], `${file}: under the 15 minutes Dockhand leaves a deployment, image download included`);
+    assert.ok(drain + kill + 30 <= 9 * 60, `${file}: the wait, the forced end and GitHub's answers fit in the grace period`);
+    assert.match(text, /^x-egress-image: &egress-image \$\{IMAGE_EGRESS:-/m);
+    assert.match(text, /^    image: \*egress-image$/m, `${file}: the proxy's image`);
+    assert.match(text, /^\s+labels:\n\s+runner-ci\.egress: \*egress-image /m, `${file}: a new proxy image replaces the runners too, or the job in progress would lose its network`);
+    const proxy = text.match(/^  egress:.*\n(?: {4,}.*\n)+/m)[0];
+    for (const s of services) assert.match(proxy.slice(proxy.indexOf('depends_on')), new RegExp(`[\\[ ]${s}[\\]:]`), `${file}: the proxy goes after ${s}`);
+    assert.equal(text.split('depends_on:').length - 1, 1, `${file}: nothing waits for the proxy in the compose, or it would be replaced first`);
+  }
+});
+
 test('compose: hard rules (no version:, no published port, no privileged, hardening)', () => {
   assert.doesNotMatch(compose, /^version:/m);
   assert.doesNotMatch(compose, /^\s+ports:/m, 'the stack publishes no port');

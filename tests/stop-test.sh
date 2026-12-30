@@ -2,11 +2,13 @@
 # Replayable test of the end of a runner, on a machine with Docker >= 28 and compose: the real repo-1 service and its real
 # entrypoint, with GitHub played by stop-curl.sh.
 #  A. the real runner, waiting for a job: `docker compose stop` reaches it, then it is unregistered;
-#  B. a job in progress (listener played by stop-listener.sh, launched by the runner's real run.sh): the stop reaches the
-#     listener, which has the time to cancel and report the job; a job that nothing stops is killed in time;
+#  B. a job in progress (listener played by stop-listener.sh, launched by the runner's real run.sh): it has the time to end; past
+#     that time, or without the proxy, the stop reaches the listener, which cancels and reports it; a job that nothing stops is
+#     killed in time; how the entrypoint knows that a job is there;
 #  C. the end by itself: the runner's diagnostic log reaches Docker's only when no job ran, root's environment never does,
 #     and nothing a job leaves behind keeps the container alive;
-#  D. the way back: the image in service still starts and stops under this compose.
+#  D. the way back: the image in service still starts and stops under this compose;
+#  E. a new version, played by compose on the real file: the job ends before the runner, then the proxy, are replaced.
 # Usage: tests/stop-test.sh   (IMAGE_RUNNER=<image> to test an already built image, otherwise images/runner is built here)
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -15,7 +17,7 @@ export REPO_1=test/test PAT_1="dummy-token-$RANDOM$RANDOM"
 [ -n "${IMAGE_RUNNER:-}" ] || { docker build -q -t runner-ci-runner:test images/runner >/dev/null || { echo "image runner not built"; exit 2; }; IMAGE_RUNNER=runner-ci-runner:test; }
 STOP_WORK=$(mktemp -d); chmod 777 "$STOP_WORK"; export IMAGE_RUNNER STOP_WORK
 C=(docker compose -p test-stop --env-file .env.example -f docker-compose.yml -f tests/stop-test.yml)
-trap '"${C[@]}" down -v >/dev/null 2>&1; docker rmi runner-ci-test:stop >/dev/null 2>&1; rm -rf "$STOP_WORK"' EXIT
+trap '"${C[@]}" down -v >/dev/null 2>&1; docker rmi runner-ci-test:stop runner-ci-test:proxy-a runner-ci-test:proxy-b >/dev/null 2>&1; rm -rf "$STOP_WORK"' EXIT
 failures=0
 verdict() { # label expected obtained
   local ok=no; [ "$2" = "$3" ] && ok=yes || failures=$((failures + 1))
@@ -62,17 +64,53 @@ verdict "its diagnostic log stays out of Docker's log" no "$(yes_no grep -qE '^\
 
 export STOP_LISTENER_AT=/opt/runner-image/bin/Runner.Listener
 echo "== B. A job in progress"
+echo short > "$STOP_WORK/mode"; start "Running job"; stop
+verdict "a job that ends in time: waited for, and said" yes "$(yes_no grep -q '^Stop asked while a job runs: waiting for its end, 480 s' <<<"$(log)")"
+verdict "a job that ends in time: finished, never canceled" finished "$(content reported)"
+verdict "a job that ends in time: the runner stops with it" yes "$(yes_no test "$took" -lt 30)"
+verdict "a job that ends in time: container ended by itself" 0 "$(ended)"
+echo late > "$STOP_WORK/mode"; echo assigned > "$STOP_WORK/github"; start "Job taken"; stop
+verdict "a job taken, without a worker yet: finished too" finished "$(content reported)"
+rm -f "$STOP_WORK/github"
+export DRAIN_SECONDS=10
 echo job > "$STOP_WORK/mode"; start "Running job"; stop
+verdict "a job longer than the wait: said" yes "$(yes_no grep -qx 'Job still running 10 s after the stop was asked: canceling it' <<<"$(log)")"
 verdict "the stop reaches the listener" yes "$(yes_no grep -qx 'listener: stop received' <<<"$(log)")"
 verdict "the listener has the time to report the job" canceled "$(content reported)"
 verdict "no forced end said" no "$(yes_no grep -q 'killing it' <<<"$(log)")"
 verdict "registration removed" 7 "$(content deleted)"
 verdict "container ended by itself, not killed by Docker" 0 "$(ended)"
 verdict "no line of the diagnostic log" no "$(yes_no grep -q 'diagnostic line' <<<"$(log)")"
-echo stuck > "$STOP_WORK/mode"; start "Running job"; stop
-verdict "a job that nothing stops: killed, and said" yes "$(yes_no grep -qx 'Runner still running 20 s after the stop was asked: killing it' <<<"$(log)")"
+echo stuck > "$STOP_WORK/mode"; echo busy > "$STOP_WORK/github"; start "Running job"; stop
+verdict "a job that nothing stops: killed, and said" yes "$(yes_no grep -qx 'Runner still running 20 s after it was told to stop: killing it' <<<"$(log)")"
 verdict "a job that nothing stops: registration removed" 7 "$(content deleted)"
 verdict "a job that nothing stops: ended before Docker kills the container" 0 "$(ended)"
+rm -f "$STOP_WORK/github"; unset DRAIN_SECONDS
+echo job > "$STOP_WORK/mode"; start "Running job"; touch "$STOP_WORK/proxy-gone"; stop; rm -f "$STOP_WORK/proxy-gone"
+verdict "proxy gone: the job is canceled without waiting, and said" yes "$(yes_no grep -qx 'Egress proxy gone while the job was ending: canceling it' <<<"$(log)")"
+verdict "proxy gone: over in less than a minute" yes "$(yes_no test "$took" -lt 60)"
+# The entrypoint's own function, extracted from the image, on what GitHub knows and on whether the job runs in a machine.
+has_job() { # RUNNER_LAUNCH, what GitHub knows
+  echo "$2" > "$STOP_WORK/github"
+  docker run --rm --entrypoint bash -e RUNNER_LAUNCH="$1" -v "$STOP_WORK:/work" -v "$here/stop-curl.sh:/usr/local/bin/curl:ro" runner-ci-test:stop -c '
+    PAT=x base=/repos/test/test runner_id=7
+    for f in api unregister has_job; do eval "$(sed -n "/^$f() {/,/^}/p" /usr/local/bin/entrypoint.sh)"; done
+    if has_job >/dev/null; then echo "job"; else echo "none${runner_id:+ registered}"; fi'
+}
+while read -r launch known expected; do
+  [ "$launch" = machine ] && where=vm || where=""
+  verdict "$launch, GitHub: $known" "$expected" "$(has_job "$where" "$known")"
+done <<'CASES'
+machine busy job
+machine assigned job
+machine idle none
+machine silent job
+container busy job
+container assigned job
+container idle none
+container silent none registered
+CASES
+rm -f "$STOP_WORK/github"
 
 echo "== C. The end by itself, and what Docker's log keeps"
 echo failed > "$STOP_WORK/mode"; start ""; log | sed 's/^/    /'
@@ -100,5 +138,21 @@ if [ $pulled = yes ]; then
   verdict "container ended by itself, not killed by Docker" 0 "$(ended)"
   "${C[@]}" rm -fs repo-1 >/dev/null 2>&1; docker rmi "$previous" >/dev/null 2>&1   # several GB, on a disk the next steps need
 fi
+echo "== E. A new version, with a job in progress: what compose replaces, and in which order"
+docker tag "$IMAGE_RUNNER" runner-ci-test:stop
+docker tag "$IMAGE_RUNNER" runner-ci-test:proxy-a; docker tag "$IMAGE_RUNNER" runner-ci-test:proxy-b
+replaced() { # variables of the new version: brings the stack to them during a job, prints the ends and starts in order
+  local since; since=$(date +%s.%N)
+  env "$@" "${C[@]}" up -d --remove-orphans >/dev/null 2>&1 || echo "compose failed"
+  docker events --since "$since" --until "$(date +%s.%N)" --filter type=container --filter event=die --filter event=start \
+    --filter label=com.docker.compose.project=test-stop --format '{{.Action}} {{index .Actor.Attributes "com.docker.compose.service"}}' | xargs
+}
+for change in "IMAGE_EGRESS=runner-ci-test:proxy-b|die repo-1 die egress start repo-1 start egress" "RUNNER_PREFIX=other|die repo-1 start repo-1"; do
+  echo short > "$STOP_WORK/mode"; IMAGE_EGRESS=runner-ci-test:proxy-a; export IMAGE_EGRESS
+  "${C[@]}" down >/dev/null 2>&1; rm -f "$STOP_WORK/reported"; "${C[@]}" up -d >/dev/null 2>&1
+  for _ in $(seq 60); do grep -q "Running job" <<<"$(log)" && break; sleep 0.5; done
+  verdict "${change%%=*} changed: order" "${change#*|}" "$(replaced "${change%%|*}")"
+  verdict "${change%%=*} changed: the job finished" finished "$(content reported)"
+done
 echo "== $failures mismatch(es)"
 [ "$failures" -eq 0 ]

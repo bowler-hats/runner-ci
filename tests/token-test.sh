@@ -30,7 +30,7 @@ verdict() { # label expected obtained
 yes_no() { "$@" && echo yes || echo no; }
 
 echo "== A. Real entrypoint, dummy token"
-"${C[@]}" up -d egress >/dev/null 2>&1 && "${C[@]}" up -d repo-1 >/dev/null 2>&1 \
+"${C[@]}" up -d --no-deps egress >/dev/null 2>&1 && "${C[@]}" up -d repo-1 >/dev/null 2>&1 \
   || { echo "test stack not started"; exit 2; }
 for _ in $(seq 30); do [ "$(docker inspect -f '{{.State.Running}}' test-token-repo-1-1)" = false ] && break; sleep 2; done
 log=$(docker logs test-token-repo-1-1 2>&1)
