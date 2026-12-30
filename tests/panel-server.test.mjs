@@ -1,5 +1,5 @@
 // The panel's pages: nothing without the password and HTTPS, the creation of the App, the live stream, no script inline.
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,6 +11,8 @@ import { readConfig } from '../images/clock/panel/config.mjs';
 import { KEYS } from './panel-fake.mjs';
 
 const PASSWORD = 'correct horse battery';
+const opened = [];
+after(() => { for (const s of opened) { s.closeAllConnections(); s.close(); } }); // a failed test does not hold the run
 async function start({ stage = 'ready', auth = true, conversion } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-')), config = { ...readConfig({ PANEL_ORG: 'acme' }), dataDir: dir };
   const ctx = {
@@ -20,6 +22,7 @@ async function start({ stage = 'ready', auth = true, conversion } = {}) {
     getApp: () => ctx.app, startApp: (a) => { ctx.app = a; }, stage: () => stage, state: () => ctx.board, trouble: () => ctx.why ?? null, healthy: () => true, onScreen: () => { ctx.seen++; },
   };
   const server = createPanelServer(ctx);
+  opened.push(server);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address();
   const ask = (p, { method = 'GET', headers = {}, body, https = true, first = false } = {}) => new Promise((resolve, reject) => {
@@ -29,6 +32,7 @@ async function start({ stage = 'ready', auth = true, conversion } = {}) {
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
     });
     req.on('error', reject);
+    setTimeout(() => { reject(new Error(`no answer: ${p}`)); req.destroy(); }, 5000).unref();
     req.end(body);
   });
   const login = (password, headers = {}) => ask('/login', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: new URLSearchParams({ password }).toString() });

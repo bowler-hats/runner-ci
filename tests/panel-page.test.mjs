@@ -15,8 +15,9 @@ function page() {
   const document = { querySelector: one, querySelectorAll: (s) => lists[s] ?? [], addEventListener() {}, contains: () => true, body: element(), documentElement: element(), activeElement: null };
   const c = vm.createContext({ document, addEventListener() {}, setInterval() {}, localStorage: { getItem: () => null, setItem() {} }, CSS: { escape: (x) => x }, innerWidth: 1000, innerHeight: 800, console });
   vm.runInContext(code, c);
-  return { one, lists, column, run: (x) => vm.runInContext(x, c), render: (s) => { c.state = s; vm.runInContext('render(state)', c); } };
+  return { one, lists, column, context: c, run: (x) => vm.runInContext(x, c), render: (s) => { c.state = s; vm.runInContext('render(state)', c); } };
 }
+const live = readFileSync(new URL('../images/clock/panel/public/live.js', import.meta.url), 'utf8');
 const at = () => new Date().toISOString(), days = (n) => new Date(Date.now() + n * 864e5).toISOString();
 const sig = (repo, n) => ({ repo, n, title: `t${n}`, at: at(), link: 'https://x', act: 'sign' });
 const state = (extra = {}) => ({ at: at(), org: 'acme', server: 'serveur', machines: { runners: ['a', 'b'], builders: ['c'], expected: { runners: 2, builders: 1 } }, repos: [{ name: 'widget', prs: [] }], jobs: [], signatures: [], broken: [], services: [], gaps: null, due: [], topics: [], projects: [], ...extra });
@@ -72,7 +73,14 @@ test('the window of a running job is the same text from one second to the next: 
 test('expiry dates: days of the calendar, and past ones said as past', () => {
   const p = page(), when = (d) => p.run(`when({ at: ${JSON.stringify(d)} })`);
   p.render(state());
-  assert.deepEqual([when(days(-3)), when(days(0)), when(days(1)), when(days(30))], ['expiré depuis 3 jours', 'aujourd’hui', 'dans 1 jour', 'dans 30 jours']);
+  assert.deepEqual([when(days(-3)), when(days(0)), when(days(1)), when(days(30))], ['expiré depuis 3 jours', 'expire aujourd’hui', 'dans 1 jour', 'dans 30 jours']);
+  // At ten in the evening, half past midnight is tomorrow, and this morning is today, but past.
+  const evening = new Date(2026, 0, 5, 22).getTime();
+  p.run(`Date.now = () => ${evening}`);
+  const on = (...x) => new Date(...x).toISOString();
+  assert.equal(when(on(2026, 0, 6, 0, 30)), 'dans 1 jour');
+  p.render({ ...state(), at: on(evening), due: [{ name: 'T', at: on(2026, 0, 5, 8) }] });
+  assert.match(p.one('#services').innerHTML, /class="svc ko" data-k="due:"><b>Échéances<\/b><span>T expire aujourd’hui/);
 });
 
 test('the right column: what does not fit is counted, versions go first and signatures last', () => {
@@ -88,4 +96,35 @@ test('the right column: what does not fit is counted, versions go first and sign
   p.column.clientHeight = 1000;
   p.render(state());
   assert.deepEqual(Object.keys(items).map(shown), [8, 5, 5, 8], 'everything comes back when there is room');
+});
+
+test('an unread repository is not among those at rest', () => {
+  const p = page();
+  p.render(state({ repos: Array.from({ length: 40 }, (_, i) => ({ name: `r${i}`, prs: [], unread: i === 39 ? 'GitHub ne répond pas' : null })) }));
+  assert.match(p.one('#repos').innerHTML, /r39/);
+  assert.doesNotMatch(p.run('detail("quiet:", true)'), /r39</);
+});
+
+test('the stream: a lost one is said, a panel back without anything read gives its reason, a new version reloads', () => {
+  const p = page(), says = () => p.one('#why').innerHTML, send = (s) => p.source.onmessage({ data: JSON.stringify({ build: 'b1', ...s }) });
+  let reloads = 0;
+  Object.assign(p.context, { location: { reload() { reloads++; } }, EventSource: class { constructor() { p.source = this; } }, setTimeout() {}, clearTimeout() {} });
+  p.run(live);
+  send(state());
+  assert.equal(p.one('#verdict').innerHTML, 'Tout roule');
+  p.run('const real = Date.now; Date.now = () => real() + 120000');
+  p.source.onerror(); p.run('tick()');
+  assert.equal(says(), 'le panneau ne répond plus');
+  send({ trouble: { text: 'limite de GitHub atteinte', until: '2026-01-05T10:00:00Z' } });
+  assert.match(says(), /^limite de GitHub atteinte, reprise à \d\d:\d\d$/);
+  assert.equal(reloads, 0);
+  send({ build: 'b2' });
+  assert.equal(reloads, 1);
+});
+
+test('the start page says why nothing is read yet', async () => {
+  const why = {}, stage = { stage: 'start', trouble: { text: 'GitHub ne répond pas' } };
+  vm.runInNewContext(live, { document: { getElementById: () => why }, fetch: async () => ({ ok: true, status: 200, json: async () => stage }), location: { reload() { throw new Error('reloaded'); } }, setTimeout() {}, clearTimeout() {}, Date });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(why.textContent, 'GitHub ne répond pas');
 });

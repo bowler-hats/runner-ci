@@ -238,6 +238,7 @@ test('the default branch: failures of runs a bot launches count, a trial by hand
   ];
   await r.round();
   assert.deepEqual(failed(), ['w1', 'w2']);
+  assert.equal(new Set(r.state().broken.filter((b) => b.repo === 'widget').map((b) => b.key)).size, 2, 'each keeps a name of its own, for its window');
   let again = on(9, 1, 'workflow_dispatch', 'failure', 'Bot');
   w.fail = (path) => { const x = /\/actions\/runs\/(\d+)$/.exec(path); return x ? new Response(JSON.stringify(Number(x[1]) === 9 ? again : on(7, 2, 'schedule', 'failure', 'User')), { status: 200 }) : undefined; };
   w.main.widget = [on(20, 5, 'push', 'success', 'User')];
@@ -252,13 +253,14 @@ test('the default branch: failures of runs a bot launches count, a trial by hand
 
 test('runners refused after having been read: the list is said unreadable, no machine is called missing', async () => {
   const w = world(), r = make(w);
-  await r.round(); w.now += 10 * 60_000;
+  Object.assign(w.jobs[501][1], { status: 'in_progress', runner_name: w.runners[0].name }); // the only runner still seen, by its job
+  await r.round(); w.now += 10 * 60_000; await r.round(); w.now += 60_000;
   w.fail = (path) => (path.startsWith('/orgs/') ? refuse(403) : undefined);
   await r.round();
   const { machines } = r.state();
   assert.deepEqual([machines.unread, machines.expected.runners], [true, 2]);
   assert.ok(whats(r).includes('Machines du serveur illisibles'));
-  await rounds(w, r, 30, 3_600_000);
+  await rounds(w, r, 30 * 12, 5 * 60_000);
   assert.equal(r.state().machines.expected.runners, 2, 'a day and more of refusals does not lower what is expected');
   // Away for a moment, the list read before stands; for long, it is said.
   const w2 = world(), r2 = make(w2);

@@ -105,7 +105,7 @@ function render(state) {
   put("#services", S.services.map((s, i) => foot(`svc:${i}`, esc(s.name), esc(s.text), s.ko ? "ko" : "")).join("")
     + (S.gaps.url ? foot("gaps:", "Contrôle", `${many(S.gaps.total ?? S.gaps.list.length, "écart")}, ${urgent ? `dont ${many(urgent, "urgent")}` : "aucun urgent"}`, urgent ? "ko" : "") : "")
     + foot("bots:", "Renovate", bots.length ? `${many(bots.length, "mise à jour", "mises à jour")}${bots.some((p) => p.failed) ? `, ${bots.filter((p) => p.failed).length} en échec` : ""}` : "aucune mise à jour")
-    + (S.due.length ? foot("due:", "Échéances", due ? `${esc(due.name)} ${when(due)}` : "aucune date connue", due && left(due) < 0 ? "ko" : due && left(due) <= SOON ? "soon" : "") : "")
+    + (S.due.length ? foot("due:", "Échéances", due ? `${esc(due.name)} ${when(due)}` : "aucune date connue", due && ms(due.at) < now() ? "ko" : due && left(due) <= SOON ? "soon" : "") : "")
     + foot("topics:", "Claude", S.topics.length ? `${many(S.topics.length, "sujet")} depuis 24 h` : "aucun sujet depuis 24 h"));
   projects();
   fit();
@@ -133,7 +133,7 @@ function fit() {
 
 // Second view: where each project stands, read from its register, and what Claude is on, read from the pull requests.
 const SOON = 30, noon = (t) => new Date(t).setHours(12, 0, 0, 0), left = (d) => Math.round((noon(ms(d.at)) - noon(now())) / 864e5), day = (t) => new Date(t).toLocaleDateString("fr-FR");
-const when = (d) => (left(d) < 0 ? `expiré depuis ${many(-left(d), "jour")}` : left(d) ? `dans ${many(left(d), "jour")}` : "aujourd’hui");
+const when = (d) => (left(d) < 0 ? `expiré depuis ${many(-left(d), "jour")}` : left(d) ? `dans ${many(left(d), "jour")}` : "expire aujourd’hui");
 const topicState = (t) => { const open = t.prs.filter((p) => p.open); return t.prs.some((p) => S.signatures.some((s) => s.repo === p.repo && s.n === p.n)) ? ["w", "attend une signature"] : t.prs.some((p) => jobsOf(p.repo, p.n).length) ? ["c", "contrôles en cours"] : open.length ? ["q", many(open.length, "PR ouverte", "PR ouvertes")] : ["d", "fusionné"]; };
 // The pull request that best names a topic: not one that only keeps the notes.
 const topicName = (t) => (t.prs.find((p) => !/^(registre|contexte|passation)\b/i.test(p.title)) || t.prs[0]).title;

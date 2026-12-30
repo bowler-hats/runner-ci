@@ -26,8 +26,8 @@ export function pace({ calls, spent, remaining, resetIn }) {
   return Math.min(SLOWEST, Math.max(FAST, calls * 100, quota));
 }
 
-// The client's waits. The board does not hold a round for a limit of GitHub: the round ends there and the next one comes when
-// GitHub says. The client also waits, 8 s at most, between two tries at a server that does not answer: that is no limit.
+// The client's waits. The board does not hold a round for a limit of GitHub of more than 10 s: the round ends there and the next one
+// comes when GitHub says. The client also waits, 8 s at most, between two tries at a server that does not answer: that is no limit.
 export const roundSleep = (stopped = () => false, now = Date.now) => async (ms) => {
   if (ms > 10_000 || stopped()) throw Object.assign(new Error('GitHub asks to wait'), { until: now() + ms });
   await new Promise((resolve) => setTimeout(resolve, ms));
