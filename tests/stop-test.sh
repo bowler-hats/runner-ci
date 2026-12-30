@@ -4,7 +4,9 @@
 #  A. the real runner, waiting for a job: `docker compose stop` reaches it, then it is unregistered;
 #  B. a job in progress (listener played by stop-listener.sh, launched by the runner's real run.sh): the stop reaches the
 #     listener, which has the time to cancel and report the job; a job that nothing stops is killed in time;
-#  C. what Docker's log keeps: the runner's diagnostic log only when it ended without a job, and never root's environment.
+#  C. the end by itself: the runner's diagnostic log reaches Docker's only when no job ran, root's environment never does,
+#     and nothing a job leaves behind keeps the container alive;
+#  D. the way back: the image in service still starts and stops under this compose.
 # Usage: tests/stop-test.sh   (IMAGE_RUNNER=<image> to test an already built image, otherwise images/runner is built here)
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -71,12 +73,25 @@ verdict "a job that nothing stops: killed, and said" yes "$(yes_no grep -q 'afte
 verdict "a job that nothing stops: registration removed" 7 "$(content deleted)"
 verdict "a job that nothing stops: ended before Docker kills the container" 0 "$(ended)"
 
-echo "== C. What Docker's log keeps"
+echo "== C. The end by itself, and what Docker's log keeps"
 echo failed > "$STOP_WORK/mode"; start ""; log | sed 's/^/    /'
 verdict "ended without a job: last lines of the diagnostic log" yes "$(yes_no grep -qx 'diagnostic line of the listener' <<<"$(log)")"
 echo 'done' > "$STOP_WORK/mode"; start ""; log | sed 's/^/    /'
 verdict "ended after a job: no line of the diagnostic log" no "$(yes_no grep -q 'diagnostic line' <<<"$(log)")"
 echo link > "$STOP_WORK/mode"; start ""; log | sed 's/^/    /'
 verdict "a link left to root's environment: token not printed" no "$(yes_no grep -qF "$PAT_1" <<<"$(log)")"
+for i in 1 2 3; do
+  echo freeze > "$STOP_WORK/mode"; start ""
+  verdict "a process left by the job cannot keep the container alive ($i)" no "$(yes_no running)"
+done
+
+echo "== D. Rollback: the runner image in service (deploy branch), under this compose"
+previous=$(curl -fsS --retry 3 https://raw.githubusercontent.com/bowler-hats/runner-ci/deploy/docker-compose.yml | sed -n 's/^  image: \${IMAGE_RUNNER:-\(.*\)}$/\1/p')
+echo "image in service: ${previous:-unknown}"
+docker pull -q "$previous" >/dev/null && docker tag "$previous" runner-ci-test:stop || failures=$((failures + 1))
+echo job > "$STOP_WORK/mode"; start "Running job"; stop
+verdict "starts and takes a job" yes "$(yes_no grep -q 'Running job: test' <<<"$(log)")"
+verdict "registration removed at the stop" 7 "$(content deleted)"
+verdict "container ended by itself, not killed by Docker" 0 "$(ended)"
 echo "== $failures mismatch(es)"
 [ "$failures" -eq 0 ]

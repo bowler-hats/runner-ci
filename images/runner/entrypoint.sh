@@ -56,7 +56,7 @@ pid="" runner_id=""
 api() {   # api METHOD path jq-filter [JSON body file] ; return code: that of curl or jq (token refused: stop before any registration)
   local d r=0; d=$(mktemp -d)   # root, 0700: the PAT does not appear in curl's command line
   printf 'Authorization: Bearer %s\n' "$PAT" > "$d/h"
-  curl -fsS -X "$1" -H @"$d/h" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+  curl -fsS -m 20 -X "$1" -H @"$d/h" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
     ${4:+--data-binary @"$4"} "https://api.github.com$2" | jq -er "$3" || r=$?
   rm -rf "$d"
   return "$r"
@@ -65,7 +65,7 @@ api() {   # api METHOD path jq-filter [JSON body file] ; return code: that of cu
 api_status() {
   local d; d=$(mktemp -d)
   printf 'Authorization: Bearer %s\n' "$PAT" > "$d/h"
-  curl -sS -o /dev/null -w '%{http_code}' -H @"$d/h" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+  curl -sS -m 20 -o /dev/null -w '%{http_code}' -H @"$d/h" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
     "https://api.github.com$1" 2>/dev/null || true
   rm -rf "$d"
 }
@@ -105,11 +105,12 @@ unregister() {
 # a running container of the stack (leftovers, below).
 STOP_SECONDS=20
 on_stop() {
+  trap '' TERM INT   # a second request would end the runner before it has reported its job
   if [ -n "$pid" ]; then
     kill -TERM "$pid" 2>/dev/null || true
     ( sleep "$STOP_SECONDS"; echo "Runner still running $STOP_SECONDS s after the stop was asked: killing it" >&2; kill_runner_user ) & local limit=$!
     wait "$pid" || true
-    kill "$limit" 2>/dev/null || true
+    kill -KILL "$limit" 2>/dev/null || true
   fi
   [ -n "$runner_id" ] && unregister "$runner_id" "container stopped"
   exit 0
@@ -143,7 +144,7 @@ watch_job() {
       fi
       # GitHub does not answer (empty state): nothing is concluded.
       if [ "$state" = offline ]; then offline=$(( offline + 1 )); else offline=0; fi
-      if (( offline >= 2 )); then
+      if (( offline >= 2 )) && ! grep -qsa 'Runner\.Worker' /proc/[0-9]*/cmdline; then
         echo "Runner offline on GitHub at two checks in a row ($4 s apart) and no job started: stopping it (restarted fresh)" >&2
         unregister "$runner_id" "offline"; kill_runner_user; return 0
       fi
@@ -195,15 +196,17 @@ watch_vm() {
   done
 }
 
-# The runner's diagnostic log stays in its folder, in memory: it quotes the job (workflows, commands, titles), which must not
-# reach the host's disk through Docker's log. Its last lines are printed only when the runner ended without any job (no log
-# of a worker), to say why. Read as the runner user: a job could leave a link there to a file of root's.
+# The runner's diagnostic log stays in its folder, in memory: it quotes the job's workflow and commands, which must not reach
+# the host's disk through Docker's log (the runner's own output, which goes there, names the job and its result). Its last
+# lines are printed only when the runner ended without any job (no log of a worker), to say why. Read as the runner user: a
+# job could leave a link there to a file of root's. And for 5 s at most: what a job left running, under the same user, can
+# freeze this reading, never the end of the container.
 print_diagnostics() {
   as_runner sh -c 'cd /home/runner/_diag 2>/dev/null || exit 0
     for f in Worker_*; do [ ! -e "$f" ] || exit 0; done
     for f in Runner_*.log; do last=$f; done
     [ -f "$last" ] || exit 0
-    echo "Runner ended without a job; last lines of its diagnostic log:"; tail -n 40 "$last"' || true
+    echo "Runner ended without a job; last lines of its diagnostic log:"; tail -n 40 "$last" | head -c 16384' || true
 }
 
 # Network check at every start, as the jobs' user: with no direct route to the outside and with the proxy refusing the
@@ -378,5 +381,9 @@ unset jit
 if [ "${RUNNER_LAUNCH:-}" = vm ]; then watch_vm "$pid" $(( timeout_minutes * 60 )) 30 300 300 & else watch_job "$pid" $(( timeout_minutes * 60 )) 15 300 & fi
 set +e; wait "$pid"; rc=$?; set -e
 kill "$!" "$sweep" 2>/dev/null || true
-[ "${RUNNER_LAUNCH:-}" = vm ] || print_diagnostics
+if [ "${RUNNER_LAUNCH:-}" != vm ]; then
+  print_diagnostics & diagnostics=$!
+  ( sleep 5; kill -KILL "$diagnostics" 2>/dev/null ) &
+  wait "$diagnostics" 2>/dev/null || true
+fi
 exit "$rc"
