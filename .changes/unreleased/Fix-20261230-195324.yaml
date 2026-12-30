@@ -1,3 +1,0 @@
-kind: Fix
-body: 'The runner now hears a stop: a job in progress is cancelled and reported to GitHub at once instead of being cut off without a word, and a runner that GitHub shows offline for more than five minutes without a job is restarted. Docker''s log no longer copies the runner''s diagnostic log, which quotes the jobs; its last lines are printed only when a runner ends without any job, to say why.'
-time: 2026-12-30T19:53:24.877580206Z
