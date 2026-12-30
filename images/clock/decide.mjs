@@ -2,7 +2,7 @@
 // which slot is due, what to do about it, which runs are duplicates, which workflows are late. No network, no clock of
 // their own: every instant is passed in.
 import { parseCron, lastSlot } from './cron.mjs';
-import { readTriggers } from './workflow-yaml.mjs';
+import { mentionsSchedule, readTriggers } from './workflow-yaml.mjs';
 
 const MINUTE = 60_000;
 export const ACTIVE = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
@@ -40,6 +40,7 @@ export function selectInstallations(installations, accounts) {
 export function classifyWorkflow({ state, text }) {
   if (state !== 'active' && state !== 'disabled_inactivity') return { status: 'ignored', crons: [], reason: state };
   if (text == null) return { status: 'ignored', crons: [], reason: 'not on the default branch' };
+  if (!mentionsSchedule(text)) return { status: 'unscheduled', crons: [], reason: '' }; // whatever its form, nothing to launch
   const t = readTriggers(text);
   if (!t.schedule && !t.problems.length) return { status: 'unscheduled', crons: [], reason: '' };
   const problems = [...t.problems];
@@ -82,7 +83,18 @@ export function graceFor(crons, slot, grace) {
   return before ? Math.min(grace, (slot - before) / 2) : grace;
 }
 
-// What to do with a workflow now. `runs`: its latest runs, all events ({id, event, status, created_at}, newest first);
+// The events whose runs serve a slot, on the default branch only: GitHub's own schedule, and a launch (by the clock or by a
+// person). A run of a pull request or of a push checks that change: it does not do the scheduled work.
+export const SERVING_EVENTS = ['schedule', 'workflow_dispatch'];
+
+// Accounts where the clock saw scheduled workflows and sees none any more, as sentences. `seen`: login -> number last seen;
+// `counts`: login -> number seen now, only for the accounts whose reading was complete.
+export function blindAccounts(seen, counts) {
+  return Object.entries(counts).filter(([login, n]) => n === 0 && seen[login] > 0)
+    .map(([login]) => `no scheduled workflow seen any more on ${login} (${seen[login]} before): App uninstalled, suspended, or left without its repositories?`);
+}
+
+// What to do with a workflow now. `runs`: its latest serving runs ({id, event, status, created_at}, newest first);
 // `launched`: the slot (ISO) and time the clock last dispatched it ({slot, at}) or undefined; `createdAt`: when the workflow
 // was created (a slot before that was not this workflow's: it did not exist). A modified workflow keeps its slots.
 export function decide({ now, crons, grace, runs, launched, createdAt }) {
@@ -120,8 +132,8 @@ export function duplicates({ crons, runs, launched }) {
   return cancel;
 }
 
-// A covered workflow is late when two slots in a row went unserved: no run (any event) since the second-last slot that is due
-// (a slot is due once older than its grace time; the last one when due, else the one before). `since`: its latest run, else
+// A covered workflow is late when two slots in a row went unserved: no serving run since the second-last slot that is due
+// (a slot is due once older than its grace time; the last one when due, else the one before). `since`: its latest serving run, else
 // the date the workflow appeared. No estimate of a period: the slots themselves say what two in a row are (weekdays only,
 // office hours, an irregular list).
 export function isLate({ now, crons, grace, since }) {

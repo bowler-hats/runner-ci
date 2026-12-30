@@ -42,26 +42,32 @@ test('coverage: needs a cron, workflow_dispatch, and not disabled for inactivity
   assert.equal(classifyWorkflow({ state: 'active', text: null }).status, 'ignored', 'no file on the default branch: never scheduled by GitHub');
 });
 
+test('coverage (RC-79): a file without a readable "on:" is reported when it mentions a schedule, and ignored when it does not', () => {
+  const on = (text) => { const c = classifyWorkflow({ state: 'active', text }); return [c.status, c.reason]; };
+  assert.deepEqual(on('{"on": {"schedule": [{"cron": "5 4 * * *"}]}, "jobs": {}}\n'), ['uncovered', 'no top-level "on:" key']);
+  for (const text of ['{"on": {"push": {}}, "jobs": {}}\n', '? on\n: push\n', 'on: {push: \n', 'on:\n  workflow_dispatch:\n    inputs:\n      x:\n        description: "a cron: 5"\n']) {
+    assert.deepEqual(on(text), ['unscheduled', ''], text);
+  }
+});
+
 test('coverage (M-d): a key other than cron and timezone in a schedule item makes the workflow not covered, with the reason', () => {
   const classify = (on) => classifyWorkflow({ state: 'active', text: `name: x\non:\n${on}\njobs: {}\n` });
   for (const on of [
     '  schedule:\n    - cron: "0 9 * * *"\n      tz: Europe/Paris\n  workflow_dispatch:',
     '  schedule:\n    - tz: Europe/Paris\n      cron: "0 9 * * *"\n  workflow_dispatch:',
-    "  schedule: [{cron: '0 9 * * *', tz: 'Europe/Paris'}]\n  workflow_dispatch:",
   ]) {
     const c = classify(on);
     assert.equal(c.status, 'uncovered', on);
     assert.match(c.reason, /unknown key "tz" under "schedule:"/, on);
   }
-  const whole = classifyWorkflow({ state: 'active', text: "on: {schedule: [{cron: '0 9 * * *', tz: Europe/Paris}], workflow_dispatch: {}}\n" });
-  assert.equal(whole.status, 'uncovered');
-  assert.match(whole.reason, /unknown key "tz"/);
-  // What is read stays covered: both known keys, in either order, in a block or inline.
+  // Inline, whatever its keys: not a form the clock reads (RC-79), so not covered either.
+  for (const on of ["  schedule: [{cron: '0 9 * * *', tz: 'Europe/Paris'}]\n  workflow_dispatch:", "  schedule: [{cron: '*/5 * * * *'}]\n  workflow_dispatch:"]) {
+    assert.deepEqual([classify(on).status, /cannot read "schedule: \[/.test(classify(on).reason)], ['uncovered', true], on);
+  }
+  // What is read stays covered: both known keys, in either order.
   for (const on of [
     '  schedule:\n    - cron: "0 9 * * *"\n      timezone: Europe/Paris\n  workflow_dispatch:',
     '  schedule:\n    - timezone: Europe/Paris\n      cron: "0 9 * * *"\n  workflow_dispatch:',
-    "  schedule: [{cron: '0 9 * * *', timezone: 'Europe/Paris'}]\n  workflow_dispatch:",
-    "  schedule: [{cron: '*/5 * * * *'}]\n  workflow_dispatch:",
   ]) assert.equal(classify(on).status, 'covered', on);
 });
 
