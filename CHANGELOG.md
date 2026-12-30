@@ -2,6 +2,12 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.13.3 (2026-12-30)
+The runner now hears a stop: a job in progress is cancelled and reported to GitHub at once instead of being cut off without a word, and a runner that GitHub shows offline for more than five minutes without a job is restarted. Docker's log no longer copies the runner's diagnostic log, which quotes the jobs; its last lines are printed only when a runner ends without any job, to say why.
+
+## v1.13.2 (2026-12-30)
+Clock: it now fails when an account that had scheduled workflows shows none any more, reports as not covered every schedule not written in the documented block form (inline ones included), and only counts `schedule` and `workflow_dispatch` runs on the default branch. An App left without its repositories kept every check green, a schedule written over several lines was ignored, and the run of a pull request made the clock skip a slot.
+
 ## v1.13.1 (2026-12-29)
 The backup image's Python file is now compiled with hashes by uv from a short source list, so that Renovate keeps following it. No version changes.
 

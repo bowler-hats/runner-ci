@@ -41,7 +41,7 @@ export function fakeFetch(world) {
       return w && w.file != null ? new Response(w.file, { status: 200 }) : json(404, { message: 'Not Found' });
     }
     m = path.match(/^\/repos\/([^/]+\/[^/]+)\/actions\/workflows\/(\d+)\/runs$/);
-    if (m) return json(200, { workflow_runs: [...repoOf(m[1]).workflows.find((x) => x.id === Number(m[2])).runs].sort((a, b) => b.created_at.localeCompare(a.created_at)) });
+    if (m) return json(200, { workflow_runs: repoOf(m[1]).workflows.find((x) => x.id === Number(m[2])).runs.filter((r) => ['event', 'branch'].every((k) => !u.searchParams.has(k) || u.searchParams.get(k) === (k === 'event' ? r.event : r.head_branch ?? 'main'))).sort((a, b) => b.created_at.localeCompare(a.created_at)) });
     m = path.match(/^\/repos\/([^/]+\/[^/]+)\/actions\/workflows\/(\d+)\/dispatches$/);
     if (m && method === 'POST') {
       const w = repoOf(m[1]).workflows.find((x) => x.id === Number(m[2]));
