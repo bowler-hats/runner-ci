@@ -28,6 +28,7 @@ All five images are built by this repository's CI from `images/`; the runner has
 | `runner-ci-egress` | Copied file | `egress.pl` to `/usr/local/lib/egress.pl` |
 | `runner-ci-clock` | Base image | `node:24.24.0-alpine3.25` |
 | `runner-ci-clock` | Copied file | `*.mjs` to `/app/` |
+| `runner-ci-clock` | Copied file | `panel/` to `/app/panel/` |
 | `runner-ci-backup` | Base image | `node:24.24.0-alpine3.25` |
 | `runner-ci-backup` | Tools | `git`, `git-lfs`, `openssl`, `python3` |
 | `runner-ci-backup` | Installed | Python packages `github-backup 0.69.2` (pip, hashes required) |
@@ -184,6 +185,13 @@ Variables of the clock stack; only `CLOCK_ORG` is required (and `CLOCK_HC_PING_K
 | `CLOCK_GRACE` | `2m` | Wait after a slot before the clock launches it, with its unit (`2m`, `300s`, `1h`); cut to half of the gap to the slot before when that is shorter. The late `schedule` runs of a served slot that this wait lets GitHub create are cancelled (section 8, Duplicates). |
 | `CLOCK_HC_PING_KEY` | empty | Ping key of the Healthchecks.io project, to be set at the creation of the stack and marked as a secret in Dockhand; empty means no monitoring (Monitoring). |
 | `CLOCK_HC_SLUG` | `clock` | Slug of the main check; the two others are `<slug>-late` and `<slug>-uncovered`. |
+| `PANEL_PASSWORD` | empty | Password of the panel (section 11), 12 characters or more, to be marked as a secret in Dockhand; empty means the panel shows nothing. |
+| `PANEL_SIGN_PAGE` | empty | Address of the page where the owner signs the pull requests that wait for them; empty means the button opens the pull request. |
+| `PANEL_SERVER` | `serveur` | How the board names this machine, in French and masculine (« Runners du serveur »). |
+| `PANEL_LISTEN` | `0.0.0.0` | Host address the panel listens on; `127.0.0.1` when the reverse proxy is on the same host. |
+| `PANEL_PORT` | `8789` | Port of the panel, inside the container and on the host, for the reverse proxy. |
+| `PANEL_REPORT_TITLE` | `Écarts` | Title of the open issue that holds the organization's settings report, if there is one. |
+| `PANEL_APP_NAME` | empty | Name of the panel's App (34 characters at most); empty means `<CLOCK_ORG>-panel`. |
 | `IMAGE_CLOCK` | `ghcr.io/bowler-hats/runner-ci-clock:<version>@<digest>` | Clock image, pinned by version and digest in the compose of the `deploy` branch; set only to roll back (section 7). |
 <!-- END GENERATED: clock-variables -->
 
@@ -344,6 +352,30 @@ A job asks for it by its own label, alone: `runs-on: docker-vm`. Private reposit
 - **What remains**: a flaw in KVM or QEMU would let a job out of its machine, into a container without privilege. The processor's own virtualization is hidden from the machine, which closes the ground of most published escapes; the updates (images rebuilt at every release, host restarted) do the rest.
 - A secret given to a job is within that job's reach, here as anywhere, and within the reach of whoever controls the host. To publish an image from here, build it in a first job without any write right, then push it in a second one, which gets a machine of its own, runs no code of the repository and holds only that job's token (`packages: write`), which expires with it. Until then that token can also overwrite a tag or delete a version of the packages that repository may write; an image already installed by digest does not change.
 - No cache is kept from one job to the next: base images are downloaded again each time, from Google's mirror of Docker Hub first (Docker Hub limits anonymous downloads per address).
+
+## 11. Panel: the live board of the organization
+
+The panel is one screen, in French, made for a wall monitor: which runner and which builder of this server is at work and on what (the image being built, by name), what runs on GitHub's machines, what waits in the queue, which pull requests wait for their owner's signature (private repositories included), what is broken, the last versions released. A second view shows where each project stands. Pointing at anything shows its detail, a click opens it (job, steps, pull request, repository); every link goes to GitHub or to the page concerned. It never writes anything: nothing can be launched, signed or changed from it.
+
+It is the second service of the clock's stack, from the same image, with a **GitHub App of its own**: a rate limit reached by one never stops the other. While a screen is open it reads GitHub every 5 seconds or so (conditional requests: an answer that did not change costs nothing of the App's quota), slower when the quota runs down; with no screen open, every 5 minutes.
+
+### Set it up (~5 min)
+
+1. **An HTTPS address.** The panel answers only behind a reverse proxy that serves it over HTTPS, passes the `Host` header on and sets `X-Forwarded-Proto: https`. Point the proxy at `http://<host address>:8789` (`PANEL_PORT`), do not buffer its answers (the live stream says so by `X-Accel-Buffering: no`), and keep the address to the home network or a VPN: the board names private repositories.
+2. **The variables.** In the clock's stack, set `PANEL_PASSWORD` (12 characters or more, marked as a **secret** in Dockhand) and, if you have one, `PANEL_SIGN_PAGE`; deploy. Without a password the panel shows only what to set, and the clock works the same.
+3. **Create its App, two clicks.** Open the address, enter the password, then **Créer l'appli**: GitHub asks to confirm the name and sends you to the installation; choose the organization and **All repositories**. The board appears within a minute.
+
+The App reads, and only reads: Actions, Checks, Issues, Metadata, Pull requests, the organization's self-hosted runners, and of the files of the repositories three only, by GitHub's "Single file" right: `dev/AVANCEMENT.md`, `dev/AVANCEMENT-clos.md` (the registers of the projects) and `etat-voulu.json` (where the renewal dates of the report come from). The rest of the code is out of its reach. If GitHub refuses that right in the creation form, the second button creates the App without it: the view of the projects stays empty, everything else works.
+
+What some parts need, and do without when it is missing: the registers follow the maintainers' format (a table whose first column is `ID`, the status last); the settings report is an open issue titled `PANEL_REPORT_TITLE`; a pull request says why it waits by a line `À valider par <owner> : <reason>` or `Risk: <reason>`; a repository's version is the file `.changes/vX.Y.Z.md` its last merged pull request added.
+
+When nothing new comes, the board says so in its first corner, with the reason: GitHub's rate limit and when it ends, a key GitHub refuses, or a panel that does not answer. A repository it cannot read counts as a problem, so that silence is never taken for good health.
+
+The settings are with the clock's (section 8, Settings). A new password signs every screen out; ten wrong passwords in ten minutes close the login for the rest of them, without touching the screens already in.
+
+### What the key allows, if it leaks
+
+The key of the panel's App (in the `panel` volume, and nowhere else) lets whoever holds it read what the panel reads: the names of the private repositories, their pull requests, issues and job logs, and the three files above. Nothing can be written with it. To revoke it, delete the App on GitHub (organization settings, GitHub Apps, the panel's App, **Advanced**, **Delete GitHub App**); then, for a new one, stop the stack in Dockhand, delete the `panel` volume (not `data`, which is the clock's), deploy, and create the App again as above.
 
 ## What the stack guarantees, and what it does not
 

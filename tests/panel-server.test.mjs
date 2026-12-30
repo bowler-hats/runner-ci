@@ -1,0 +1,116 @@
+// The panel's pages: nothing without the password and HTTPS, the creation of the App, the live stream, no script inline.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { createPanelServer } from '../images/clock/panel/server.mjs';
+import { createAuth, loadSalt } from '../images/clock/panel/auth.mjs';
+import { readConfig } from '../images/clock/panel/config.mjs';
+import { KEYS } from './panel-fake.mjs';
+
+const PASSWORD = 'correct horse battery';
+async function start({ stage = 'ready', auth = true, conversion } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-')), config = { ...readConfig({ PANEL_ORG: 'acme' }), dataDir: dir };
+  const ctx = {
+    config, log: { info() {}, warn() {}, error() {} }, now: Date.now, app: stage === 'create' ? null : { id: 1, slug: 'acme-panel' }, seen: 0,
+    auth: auth ? createAuth({ password: PASSWORD, salt: loadSalt(dir) }) : null,
+    client: { request: async () => { if (!conversion) throw new Error('refused'); return { data: conversion }; } },
+    getApp: () => ctx.app, startApp: (a) => { ctx.app = a; }, stage: () => stage, state: () => ({ org: 'acme', secretless: true }), trouble: () => ctx.why ?? null, healthy: () => true, onScreen: () => { ctx.seen++; },
+  };
+  const server = createPanelServer(ctx);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const ask = (p, { method = 'GET', headers = {}, body, https = true, first = false } = {}) => new Promise((resolve, reject) => {
+    const req = http.request({ port, host: '127.0.0.1', path: p, method, headers: { host: 'panel.example', ...(https && { 'x-forwarded-proto': 'https' }), ...headers } }, (res) => {
+      let text = '';
+      res.on('data', (c) => { text += c; if (first && text.includes('data:')) { resolve({ status: res.statusCode, headers: res.headers, text }); req.destroy(); } });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+  const login = (password, headers = {}) => ask('/login', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: new URLSearchParams({ password }).toString() });
+  const cookie = async () => (await login(PASSWORD)).headers['set-cookie'][0].split(';')[0];
+  return { ask, login, cookie, ctx, server, close: () => { server.closeAllConnections(); server.close(); } };
+}
+
+test('nothing of the board without the password; the cookie is bound, secure and not forgeable', async () => {
+  const p = await start();
+  for (const u of ['/events', '/panel.js', '/live.js', '/panel.css', '/stage', '/callback?code=abcdefgh']) assert.equal((await p.ask(u)).status, 401, u);
+  assert.match((await p.ask('/')).text, /name="password"/);
+  assert.equal((await p.login('wrong password')).status, 401);
+  const ok = await p.login(PASSWORD);
+  assert.equal(ok.status, 303);
+  assert.match(ok.headers['set-cookie'][0], /^__Host-panel=[^;]+; Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=Lax$/);
+  const cookie = ok.headers['set-cookie'][0].split(';')[0];
+  assert.match((await p.ask('/', { headers: { cookie } })).text, /id="verdict"/);
+  assert.equal((await p.ask('/events', { headers: { cookie: cookie.slice(0, -2) + 'AA' } })).status, 401);
+  assert.equal((await p.ask('/events', { headers: { cookie: cookie.replace(/=\d/, '=9') } })).status, 401, 'a later expiry is not signed');
+  p.close();
+});
+
+test('HTTPS only, a sane Host, GET only, a login from another site refused, too many tries stopped', async () => {
+  const p = await start(), cookie = await p.cookie();
+  assert.equal((await p.ask('/', { https: false, headers: { cookie } })).status, 403);
+  assert.equal((await p.ask('/healthz', { https: false })).status, 200);
+  assert.equal((await p.ask('/', { headers: { host: 'a"b' } })).status, 400);
+  assert.equal((await p.ask('/', { method: 'POST' })).status, 405);
+  assert.equal((await p.login(PASSWORD, { origin: 'https://evil.example' })).status, 403);
+  assert.equal((await p.login(PASSWORD, { origin: 'https://panel.example' })).status, 303);
+  for (let i = 0; i < 10; i++) assert.equal((await p.login('no')).status, 401);
+  assert.equal((await p.login(PASSWORD)).status, 429);
+  assert.equal((await p.ask('/stage', { headers: { cookie } })).status, 200, 'a signed-in screen goes on');
+  p.close();
+});
+
+test('headers: no inline script, no frame, no index; only the listed files are served', async () => {
+  const p = await start(), cookie = await p.cookie(), r = await p.ask('/', { headers: { cookie } });
+  assert.match(r.headers['content-security-policy'], /default-src 'none'; script-src 'self';.*frame-ancestors 'none'/);
+  assert.equal(r.headers['x-robots-tag'], 'noindex, nofollow');
+  assert.doesNotMatch(r.text, /<script>|<script(?![^>]*src=)|\son\w+=/);
+  for (const u of ['/server.mjs', '/../main.mjs', '/%2e%2e/main.mjs', '/salt', '/app.json']) assert.equal((await p.ask(u, { headers: { cookie } })).status, 404, u);
+  p.close();
+});
+
+test('live stream: the state at once, with the server time and the build; the reader is told a screen is there', async () => {
+  const p = await start(), r = await p.ask('/events', { headers: { cookie: await p.cookie() }, first: true });
+  assert.equal(r.headers['content-type'], 'text/event-stream');
+  const s = JSON.parse(/^data: (.+)$/m.exec(r.text)[1]);
+  assert.equal(s.org, 'acme'); assert.ok(Date.parse(s.now)); assert.match(s.build, /^[0-9a-f]{12}$/);
+  assert.equal(p.ctx.seen, 1);
+  p.close();
+});
+
+test('without a usable password: only what to set', async () => {
+  const p = await start({ auth: false }), r = await p.ask('/');
+  assert.equal(r.status, 503); assert.match(r.text, /PANEL_PASSWORD/);
+  assert.equal((await p.ask('/healthz')).status, 200, 'the container is healthy: nothing to restart');
+  p.close();
+});
+
+test('creation of the App: read only, only the named files, a one-time code, credentials saved with mode 600', async () => {
+  const p = await start({ stage: 'create', conversion: { id: 7, slug: 'acme-panel', pem: KEYS.privateKey, client_secret: 'zzz' } }), headers = { cookie: await p.cookie() };
+  const { text } = await p.ask('/', { headers });
+  const forms = [...text.matchAll(/name="manifest" value="([^"]+)"/g)].map((m) => JSON.parse(m[1].replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&amp;', '&')));
+  assert.equal(forms.length, 2);
+  assert.ok(forms.every((f) => Object.values(f.default_permissions).every((v) => v === 'read') && !('contents' in f.default_permissions) && f.redirect_url === 'https://panel.example/callback' && f.public === false));
+  assert.deepEqual([forms[0].default_permissions.single_file, forms[0].single_file_name, forms[1].default_permissions.single_file], ['read', 'dev/AVANCEMENT.md', undefined]);
+  const state = /state=([0-9a-f]{48})/.exec(text)[1];
+  assert.equal((await p.ask('/callback?code=abcdefgh12&state=nope', { headers })).status, 400);
+  const back = await p.ask(`/callback?code=abcdefgh12&state=${state}`, { headers });
+  assert.deepEqual([back.status, back.headers.location], [303, 'https://github.com/apps/acme-panel/installations/new']);
+  const file = path.join(p.ctx.config.dataDir, 'app.json');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /zzz/);
+  assert.equal((await p.ask(`/callback?code=abcdefgh12&state=${state}`, { headers })).headers.location, '/', 'no second App');
+  p.close();
+});
+
+test('waiting for the installation: the page, and the stage the browser asks for', async () => {
+  const p = await start({ stage: 'install' }), headers = { cookie: await p.cookie() };
+  assert.match((await p.ask('/', { headers })).text, /https:\/\/github\.com\/apps\/acme-panel\/installations\/new/);
+  assert.equal(JSON.parse((await p.ask('/stage', { headers })).text).stage, 'install');
+  p.close();
+});

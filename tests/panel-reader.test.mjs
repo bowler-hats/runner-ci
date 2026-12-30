@@ -1,0 +1,294 @@
+// The panel's reading of GitHub: registers, report, machines, pace, and whole rounds against a fake GitHub.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createClient, createTokens } from '../images/clock/github.mjs';
+import { readConfig, PERMISSIONS, FILES } from '../images/clock/panel/config.mjs';
+import { createMachines, machineOf, GRACE } from '../images/clock/panel/machines.mjs';
+import { createReader, pace, awaitsSignature, hasFailed, askOf, riskOf, madeIn, FAST, IDLE, SLOWEST } from '../images/clock/panel/reader.mjs';
+import { readRegister, statusOf, shortTitle } from '../images/clock/panel/registers.mjs';
+import { readReport, readDue } from '../images/clock/panel/report.mjs';
+import { world, fakeFetch, KEYS, REGISTER, ARCHIVE, REPORT, WANTED, THREAD } from './panel-fake.mjs';
+
+const quiet = { info() {}, warn() {}, error() {} };
+function make(w, { env = {}, versions, machines } = {}) {
+  const now = () => w.now, fetch = fakeFetch(w), config = readConfig({ PANEL_ORG: 'acme', PANEL_CLOCK_URL: 'http://clock:8787', PANEL_SIGN_PAGE: 'https://sign.example/', ...env });
+  const sleep = async (ms) => { throw Object.assign(new Error('wait'), { until: w.now + ms }); };
+  const client = createClient({ fetch, sleep, now, cacheLimit: 1_000_000 });
+  return createReader({ config, client, tokens: createTokens({ client, app: { id: 1, pem: KEYS.privateKey }, now }), machines: machines ?? createMachines({ now }), log: quiet, versions, now, fetch });
+}
+
+test('config: read only, no access to the code but the named files; a bad value names its variable', () => {
+  assert.ok(Object.values(PERMISSIONS).every((v) => v === 'read'));
+  assert.ok(!('contents' in PERMISSIONS));
+  assert.ok(FILES.length <= 10, 'GitHub allows ten files');
+  assert.throws(() => readConfig({}), /PANEL_ORG/);
+  assert.throws(() => readConfig({ PANEL_ORG: 'a b' }), /PANEL_ORG/);
+  assert.throws(() => readConfig({ PANEL_ORG: 'acme', PANEL_SIGN_PAGE: 'javascript:alert(1)' }), /PANEL_SIGN_PAGE/);
+  assert.throws(() => readConfig({ PANEL_ORG: 'acme', PANEL_PORT: '0' }), /PANEL_PORT/);
+  assert.equal(readConfig({ PANEL_ORG: 'acme', PANEL_PASSWORD: 'short' }).passwordShort, true);
+  assert.equal(readConfig({ PANEL_ORG: 'acme', PANEL_PASSWORD: 'short' }).password, undefined);
+});
+
+test('register: counts, batches and what waits for the owner', () => {
+  const r = readRegister(REGISTER, ARCHIVE);
+  assert.deepEqual([r.done, r.todo, r.later], [2, 2, 1], 'a line found in both files counts once');
+  assert.deepEqual(r.owner, [{ id: 'AB-2', title: 'Choose a colour' }]);
+  assert.deepEqual(r.lots, [{ id: 'L1', state: 'run', title: 'First thing to do : with a long tail that is cut' }]);
+  assert.deepEqual(readRegister(''), { done: 0, todo: 0, later: 0, owner: [], lots: [] });
+  for (const [s, w] of [['fait #1', 'closed'], ['tranché en partie', 'open'], ['tranché', 'closed'], ['veille', 'later'], ['en attente de X', 'waiting'], ['à faire', 'open']]) assert.equal(statusOf(s), w, s);
+  assert.equal(shortTitle('Make the thing work everywhere : details'), 'Make the thing work everywhere');
+  assert.ok(shortTitle('word '.repeat(40)).length <= 80);
+});
+
+test('report: gaps, and expiry dates with their page only when it is https', () => {
+  const issue = { body: REPORT, html_url: 'u' }, r = readReport(issue);
+  assert.deepEqual([r.at, r.total], ['2026-01-05T09:00:00Z', 2]);
+  assert.deepEqual(r.list[0], { urgent: true, repo: 'organisation', text: 'setting x off | on', url: 'https://github.com/acme' });
+  assert.equal(readReport({ body: 'something else' }), null);
+  const due = readDue(issue, WANTED);
+  assert.deepEqual(due.map((d) => d.name), ['TOKEN_A', 'TOKEN_B', 'example.org', 'TOKEN_C'], 'soonest first, unknown last');
+  assert.equal(due[0].page, null, 'no javascript: address');
+  assert.equal(due[3].at, null);
+  assert.equal(readDue(issue, null).length, 2, 'without the file: names and dates');
+  assert.deepEqual(readDue({ body: '<!-- etat: {broken} -->' }, 'x'), []);
+});
+
+test('words of a pull request: signature awaited, reason, thread, failure', () => {
+  const a = (message, title = 'garde juge') => [{ title, message }];
+  assert.ok(awaitsSignature(a("needs the owner's approval of its head commit")));
+  assert.ok(!awaitsSignature(a("needs the owner's approval of its head commit", 'other')));
+  assert.ok(!awaitsSignature([...a("needs the owner's approval of its head commit"), ...a('sensitive draft: not asked yet')]));
+  assert.equal(askOf('À valider par Alice : adds a right\nmore'), 'adds a right');
+  assert.equal(riskOf('Risk: low'), 'low');
+  assert.deepEqual(madeIn(`x ${THREAD})`), { thread: THREAD, project: 'https://claude.ai/code/project/chan_01Abc' });
+  assert.equal(madeIn('https://claude.ai.evil.example/code/project/chan_1?thread=cmsg_1'), null);
+  assert.ok(hasFailed([{ name: 'check', conclusion: 'failure' }], false));
+  assert.ok(!hasFailed([{ name: 'check', conclusion: 'failure' }], true), 'a draft without its version yet');
+  assert.ok(!hasFailed([{ name: 'juge', conclusion: 'failure' }], false), 'the judge asks, it does not fail');
+});
+
+test('pace: never faster than five seconds, slower as the quota runs down', () => {
+  assert.equal(pace({ calls: 20, spent: 0, remaining: 5000, resetIn: 3_600_000 }), FAST);
+  assert.equal(pace({ calls: 200, spent: 0, remaining: 5000, resetIn: 1 }), 20_000);
+  assert.equal(pace({ calls: 20, spent: 20, remaining: 5000, resetIn: 3_600_000 }), (20 * 3_600_000) / 4700);
+  assert.equal(pace({ calls: 20, spent: 20, remaining: 200, resetIn: 3_600_000 }), SLOWEST);
+  assert.ok(IDLE > SLOWEST);
+});
+
+test('machines: a place per container, a missing one is noticed, a redeployment is not taken for more machines', () => {
+  let t = 0;
+  const m = createMachines({ now: () => t }), name = (id, i = 1, kind = 'docker') => `${kind}-host-${id.repeat(12)}-r${i}`;
+  assert.deepEqual(machineOf('GitHub Actions 12'), { where: 'github', slot: null });
+  m.see([name('a'), name('b'), name('c', 1, 'builder')]);
+  t += 5000; m.see([name('a', 2), name('b', 2)]);
+  assert.deepEqual(m.state().runners, ['a'.repeat(12), 'b'.repeat(12)]);
+  t += GRACE + 1; m.see([name('d')]);
+  assert.deepEqual(m.state().runners, ['d'.repeat(12), null], 'the new container takes a free place');
+  assert.deepEqual(m.state().expected, { runners: 2, builders: 1 });
+  t += 25 * 3_600_000; m.see([name('d')]);
+  assert.deepEqual(m.state().expected, { runners: 1, builders: 1 }, 'a smaller stack is taken as such a day later');
+  t += 48 * 3_600_000; m.see([]);
+  assert.deepEqual(m.state().runners, [null]);
+  assert.deepEqual(m.state().expected, { runners: 1, builders: 1 }, 'machines that are all gone stay expected');
+  assert.deepEqual(createMachines({ now: () => t, kept: JSON.parse(JSON.stringify(m.keep())) }).state().expected, { runners: 1, builders: 1 });
+  assert.doesNotThrow(() => createMachines({ kept: { runner: { slots: 'x', peaks: 3 } } }).see([name('a')]));
+});
+
+test('machines: one that leaves keeps its place empty, the others do not move; a refused list teaches nothing', () => {
+  let t = 0;
+  const m = createMachines({ now: () => t }), name = (id) => `docker-host-${id.repeat(12)}-r1`, at = (...l) => l.map((x) => x && x.repeat(12));
+  const run = (min, ids, opts) => { for (let i = 0; i < min * 6; i++) { t += 10_000; m.see(ids.map(name), opts); } };
+  run(11, ['a', 'b', 'c']);
+  run(2, ['b', 'c']);
+  assert.deepEqual([m.state().runners, m.state().expected.runners], [at(null, 'b', 'c'), 3]);
+  run(2, ['d', 'b', 'c']);
+  assert.deepEqual(m.state().runners, at('d', 'b', 'c'), 'the new one takes the empty place');
+  // A redeployment: the old ones and the new ones are online together for four minutes.
+  run(4, ['d', 'b', 'c', 'e', 'f', 'a']);
+  run(3, ['e', 'f', 'a']);
+  assert.deepEqual([m.state().runners, m.state().expected.runners], [at('e', 'f', 'a'), 3]);
+  run(30 * 60, ['e'], { whole: false });
+  assert.equal(m.state().expected.runners, 3);
+  run(11, ['e', 'f', 'a', 'b']);
+  assert.equal(m.state().expected.runners, 4, 'one more that stays is counted');
+});
+
+test('a round: jobs, signatures, versions, breakdowns, report, topics and projects', async () => {
+  const w = world(), r = make(w);
+  w.before = { 'dev/AVANCEMENT.md': REGISTER.replace('fait v1.0.0 |\n## B', 'à faire |\n## B'), 'dev/AVANCEMENT-clos.md': '' };
+  const { ok, wait } = await r.round();
+  assert.ok(ok); assert.ok(wait >= FAST);
+  const s = r.state(), widget = s.repos.find((x) => x.name === 'widget');
+  assert.deepEqual(s.repos.map((x) => x.name), ['tower', 'widget']);
+  assert.deepEqual(s.jobs.map((j) => [j.id, j.state, j.where, j.slot, j.pr]), [[1, 'run', 'builder', 'c'.repeat(12), 1], [2, 'queue', 'runner', null, 1]], 'dynamic runs and finished jobs are left out');
+  assert.deepEqual(s.machines, { runners: ['a'.repeat(12), 'b'.repeat(12)], builders: ['c'.repeat(12)], expected: { runners: 2, builders: 1 } });
+  assert.equal(s.signatures.length, 1);
+  assert.equal(s.signatures[0].link, `https://sign.example/#v=1&repo=acme%2Fwidget&rid=11&pr=1&sha=${'1'.repeat(40)}`);
+  assert.deepEqual([s.signatures[0].why, s.signatures[0].act], ['adds a secret', 'sign']);
+  assert.deepEqual(widget.prs.map((p) => [p.n, p.bot, p.failed, p.thread]), [[1, null, false, THREAD], [2, null, false, null], [3, 'Renovate', true, null]]);
+  assert.deepEqual(widget.version, { tag: 'v1.2.3', at: '2026-01-05T08:00:00Z' });
+  assert.deepEqual(s.broken.map((b) => b.what), ['widget : échec sur la branche principale'], 'the urgent issue is the urgent line of the report');
+  assert.equal(s.gaps.list.length, 2);
+  assert.equal(s.due.length, 4);
+  assert.deepEqual(s.topics.map((t) => [t.url, t.prs.map((p) => p.n)]), [[THREAD, [1, 9]]]);
+  assert.deepEqual(s.projects.map((p) => [p.name, p.done, p.todo, p.week, p.claude]), [['widget', 2, 2, 2, 'https://claude.ai/code/project/chan_01Abc']]);
+  assert.deepEqual(s.services.map((x) => [x.text, x.ko]), [['à l’heure', false]]);
+  assert.deepEqual(r.keep(), { 11: { tag: 'v1.2.3', at: '2026-01-05T08:00:00Z' } });
+  assert.ok(w.calls.every((c) => c.method === 'GET' || /access_tokens$/.test(c.path)), 'nothing is written to GitHub');
+  assert.equal(w.calls.filter((c) => /access_tokens$/.test(c.path)).length, 1);
+  assert.doesNotMatch(JSON.stringify(s), /ghs_|PRIVATE KEY/);
+  const read = new Set(w.calls.filter((c) => c.path.includes('/contents/')).map((c) => c.path.split('/contents/')[1]));
+  assert.ok([...read].every((f) => FILES.includes(f)), 'no other file is asked for');
+});
+
+test('the second round costs nothing of the quota when nothing changed', async () => {
+  const w = world(), r = make(w);
+  await r.round(); w.now += 60_000; await r.round(); // the first reading of the default branch goes further back
+  const left = w.limits.remaining;
+  w.now += 60_000;
+  assert.ok((await r.round()).ok);
+  assert.equal(w.limits.remaining, left);
+});
+
+test('without the sign page or the files, the board still says what it knows', async () => {
+  const w = world(), r = make(w, { env: { PANEL_SIGN_PAGE: '', PANEL_CLOCK_URL: '' } });
+  w.fail = (path) => (path.includes('/contents/') ? new Response('{"message":"Resource not accessible by integration"}', { status: 403 }) : undefined);
+  assert.ok((await r.round()).ok);
+  const s = r.state();
+  assert.deepEqual([s.signatures[0].act, s.signatures[0].link], ['read', 'https://github.com/acme/widget/pull/1']);
+  assert.deepEqual([s.projects, s.services, s.due.length], [[], [], 2]);
+});
+
+test('troubles: App not installed, quota used up, one repository refused, runners refused, clock away, report late', async () => {
+  let w = world(), r = make(w);
+  w.missing = true;
+  assert.deepEqual(await r.round(), { wait: 15_000, ok: false, missing: true, trouble: { text: 'l’appli du panneau n’est plus installée' } });
+
+  w = world(); r = make(w); await r.round(); w.now += 5000;
+  w.fail = () => new Response('{"message":"API rate limit exceeded"}', { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(w.now / 1000 + 600) } });
+  const { trouble } = await r.round();
+  assert.equal(trouble.text, 'limite de GitHub atteinte');
+  assert.ok(Math.abs(Date.parse(trouble.until) - w.now - 600_000) <= 2000);
+  const calls = w.calls.length, wait = (await r.round()).wait;
+  assert.ok(wait > 500_000, 'waits until GitHub says');
+  assert.equal(w.calls.length, calls, 'and asks nothing meanwhile');
+
+  w = world(); r = make(w); w.partial = true; w.clock = null;
+  w.fail = (path) => (path.startsWith('/repos/acme/widget/') || path.startsWith('/orgs/') ? new Response('{"message":"no"}', { status: 403 }) : undefined);
+  for (let i = 0; i < 3; i++) { assert.ok((await r.round()).ok); w.now += 60_000; }
+  w.now += 8 * 3_600_000;
+  const s = r.state(), what = s.broken.map((b) => b.what).join();
+  assert.equal(s.repos.find((x) => x.name === 'widget').unread, 'GitHub en refuse la lecture');
+  assert.ok(what.includes('widget : dépôt non lu'));
+  for (const t of ['Dépôts manquants', 'Machines du serveur illisibles', 'Contrôle à l’arrêt']) assert.ok(what.includes(t), t);
+  assert.equal(s.services[0].ko, true);
+});
+
+const refuse = (status, body = '{"message":"no"}') => new Response(body, { status });
+const rounds = async (w, r, n, step = 60_000) => { let x; for (let i = 0; i < n; i++) { x = await r.round(); w.now += step; } return x; };
+const whats = (r) => r.state().broken.map((b) => b.what);
+
+test('nothing readable is never "all is well"; one repository in trouble does not hold the others', async () => {
+  let w = world(), r = make(w);
+  w.fail = (path) => (path.startsWith('/repos/') ? refuse(403) : undefined);
+  await r.round();
+  assert.deepEqual(r.state().broken.map((b) => [b.what, b.stop]), [['2 dépôts non lus', true]]);
+
+  w = world(); r = make(w);
+  w.repos.push({ ...w.repos[0], id: 20, name: 'third', full_name: 'acme/third' });
+  for (const k of ['pulls', 'closed', 'runs', 'main', 'issues']) w[k].third = [];
+  await rounds(w, r, 1);
+  w.fail = (path) => (path.startsWith('/repos/acme/widget/') ? refuse(502) : undefined);
+  assert.ok((await rounds(w, r, 4)).ok, 'the board goes on');
+  let s = r.state();
+  assert.equal(s.repos.find((x) => x.name === 'widget').unread, 'GitHub ne répond pas');
+  assert.ok(whats(r).includes('widget : dépôt non lu'));
+  assert.equal(s.signatures.length, 1, 'what was waiting still waits');
+  assert.equal(s.jobs.length, 0, 'its jobs may be long finished');
+  w.fail = () => refuse(502);
+  const out = await rounds(w, r, 1);
+  assert.deepEqual([out.ok, out.trouble], [false, { text: 'GitHub ne répond pas' }]);
+  w.fail = (path) => (path.startsWith('/repos/') ? refuse(401) : undefined);
+  assert.equal((await r.round()).trouble.text, 'GitHub refuse la clé du panneau');
+});
+
+test('a repository that leaves the list is said for a day; an archived one just leaves', async () => {
+  const w = world(), r = make(w), all = w.repos;
+  await r.round(); w.now += 6 * 60_000;
+  w.repos = [all[1]];
+  await r.round();
+  assert.match(r.state().repos.find((x) => x.name === 'widget').unread, /^disparu/);
+  assert.equal(r.state().signatures.length, 1);
+  assert.ok(whats(r).includes('widget : dépôt non lu'));
+  w.now += 25 * 3_600_000; await r.round();
+  assert.deepEqual(r.state().repos.map((x) => x.name), ['tower']);
+  w.repos = all; w.now += 6 * 60_000; await r.round();
+  w.repos = [{ ...all[0], archived: true }, all[1]]; w.now += 6 * 60_000; await r.round();
+  assert.deepEqual(r.state().repos.map((x) => x.name), ['tower']);
+});
+
+test('the default branch: failures of runs a bot launches count, a trial by hand neither fails nor hides, an old failure is not lost', async () => {
+  const on = (id, workflow_id, event, conclusion, type, extra) => ({ id, workflow_id, name: `w${workflow_id}`, event, status: 'completed', conclusion, actor: { login: type === 'Bot' ? 'acme-clock[bot]' : 'someone', type }, updated_at: '2026-01-05T09:00:00Z', html_url: 'u', ...extra });
+  const w = world(), r = make(w), failed = () => r.state().broken.filter((b) => b.what.endsWith('échec sur la branche principale')).map((b) => b.detail).sort();
+  w.main.widget = [
+    on(9, 1, 'workflow_dispatch', 'failure', 'Bot'),
+    on(8, 2, 'workflow_dispatch', 'failure', 'User'), on(7, 2, 'schedule', 'failure', 'User'),
+    on(6, 3, 'workflow_dispatch', 'failure', 'User'), on(5, 3, 'push', 'success', 'User'),
+    on(4, 4, 'workflow_dispatch', 'success', 'User'), on(3, 4, 'schedule', 'failure', 'User'),
+  ];
+  await r.round();
+  assert.deepEqual(failed(), ['w1', 'w2']);
+  let again = on(9, 1, 'workflow_dispatch', 'failure', 'Bot');
+  w.fail = (path) => { const x = /\/actions\/runs\/(\d+)$/.exec(path); return x ? new Response(JSON.stringify(Number(x[1]) === 9 ? again : on(7, 2, 'schedule', 'failure', 'User')), { status: 200 }) : undefined; };
+  w.main.widget = [on(20, 5, 'push', 'success', 'User')];
+  w.now += 60_000; await r.round();
+  assert.deepEqual(failed(), ['w1', 'w2'], 'pushed out of the page, still failed');
+  again = { ...again, conclusion: 'success' };
+  w.now += 60_000; await r.round();
+  assert.deepEqual(failed(), ['w2'], 'run again with success');
+  w.now += 8 * 24 * 3_600_000; await r.round();
+  assert.deepEqual(failed(), []);
+});
+
+test('runners refused after having been read: the list is said unreadable, no machine is called missing', async () => {
+  const w = world(), r = make(w);
+  await r.round(); w.now += 10 * 60_000;
+  w.fail = (path) => (path.startsWith('/orgs/') ? refuse(403) : undefined);
+  await r.round();
+  const { machines } = r.state();
+  assert.deepEqual([machines.unread, machines.expected.runners], [true, 2]);
+  assert.ok(whats(r).includes('Machines du serveur illisibles'));
+});
+
+test('a judge that failed without asking for a signature is a failed check; a draft it has not judged is not', async () => {
+  const w = world(), r = make(w), failed = () => r.state().repos.find((x) => x.name === 'widget').prs[0].failed;
+  w.annotations[100] = [{ title: 'garde juge', message: 'the judge could not answer' }];
+  await r.round();
+  assert.deepEqual([failed(), r.state().signatures.length], [true, 0]);
+  const w2 = world(), r2 = make(w2);
+  w2.annotations[100] = [{ title: 'garde juge', message: 'judged draft: not asked yet; rerun this job' }];
+  await r2.round();
+  assert.equal(r2.state().repos.find((x) => x.name === 'widget').prs[0].failed, false);
+});
+
+test('a report closed or changed is said, and found again within minutes; the urgent issue shows when the report has no urgent line', async () => {
+  const w = world(), r = make(w), kept = w.issues.tower;
+  await r.round(); w.now += 61_000;
+  w.issues.tower = [];
+  await r.round();
+  assert.ok(whats(r).includes('Contrôle introuvable'));
+  w.issues.tower = [{ ...kept[0], body: REPORT.replace('| urgent |', '| écart |') }, kept[1]];
+  w.now += 5 * 60_000; await r.round();
+  assert.ok(!whats(r).includes('Contrôle introuvable'));
+  assert.ok(whats(r).includes('Urgent : something'));
+  w.issues.tower = [{ ...kept[0], body: 'another form' }];
+  w.now += 61_000; await r.round();
+  assert.ok(whats(r).includes('Contrôle introuvable'));
+});
+
+test('a clock never reached is not said on time', async () => {
+  const w = world(), r = make(w);
+  w.clock = null;
+  await r.round();
+  assert.equal(r.state().services[0].text, 'pas encore lue');
+});
