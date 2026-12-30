@@ -50,13 +50,14 @@
       ]
     },
     {
-      "description": "The runner image keeps the .NET base of the official runner image (its images/Dockerfile): a major of runtime-deps is created from the dashboard only, when the official image moves to it.",
+      "description": "The runner image keeps the .NET base of the official runner image (its images/Dockerfile): a major of runtime-deps is created from the dashboard only, when the official image moves to it. It waits there as renovate/major-dotnet-runtime.",
       "matchDepNames": [
         "mcr.microsoft.com/dotnet/runtime-deps"
       ],
       "matchUpdateTypes": [
         "major"
       ],
+      "groupName": "dotnet runtime",
       "dependencyDashboardApproval": true
     },
     {
