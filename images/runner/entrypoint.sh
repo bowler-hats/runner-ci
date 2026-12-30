@@ -111,6 +111,7 @@ on_stop() {
     ( sleep "$STOP_SECONDS"; echo "Runner still running $STOP_SECONDS s after the stop was asked: killing it" >&2; kill_runner_user ) & local limit=$!
     wait "$pid" || true
     kill -KILL "$limit" 2>/dev/null || true
+    wait "$limit" 2>/dev/null || true   # otherwise the shell prints the whole command it killed
   fi
   [ -n "$runner_id" ] && unregister "$runner_id" "container stopped"
   exit 0
@@ -148,7 +149,7 @@ watch_job() {
         echo "Runner offline on GitHub at two checks in a row ($4 s apart) and no job started: stopping it (restarted fresh)" >&2
         unregister "$runner_id" "offline"; kill_runner_user; return 0
       fi
-      if [[ "$(eol_state)" == passed\ * ]]; then
+      if [[ "$(eol_state)" == passed\ * ]] && ! grep -qsa 'Runner\.Worker' /proc/[0-9]*/cmdline; then
         echo "runner $version past its end-of-life date (GitHub) while waiting for a job: stopping and removing it" >&2
         unregister "$runner_id" "past end-of-life"; kill_runner_user; return 0
       fi
@@ -199,7 +200,7 @@ watch_vm() {
 # The runner's diagnostic log stays in its folder, in memory: it quotes the job's workflow and commands, which must not reach
 # the host's disk through Docker's log (the runner's own output, which goes there, names the job and its result). Its last
 # lines are printed only when the runner ended without any job (no log of a worker), to say why. Read as the runner user: a
-# job could leave a link there to a file of root's. And for 5 s at most: what a job left running, under the same user, can
+# job could leave a link there to a file of root's. And for a few seconds at most: what a job left running, under the same user, can
 # freeze this reading, never the end of the container.
 print_diagnostics() {
   as_runner sh -c 'cd /home/runner/_diag 2>/dev/null || exit 0
@@ -382,8 +383,7 @@ if [ "${RUNNER_LAUNCH:-}" = vm ]; then watch_vm "$pid" $(( timeout_minutes * 60 
 set +e; wait "$pid"; rc=$?; set -e
 kill "$!" "$sweep" 2>/dev/null || true
 if [ "${RUNNER_LAUNCH:-}" != vm ]; then
-  print_diagnostics & diagnostics=$!
-  ( sleep 5; kill -KILL "$diagnostics" 2>/dev/null ) &
-  wait "$diagnostics" 2>/dev/null || true
+  end=$(( SECONDS + 5 ))   # held by this shell alone, without another process that the job's leftovers could prevent
+  while (( SECONDS < end )) && IFS= read -r -t 5 line; do printf '%s\n' "$line"; done < <(print_diagnostics 2>&1)
 fi
 exit "$rc"

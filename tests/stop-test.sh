@@ -65,11 +65,12 @@ echo "== B. A job in progress"
 echo job > "$STOP_WORK/mode"; start "Running job"; stop
 verdict "the stop reaches the listener" yes "$(yes_no grep -qx 'listener: stop received' <<<"$(log)")"
 verdict "the listener has the time to report the job" canceled "$(content reported)"
+verdict "no forced end said" no "$(yes_no grep -q 'killing it' <<<"$(log)")"
 verdict "registration removed" 7 "$(content deleted)"
 verdict "container ended by itself, not killed by Docker" 0 "$(ended)"
 verdict "no line of the diagnostic log" no "$(yes_no grep -q 'diagnostic line' <<<"$(log)")"
 echo stuck > "$STOP_WORK/mode"; start "Running job"; stop
-verdict "a job that nothing stops: killed, and said" yes "$(yes_no grep -q 'after the stop was asked: killing it' <<<"$(log)")"
+verdict "a job that nothing stops: killed, and said" yes "$(yes_no grep -qx 'Runner still running 20 s after the stop was asked: killing it' <<<"$(log)")"
 verdict "a job that nothing stops: registration removed" 7 "$(content deleted)"
 verdict "a job that nothing stops: ended before Docker kills the container" 0 "$(ended)"
 
@@ -82,16 +83,22 @@ echo link > "$STOP_WORK/mode"; start ""; log | sed 's/^/    /'
 verdict "a link left to root's environment: token not printed" no "$(yes_no grep -qF "$PAT_1" <<<"$(log)")"
 for i in 1 2 3; do
   echo freeze > "$STOP_WORK/mode"; start ""
-  verdict "a process left by the job cannot keep the container alive ($i)" no "$(yes_no running)"
+  verdict "a process left by the job cannot keep the container alive ($i)" "ran ended" "$(grep -qx 'Running job: test' <<<"$(log)" && printf 'ran '; running || echo ended)"
 done
 
 echo "== D. Rollback: the runner image in service (deploy branch), under this compose"
 previous=$(curl -fsS --retry 3 https://raw.githubusercontent.com/bowler-hats/runner-ci/deploy/docker-compose.yml | sed -n 's/^  image: \${IMAGE_RUNNER:-\(.*\)}$/\1/p')
 echo "image in service: ${previous:-unknown}"
-docker pull -q "$previous" >/dev/null && docker tag "$previous" runner-ci-test:stop || failures=$((failures + 1))
-echo job > "$STOP_WORK/mode"; start "Running job"; stop
-verdict "starts and takes a job" yes "$(yes_no grep -q 'Running job: test' <<<"$(log)")"
-verdict "registration removed at the stop" 7 "$(content deleted)"
-verdict "container ended by itself, not killed by Docker" 0 "$(ended)"
+pulled=no
+for _ in 1 2 3; do docker pull -q "$previous" >/dev/null && { pulled=yes; break; }; sleep 5; done
+verdict "image in service pulled" yes $pulled
+if [ $pulled = yes ]; then
+  docker tag "$previous" runner-ci-test:stop
+  echo job > "$STOP_WORK/mode"; start "Running job"; stop
+  verdict "starts and takes a job" yes "$(yes_no grep -q 'Running job: test' <<<"$(log)")"
+  verdict "registration removed at the stop" 7 "$(content deleted)"
+  verdict "container ended by itself, not killed by Docker" 0 "$(ended)"
+  "${C[@]}" rm -fs repo-1 >/dev/null 2>&1; docker rmi "$previous" >/dev/null 2>&1   # several GB, on a disk the next steps need
+fi
 echo "== $failures mismatch(es)"
 [ "$failures" -eq 0 ]
