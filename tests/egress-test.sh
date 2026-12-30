@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/.."
 [ -n "${IMAGE_EGRESS:-}" ] || { docker build -q -t runner-ci-egress:test images/egress >/dev/null || exit 2; IMAGE_EGRESS=runner-ci-egress:test; }
 NODE=$(sed -n 's/^FROM \(node:[^ ]*\).*/\1/p' images/clock/Dockerfile)
-CURL=$(sed -n 's/^ *image: \(curlimages[^ ]*\).*/\1/p' tests/network-test.yml)
+CURL=$(sed -n 's/^ *image: \(curlimages[^ ]*\).*/\1/p' tests/compose-network-test.yml)
 NAMES="subjectAltName=DNS:www.cloudflare.com,DNS:checkip.amazonaws.com"
 NET=test-egress P=5.6.7   # an ordinary public range, only used inside this network
 work=$(mktemp -d); chmod 755 "$work"

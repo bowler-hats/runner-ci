@@ -16,7 +16,7 @@ export BUILDER_REPO=test/test BUILDER_PAT="dummy-token-$RANDOM$RANDOM"
 [ -n "${IMAGE_BUILDER:-}" ] || { docker build -q -t runner-ci-builder:test -f images/builder/Dockerfile images >/dev/null || exit 2; export IMAGE_BUILDER=runner-ci-builder:test; }
 [ -n "${IMAGE_EGRESS:-}" ] || { docker build -q -t runner-ci-egress:test images/egress >/dev/null || exit 2; export IMAGE_EGRESS=runner-ci-egress:test; }
 [ -c /dev/kvm ] || { echo "no /dev/kvm on this machine"; exit 2; }
-C=(docker compose -p test-builder -f builder/docker-compose.yml -f tests/builder-test.yml)
+C=(docker compose -p test-builder -f builder/docker-compose.yml -f tests/compose-builder-test.yml)
 work=$(mktemp -d); chmod 755 "$work"
 trap 'kill "${host_server:-}" 2>/dev/null; docker rm -f test-builder-vm >/dev/null 2>&1; "${C[@]}" down -v >/dev/null 2>&1; rm -rf "$work"' EXIT
 failures=0
