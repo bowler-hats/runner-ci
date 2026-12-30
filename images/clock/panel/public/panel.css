@@ -12,7 +12,7 @@ button,a{font:inherit;color:inherit}
 h1,h2{font-weight:650}
 /* header: the four numbers read from across the room */
 header{display:flex;align-items:stretch;gap:.9rem}
-.name{display:flex;align-items:center;gap:.7rem;padding-right:.8rem}.name svg{width:2.4rem;height:2.4rem;color:var(--accent)}.name h1{font-size:1rem;font-weight:500;color:var(--muted)}.name strong{color:var(--fg);display:block;font-size:1.55rem;line-height:1.15;font-weight:650;white-space:nowrap}.name{flex:none;width:26rem;min-height:4.4rem}.name[data-k]{cursor:pointer}.name h1{min-width:0}#why{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.2}.name.warn strong,.name.warn svg{color:var(--queue)}.name.stop strong,.name.stop svg{color:var(--bad)}
+.name{display:flex;align-items:center;gap:.7rem;padding-right:.8rem}.name svg{flex:none;width:2.4rem;height:2.4rem;color:var(--accent)}.name h1{font-size:1rem;font-weight:500;color:var(--muted)}.name strong{color:var(--fg);display:block;font-size:1.55rem;line-height:1.15;font-weight:650;white-space:nowrap}.name{flex:none;width:26rem;min-height:4.4rem}.name[data-k]{cursor:pointer}.name h1{min-width:0}#why{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.2}.name.warn strong,.name.warn svg{color:var(--queue)}.name.stop strong,.name.stop svg{color:var(--bad)}
 .num{flex:1;display:flex;align-items:center;gap:.8rem;background:var(--card);border:1px solid var(--line);border-radius:.5rem;padding:.35rem 1rem;color:var(--muted);min-width:0;cursor:default;text-align:left}
 .num b{font:650 2.5rem/1 system-ui;color:var(--faint)}.num span{font-size:1.08rem;line-height:1.2}
 .num.on{color:var(--fg);border-color:var(--c)}.num.on b{color:var(--c)}
