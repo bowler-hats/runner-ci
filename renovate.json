@@ -34,18 +34,5 @@
       ],
       "automerge": false
     }
-  ],
-  "customManagers": [
-    {
-      "customType": "regex",
-      "description": "CI Trivy: image pinned by version and digest in a workflow variable.",
-      "managerFilePatterns": [
-        "/^\\.github/workflows/[^/]+\\.ya?ml$/"
-      ],
-      "matchStrings": [
-        "TRIVY_IMAGE: (?<depName>aquasec/trivy):(?<currentValue>[0-9.]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
-      ],
-      "datasourceTemplate": "docker"
-    }
   ]
 }
