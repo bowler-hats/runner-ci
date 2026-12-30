@@ -412,16 +412,16 @@ test('workflows: the required checks exist (organization ruleset: check)', () =>
   assert.doesNotMatch(read('.github/workflows/ci.yml').split('\njobs:\n')[0], /paths(-ignore)?:/, 'no path filter on the workflow');
 });
 
-test('renovate: only npm and pip-compile updates may merge by themselves, over the shared preset', () => {
-  // An update of an action, of Trivy or of a test image reaches the jobs that build, publish or write the deploy branch.
-  // A delivered npm or pip-compile update is held back by the version check: Renovate cannot write the release commit.
+test('renovate: never merges an update by itself, over the shared preset', () => {
   const r = JSON.parse(read('renovate.json'));
   assert.ok(r.extends.includes('github>bowler-hats/.github:renovate-config'), 'extends the shared preset');
+  assert.equal(r.vulnerabilityAlerts?.automerge, false, 'security updates never merge by themselves');
   const last = r.packageRules.at(-1);
   assert.equal(last.automerge, false, 'the last rule (applied after the preset) turns automerge off');
-  assert.deepEqual(Object.keys(last).filter((k) => k.startsWith('match')), ['matchManagers'], 'that rule matches on managers only');
-  assert.deepEqual(last.matchManagers, ['!npm', '!pip-compile'], 'every manager but these two');
-  assert.doesNotMatch(read('renovate.json'), /"automerge":\s*true/, 'nothing here turns automerge on');
+  assert.deepEqual(Object.keys(last).filter((k) => k.startsWith('match')), ['matchUpdateTypes'], 'that rule matches on update types only');
+  for (const t of ['major', 'minor', 'patch', 'pin', 'pinDigest', 'digest', 'lockFileMaintenance', 'rollback', 'bump', 'replacement'])
+    assert.ok(last.matchUpdateTypes.includes(t), `update type ${t} covered`);
+  assert.ok(!r.packageRules.some((x) => x.automerge === true) && r.automerge !== true, 'nothing here turns automerge on');
 });
 
 test('workflows: the capability detector and the repository-code patterns catch known forms', () => {

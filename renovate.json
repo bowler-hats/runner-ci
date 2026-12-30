@@ -3,6 +3,9 @@
   "extends": [
     "github>bowler-hats/.github:renovate-config"
   ],
+  "vulnerabilityAlerts": {
+    "automerge": false
+  },
   "packageRules": [
     {
       "description": "The runner image keeps the .NET base of the official runner image (its images/Dockerfile): a major of runtime-deps is created from the dashboard only, when the official image moves to it. It waits there as renovate/major-dotnet-runtime.",
@@ -16,10 +19,18 @@
       "dependencyDashboardApproval": true
     },
     {
-      "description": "Never merged by themselves here, whatever the shared preset says: the actions, Trivy and the test images run in the jobs that build, publish or write the deploy branch, which the hosts follow. What is left (the npm package of the guide's page, the Python tools of the checks) runs in jobs that hand nothing to the images.",
-      "matchManagers": [
-        "!npm",
-        "!pip-compile"
+      "description": "Never an automatic merge here, whatever the shared preset merges by itself (non-major groups, npm lock file maintenance): every update of this repository is reviewed, then merged by hand together with a repository version (changie fragment, tools/pret.sh).",
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest",
+        "lockFileMaintenance",
+        "rollback",
+        "bump",
+        "replacement"
       ],
       "automerge": false
     }
