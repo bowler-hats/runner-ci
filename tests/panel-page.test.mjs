@@ -161,6 +161,12 @@ test('an urgent case comes before what only slows, named by its repository; a si
   assert.match(p.one('#failed').innerHTML, /widget <i>Renovate<\/i>/);
 });
 
+test('the queue says what each job waits for', () => {
+  const p = page(), wait = (id, repo, where) => ({ id, repo, where, wf: 'check', name: 'tests', title: 't', state: 'queue', created: at(), started: null, slot: null, steps: [], pr: null, url: 'https://x' });
+  p.render(state({ jobs: [wait(1, 'widget', 'builder'), wait(2, 'gone', 'github')] }));
+  assert.match(p.one('#queue').innerHTML, /widget<\/b><i> → builder · .*gone<\/b><i> → GitHub · /);
+});
+
 test('projects: a register read wrong is said, and none is ever called finished; a long reason is cut at its first sense', () => {
   const p = page(), base = { repo: 'widget', name: 'widget', done: 5, todo: 0, later: 0, unread: null, owner: [], lots: [], week: 1 }, plans = () => p.one('#plans').innerHTML;
   p.render(state({ projects: [{ ...base, unread: 'forme non reconnue' }] }));

@@ -136,6 +136,12 @@ test('machines: one that leaves keeps its place empty, the others do not move; a
   assert.equal(m.state().expected.runners, 4, 'one more that stays is counted');
 });
 
+test('a register whose archive cannot be read is said, today and in what it closed in a week', async () => {
+  const projectOf = async (f) => { const w = world(); w.before = { 'dev/AVANCEMENT.md': REGISTER, 'dev/AVANCEMENT-clos.md': '' }; f(w); const r = make(w); await r.round(); return r.state().projects.map((p) => [p.unread, p.week]); };
+  assert.deepEqual(await projectOf((w) => { delete w.files['widget/dev/AVANCEMENT-clos.md']; }), [['archive non trouvée', null]]);
+  assert.deepEqual(await projectOf((w) => { w.before['dev/AVANCEMENT.md'] = '# Other form'; }), [[null, null]]);
+});
+
 test('a round: jobs, signatures, versions, breakdowns, report, topics and projects', async () => {
   const w = world(), r = make(w);
   w.before = { 'dev/AVANCEMENT.md': REGISTER.replace('fait v1.0.0 |\n## B', 'à faire |\n## B'), 'dev/AVANCEMENT-clos.md': '' };
