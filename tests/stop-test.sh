@@ -8,7 +8,7 @@
 #  C. the end by itself: the runner's diagnostic log reaches Docker's only when no job ran, root's environment never does,
 #     and nothing a job leaves behind keeps the container alive;
 #  D. the way back: the image in service still starts and stops under this compose;
-#  E. a new version, played by compose on the real file: the job ends before the runner, then the proxy, are replaced.
+#  E. a new version, played by compose on the real files of the runners and of the builder: the job ends before the runner, then the proxy, are replaced.
 # Usage: tests/stop-test.sh   (IMAGE_RUNNER=<image> to test an already built image, otherwise images/runner is built here)
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

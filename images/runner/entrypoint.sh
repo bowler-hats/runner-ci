@@ -102,7 +102,7 @@ unregister() {
 # Does this runner have a job? Its worker process says so; before it exists, or for a virtual machine, whose processes are not
 # visible from here, GitHub does: it shows the runner busy, or refuses to remove it (422, on which GitHub's own controller of
 # runners relies too: actions-runner-controller, runner_graceful_stop.go). Removed: no job can reach it any more.
-# GitHub silent: no job for a runner without a worker; perhaps one for a virtual machine, which cannot be seen (unsure: asked again).
+# GitHub silent (or refusing the token): no job for a runner without a worker; perhaps one for a virtual machine, which cannot be seen (unsure: asked again).
 unsure=""
 has_job() {
   unsure=""
