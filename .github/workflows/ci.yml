@@ -140,8 +140,9 @@ jobs:
         run: echo "refresh=$(date -u -d '-5 hours' +%F)" >> "$GITHUB_OUTPUT" # day starting at 05:00 UTC
       - if: steps.v.outputs.build == 'yes'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # Build cache (GitHub Actions cache, scoped by branch): a pull request reads what main wrote and can only write in its
-      # own scope, so neither a fork nor an unmerged branch can poison the cache that main reads; main writes it on export.
+      # Build cache (GitHub Actions cache, scoped by branch), for pull requests and runs by hand: they read what main wrote
+      # and can only write in their own scope. The images to publish are built without it (about two minutes more);
+      # main writes it on export.
       - name: Build the runner
         if: steps.v.outputs.build == 'yes'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -150,7 +151,7 @@ jobs:
           load: true
           tags: runner-ci-runner:test
           build-args: REFRESH=${{ steps.day.outputs.refresh }}
-          cache-from: type=gha,scope=runner
+          cache-from: ${{ steps.v.outputs.publish != 'yes' && 'type=gha,scope=runner' || '' }}
       - name: Build the proxy
         if: steps.v.outputs.build == 'yes'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -158,7 +159,7 @@ jobs:
           context: images/egress
           load: true
           tags: runner-ci-egress:test
-          cache-from: type=gha,scope=egress
+          cache-from: ${{ steps.v.outputs.publish != 'yes' && 'type=gha,scope=egress' || '' }}
       - name: Build the clock
         if: steps.v.outputs.build == 'yes'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -166,7 +167,7 @@ jobs:
           context: images/clock
           load: true
           tags: runner-ci-clock:test
-          cache-from: type=gha,scope=clock
+          cache-from: ${{ steps.v.outputs.publish != 'yes' && 'type=gha,scope=clock' || '' }}
       - name: Build the backup
         if: steps.v.outputs.build == 'yes'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -175,7 +176,7 @@ jobs:
           file: images/backup/Dockerfile
           load: true
           tags: runner-ci-backup:test
-          cache-from: type=gha,scope=backup
+          cache-from: ${{ steps.v.outputs.publish != 'yes' && 'type=gha,scope=backup' || '' }}
       # No Actions cache: REFRESH rebuilds everything each day anyway, and its layers would push the other images' out.
       - name: Build the builder
         if: steps.v.outputs.build == 'yes'
@@ -230,7 +231,7 @@ jobs:
         run: |
           tools/vm-image.sh runner-ci-builder:test runner-ci-builder-vm:test
           tools/trivy.sh runner-ci-runner:test runner-ci-egress:test runner-ci-clock:test runner-ci-backup:test runner-ci-builder:test runner-ci-builder-vm:test
-      # Exported from this job's builder, which reuses the layers just tested (build cache; REFRESH, the day starting at
+      # Exported from this job's builder, which reuses the layers just tested (its own cache; REFRESH, the day starting at
       # 05:00 UTC, rebuilds from scratch every day), with SBOM and provenance: the archives hold the exact manifests and
       # digests that publish pushes as is. Also on pull requests, so that the export, the rendering and the check below run
       # before a merge; only main writes the cache and hands the archives over.
@@ -242,7 +243,7 @@ jobs:
           context: images/runner
           outputs: type=oci,dest=${{ runner.temp }}/release/runner-ci.tar
           build-args: REFRESH=${{ steps.day.outputs.refresh }}
-          cache-from: type=gha,scope=runner
+          cache-from: ${{ steps.v.outputs.publish != 'yes' && 'type=gha,scope=runner' || '' }}
           cache-to: ${{ steps.v.outputs.publish == 'yes' && 'type=gha,scope=runner,mode=max,ignore-error=true' || '' }}
           provenance: mode=max
           sbom: true
@@ -253,7 +254,7 @@ jobs:
         with:
           context: images/egress
           outputs: type=oci,dest=${{ runner.temp }}/release/runner-ci-egress.tar
-          cache-from: type=gha,scope=egress
+          cache-from: ${{ steps.v.outputs.publish != 'yes' && 'type=gha,scope=egress' || '' }}
           cache-to: ${{ steps.v.outputs.publish == 'yes' && 'type=gha,scope=egress,mode=max,ignore-error=true' || '' }}
           provenance: mode=max
           sbom: true
@@ -264,7 +265,7 @@ jobs:
         with:
           context: images/clock
           outputs: type=oci,dest=${{ runner.temp }}/release/runner-ci-clock.tar
-          cache-from: type=gha,scope=clock
+          cache-from: ${{ steps.v.outputs.publish != 'yes' && 'type=gha,scope=clock' || '' }}
           cache-to: ${{ steps.v.outputs.publish == 'yes' && 'type=gha,scope=clock,mode=max,ignore-error=true' || '' }}
           provenance: mode=max
           sbom: true
@@ -276,7 +277,7 @@ jobs:
           context: images
           file: images/backup/Dockerfile
           outputs: type=oci,dest=${{ runner.temp }}/release/runner-ci-backup.tar
-          cache-from: type=gha,scope=backup
+          cache-from: ${{ steps.v.outputs.publish != 'yes' && 'type=gha,scope=backup' || '' }}
           cache-to: ${{ steps.v.outputs.publish == 'yes' && 'type=gha,scope=backup,mode=max,ignore-error=true' || '' }}
           provenance: mode=max
           sbom: true
@@ -352,7 +353,7 @@ jobs:
     # Pushes what images built and tested, as is: no checkout, no build, no script of the repository; pinned actions and
     # inline commands only.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.images.outputs.publish == 'yes'
-    needs: [checks, images]
+    needs: [checks, images, common] # nothing is published while a check still runs
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     concurrency: publish
@@ -449,6 +450,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      artifact: ${{ steps.files.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -461,7 +464,8 @@ jobs:
           set -euo pipefail
           gh release download "v$V" --repo "$GITHUB_REPOSITORY" --dir release --pattern docker-compose.yml --pattern env.example --pattern clock-docker-compose.yml --pattern clock-env.example --pattern backup-docker-compose.yml --pattern backup-env.example --pattern builder-docker-compose.yml --pattern builder-env.example
           tools/deploy-files.sh release "$V" deploy-files
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deploy-files
           path: deploy-files/
@@ -494,7 +498,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: deploy-files
+          artifact-ids: ${{ needs.deploy-files.outputs.artifact || 'none' }} # the very artifact that deploy-files uploaded
           path: deploy-files
       - name: Deploy branch followed by Dockhand
         env:
