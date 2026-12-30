@@ -412,10 +412,15 @@ test('workflows: the required checks exist (organization ruleset: check)', () =>
   assert.doesNotMatch(read('.github/workflows/ci.yml').split('\njobs:\n')[0], /paths(-ignore)?:/, 'no path filter on the workflow');
 });
 
-test('renovate: extends the shared preset and turns no merge on by itself', () => {
-  // What holds a delivered update back is the version check that `check` needs: Renovate cannot write the release commit.
+test('renovate: only npm and pip-compile updates may merge by themselves, over the shared preset', () => {
+  // An update of an action, of Trivy or of a test image reaches the jobs that build, publish or write the deploy branch.
+  // A delivered npm or pip-compile update is held back by the version check: Renovate cannot write the release commit.
   const r = JSON.parse(read('renovate.json'));
   assert.ok(r.extends.includes('github>bowler-hats/.github:renovate-config'), 'extends the shared preset');
+  const last = r.packageRules.at(-1);
+  assert.equal(last.automerge, false, 'the last rule (applied after the preset) turns automerge off');
+  assert.deepEqual(Object.keys(last).filter((k) => k.startsWith('match')), ['matchManagers'], 'that rule matches on managers only');
+  assert.deepEqual(last.matchManagers, ['!npm', '!pip-compile'], 'every manager but these two');
   assert.doesNotMatch(read('renovate.json'), /"automerge":\s*true/, 'nothing here turns automerge on');
 });
 

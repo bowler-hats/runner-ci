@@ -14,6 +14,14 @@
       ],
       "groupName": "dotnet runtime",
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Never merged by themselves here, whatever the shared preset says: the actions, Trivy and the test images run in the jobs that build, publish or write the deploy branch, which the hosts follow. What is left (the npm package of the guide's page, the Python tools of the checks) runs in jobs that hand nothing to the images.",
+      "matchManagers": [
+        "!npm",
+        "!pip-compile"
+      ],
+      "automerge": false
     }
   ],
   "customManagers": [
