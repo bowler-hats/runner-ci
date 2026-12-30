@@ -163,8 +163,11 @@ test('an urgent case comes before what only slows, named by its repository; a si
 
 test('the queue says what each job waits for', () => {
   const p = page(), wait = (id, repo, where) => ({ id, repo, where, wf: 'check', name: 'tests', title: 't', state: 'queue', created: at(), started: null, slot: null, steps: [], pr: null, url: 'https://x' });
-  p.render(state({ jobs: [wait(1, 'widget', 'builder'), wait(2, 'gone', 'github')] }));
-  assert.match(p.one('#queue').innerHTML, /widget<\/b><i> → builder · .*gone<\/b><i> → GitHub · /);
+  const queue = (...jobs) => { p.render(state({ jobs })); return p.one('#queue').innerHTML; };
+  assert.match(queue(wait(1, 'widget', 'builder'), wait(2, 'gone', 'github')), /data-k="job:1".*widget<\/b><i> → builder · <span data-since="\d.*gone<\/b><i> → GitHub · /);
+  assert.match(queue(wait(1, 'widget', 'runner'), wait(2, 'widget', 'runner')), /^<button data-k="queue:"[^>]*><b>widget<\/b><i> × 2 → runner · /);
+  assert.match(queue(...['a', 'b', 'c', 'd'].map((r, i) => wait(i, r, 'runner'))), /<b>b<\/b>.*data-k="queue:"><i>\+ 2<\/i><\/button>$/);
+  assert.match(p.run('detail("queue:", false)'), /<span>d · /);
 });
 
 test('projects: a register read wrong is said, and none is ever called finished; a long reason is cut at its first sense', () => {

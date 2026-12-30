@@ -43,10 +43,13 @@ const slots = (l, n) => [...l, ...Array(Math.max(0, n - l.length)).fill(null)];
 const cache = {};
 const put = (id, html) => { if (cache[id] !== html) { $(id).innerHTML = html; cache[id] = html; } };
 
-// A long queue: one chip per repository, the last ones behind a chip that opens the whole list.
+// The queue, one form whatever its length: a chip per repository and machine it waits for, since its oldest job; past two,
+// a last chip counts the others. A chip of several jobs opens the whole list. Only the name of a repository may shorten.
 function chips(wait) {
-  const names = [...new Set(wait.map((j) => j.repo))], shown = names.length > 4 ? names.slice(0, 3) : names;
-  return shown.map((n) => `<button data-k="repo:${esc(n)}" data-repo="${esc(n)}">${esc(n)}${wait.filter((j) => j.repo === n).length > 1 ? ` × ${wait.filter((j) => j.repo === n).length}` : ""}</button>`).join("") + (shown.length < names.length ? `<button data-k="queue:">+ ${names.length - shown.length} dépôts</button>` : "");
+  const groups = new Map();
+  for (const j of [...wait].sort((a, b) => ms(a.created) - ms(b.created))) { const k = `${j.repo} ${where(j)}`; groups.set(k, [...groups.get(k) ?? [], j]); }
+  const all = [...groups.values()], shown = all.slice(0, 2), rest = wait.length - shown.flat().length;
+  return shown.map((l) => `<button data-k="${l.length > 1 ? "queue:" : `job:${l[0].id}`}" data-repo="${esc(l[0].repo)}"><b>${esc(l[0].repo)}</b><i>${l.length > 1 ? ` × ${l.length}` : ""} → ${where(l[0]) === "github" ? "GitHub" : where(l[0])} · <span data-since="${esc(l[0].created)}"></span></i></button>`).join("") + (rest ? `<button data-k="queue:"><i>+ ${rest}</i></button>` : "");
 }
 
 // What is wrong, worst first: what the server found, a stopped service, a missing machine, a job that waits too long.
@@ -101,7 +104,7 @@ function render(state) {
   const quiet = (r) => !color(r.name) && !r.prs.length && !r.unread, fold = S.repos.length > ROWS ? S.repos.filter(quiet) : [];
   put("#count", `${S.repos.length} dont ${new Set(run.map((j) => j.repo)).size} au travail`);
   put("#repos", S.repos.filter((r) => !fold.includes(r)).map((r) => { const c = color(r.name), n = r.prs.length; return `<button class="repo ${c ? "active" : quiet(r) ? "quiet" : ""}" style="--c:var(--${c || "line"})" data-k="repo:${esc(r.name)}" data-repo="${esc(r.name)}">${r.private ? LOCK : "<span></span>"}<span class="n">${esc(r.name)}</span><span class="p">${r.unread ? "non lu" : n ? `${n} PR` : ""}</span></button>`; }).join("") + (fold.length ? `<button class="repo quiet" data-k="quiet:"><span></span><span class="n">+ ${many(fold.length, "dépôt")} au repos</span><span></span></button>` : ""));
-  put("#queue", wait.length > 2 ? chips(wait) : wait.length ? wait.map((j) => `<button data-k="job:${j.id}" data-repo="${esc(j.repo)}"><b>${esc(j.repo)}</b><i> → ${where(j) === "github" ? "GitHub" : where(j)} · <span data-since="${esc(j.created)}"></span></i></button>`).join("") : "<em>vide</em>");
+  put("#queue", chips(wait) || "<em>vide</em>");
   const at = (list, id) => run.find((j) => j.slot === id && list.includes(id));
   const busy = (l) => l.filter((id) => id && at(l, id)).length;
   const none = `<p class="empty">${S.machines.unread ? "état inconnu : liste illisible" : "aucune machine vue en ligne"}</p>`;
