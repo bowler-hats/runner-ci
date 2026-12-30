@@ -11,7 +11,8 @@
 #   and backup start tests, a virtual machine of the builder doing Docker work (these runners have KVM), Trivy (fails on a critical
 #   vulnerability with a fix); on main, when the version CHANGELOG.md opens on (written by changie) has no tag yet, also
 #   exports the images with SBOM and provenance (artifact `release`) and renders the release files (the four composes and
-#   .env.example files pinned by version and digest: artifact `assets`);
+#   .env.example files pinned by version and digest, an unchanged image at the deployed one (tools/keep-images.mjs):
+#   artifact `assets`);
 # - publish (main, new version): pushes the exported images to GHCR as built (digests checked), GitHub attestation;
 # - release (main, new version): the organization's shared version workflow tags the version and publishes its immutable
 #   GitHub release, notes from .changes/, with the rendered files attached;
@@ -325,14 +326,22 @@ jobs:
           same "$DIR/runner-ci-clock.tar" runner-ci-clock:test "$DIGEST_CLOCK"
           same "$DIR/runner-ci-backup.tar" runner-ci-backup:test "$DIGEST_BACKUP"
           same "$DIR/runner-ci-builder.tar" runner-ci-builder:test "$DIGEST_BUILDER"
+      # An image whose files did not change since the deployed version stays pinned as it is, so that its containers are not
+      # recreated and the jobs they run not cut (conditions in the script; a doubt means the new image, never a failure).
+      - name: Images kept from the deployed version
+        id: keep
+        if: steps.v.outputs.build == 'yes'
+        run: |
+          set -euo pipefail
+          node tools/keep-images.mjs | tee -a "$GITHUB_OUTPUT"
       - name: Release files (composes and env.example files pinned by version and digest)
         if: steps.v.outputs.build == 'yes'
         env:
-          DIGEST_RUNNER: ${{ steps.runner.outputs.digest }}
-          DIGEST_EGRESS: ${{ steps.egress.outputs.digest }}
-          DIGEST_CLOCK: ${{ steps.clock.outputs.digest }}
-          DIGEST_BACKUP: ${{ steps.backup.outputs.digest }}
-          DIGEST_BUILDER: ${{ steps.builder.outputs.digest }}
+          DIGEST_RUNNER: ${{ steps.keep.outputs.runner || steps.runner.outputs.digest }}
+          DIGEST_EGRESS: ${{ steps.keep.outputs.egress || steps.egress.outputs.digest }}
+          DIGEST_CLOCK: ${{ steps.keep.outputs.clock || steps.clock.outputs.digest }}
+          DIGEST_BACKUP: ${{ steps.keep.outputs.backup || steps.backup.outputs.digest }}
+          DIGEST_BUILDER: ${{ steps.keep.outputs.builder || steps.builder.outputs.digest }}
           OUT: ${{ runner.temp }}/assets
         run: |
           set -euo pipefail
@@ -647,19 +656,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The images its composes pin, which run: some may come from an earlier version (tools/keep-images.mjs).
       - name: Trivy on the images of the latest published version
+        id: pinned
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           v=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          docker pull -q "ghcr.io/bowler-hats/runner-ci:${v#v}"
-          docker pull -q "ghcr.io/bowler-hats/runner-ci-egress:${v#v}"
-          docker pull -q "ghcr.io/bowler-hats/runner-ci-clock:${v#v}"
-          docker pull -q "ghcr.io/bowler-hats/runner-ci-backup:${v#v}"
-          docker pull -q "ghcr.io/bowler-hats/runner-ci-builder:${v#v}"
-          tools/vm-image.sh "ghcr.io/bowler-hats/runner-ci-builder:${v#v}" runner-ci-builder-vm:scan
-          TRIVY_SARIF=trivy-sarif tools/trivy.sh "ghcr.io/bowler-hats/runner-ci:${v#v}" "ghcr.io/bowler-hats/runner-ci-egress:${v#v}" "ghcr.io/bowler-hats/runner-ci-clock:${v#v}" "ghcr.io/bowler-hats/runner-ci-backup:${v#v}" "ghcr.io/bowler-hats/runner-ci-builder:${v#v}" runner-ci-builder-vm:scan
+          gh release download "$v" --repo "$GITHUB_REPOSITORY" --dir release --pattern '*docker-compose.yml'
+          mapfile -t refs < <(grep -ohE 'ghcr\.io/bowler-hats/runner-ci[a-z-]*:[0-9.]+@sha256:[0-9a-f]{64}' release/*.yml | sort -u)
+          printf '%s\n' "$v pins:" "${refs[@]}"
+          [ "${#refs[@]}" = 5 ] || { echo "${#refs[@]} images pinned instead of 5"; exit 1; }
+          runner=$(printf '%s\n' "${refs[@]}" | grep '/runner-ci:'); builder=$(printf '%s\n' "${refs[@]}" | grep '/runner-ci-builder:')
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
+          for r in "${refs[@]}"; do docker pull -q "$r"; done
+          tools/vm-image.sh "$builder" runner-ci-builder-vm:scan
+          TRIVY_SARIF=trivy-sarif tools/trivy.sh "${refs[@]}" runner-ci-builder-vm:scan
       # The findings go to the Security tab by the next job, which holds the right to write them and runs no file of the repository.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
@@ -673,13 +686,12 @@ jobs:
         if: ${{ !cancelled() }}
         # Catches a change of ubuntu-latest (fonts, Chrome) between pull requests.
         env:
-          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.pinned.outputs.runner }}
           FONT_REFERENCE: ${{ needs.fonts-reference.outputs.widths }}
         run: |
           set -euo pipefail
-          v=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          got=$(tools/font-widths.sh "ghcr.io/bowler-hats/runner-ci:${v#v}" || echo none)
-          echo "reference: $FONT_REFERENCE"; echo "image $v: $got"
+          got=$(tools/font-widths.sh "${IMAGE:?no published image found by the step above}" || echo none)
+          echo "reference: $FONT_REFERENCE"; echo "$IMAGE: $got"
           [ -n "$FONT_REFERENCE" ] && [ "${got% chrome=*}" = "${FONT_REFERENCE% chrome=*}" ]
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: ${{ !cancelled() }}

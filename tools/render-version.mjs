@@ -7,6 +7,7 @@
 // exported (digests known), before they are pushed; the rendered files are attached to the GitHub release (immutable).
 // The files of the other three are written with their folder as a prefix, such as clock-docker-compose.yml and clock-env.example
 // (a release has flat files).
+// An image kept from an earlier version (tools/keep-images.mjs) is given as <version>@<digest> and pinned as such.
 // Usage: node tools/render-version.mjs <output folder> <runner digest> <egress digest> <clock digest> <backup digest> <builder digest>
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +32,7 @@ export const PINNED_FILES = [
   { source: 'builder/docker-compose.yml', asset: 'builder-docker-compose.yml', images: ['egress', 'builder'] },
   { source: 'builder/.env.example', asset: 'builder-env.example', images: ['builder', 'egress'] },
 ];
-const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const DIGEST = /^(?:\d+\.\d+\.\d+@)?sha256:[0-9a-f]{64}$/;
 
 export const SOURCE_TAG = 'unreleased';
 
@@ -42,7 +43,8 @@ export function version(changelog = readFileSync(join(root, 'CHANGELOG.md'), 'ut
   return v;
 }
 
-// Replaces each "<image>:unreleased" of the sources with "<image>:<version>@<digest>". A digest is required for every image
+// Replaces each "<image>:unreleased" of the sources with "<image>:<version>@<digest>"; a digest given as
+// "<version>@<digest>" (an image kept from an earlier version) brings its own version. A digest is required for every image
 // the text names, and refused when given and malformed; an image the text does not name needs none.
 export function render(text, v, digests) {
   let n = 0;
@@ -53,7 +55,7 @@ export function render(text, v, digests) {
     pattern.lastIndex = 0;
     text = text.replace(pattern, () => {
       n++;
-      return `${image}:${v}@${e}`;
+      return `${image}:${e.includes('@') ? e : `${v}@${e}`}`;
     });
   }
   return { text, n };
@@ -71,6 +73,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const { text, n } = render(readFileSync(join(root, source), 'utf8'), v, { runner, egress, clock, backup, builder });
     if (n !== images.length) throw new Error(`${source}: ${n} image(s) tagged ${SOURCE_TAG} instead of ${images.length}`);
     writeFileSync(join(out, asset), text);
-    console.log(`${source}: ${n} image(s) pinned by ${v} and digest, written as ${asset}`);
+    console.log(`${source}: ${n} image(s) pinned by version (${v}, or the one it is kept from) and digest, written as ${asset}`);
   }
 }
