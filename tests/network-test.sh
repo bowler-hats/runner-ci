@@ -12,7 +12,7 @@ if [ -z "${IMAGE_EGRESS:-}" ]; then
   docker build -q -t runner-ci-egress:test images/egress >/dev/null || { echo "proxy image not built"; exit 2; }
   export IMAGE_EGRESS=runner-ci-egress:test
 fi
-C=(docker compose -p test-network --env-file .env.example -f docker-compose.yml -f tests/network-test.yml)
+C=(docker compose -p test-network --env-file .env.example -f docker-compose.yml -f tests/compose-network-test.yml)
 "${C[@]}" up -d egress repo-1 lan neighbor >/dev/null 2>&1 || { echo "test stack not started"; exit 2; }
 trap '"${C[@]}" down -v >/dev/null 2>&1; kill "$srv" 2>/dev/null' EXIT
 python3 -m http.server 8099 --bind 0.0.0.0 >/dev/null 2>&1 & srv=$!
