@@ -1,0 +1,10 @@
+# Overlay of stop-test.sh: the real repo-1 service (image, entrypoint, permissions, limits, stop_grace_period), whose curl
+# is played by stop-curl.sh, without the proxy nor automatic restart.
+services:
+  repo-1:
+    image: runner-ci-test:stop
+    restart: "no"
+    volumes:
+      - ./tests/stop-curl.sh:/usr/local/bin/curl:ro
+      - ./tests/stop-listener.sh:${STOP_LISTENER_AT:-/opt/stop-listener.sh}:ro   # in place of the real listener when the test says so
+      - ${STOP_WORK:?folder shared with the test}:/work

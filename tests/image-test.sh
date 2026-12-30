@@ -29,8 +29,7 @@ verdict "runner (Runner.Listener, run.sh)" yes "$(in_image 'test -x /opt/runner-
 verdict "job-started hook executable, refuses a public repository" yes "$(in_image 'test -x /usr/local/bin/job-started.sh && echo "{\"repository\":{\"private\":false}}" > /tmp/e.json && { out=$(RUNNER_CI_HOOK=1 GITHUB_EVENT_PATH=/tmp/e.json /usr/local/bin/job-started.sh); test $? -ne 0; } && grep -q "public repository" <<<"$out"')"
 verdict "job-started hook owned by root, mode 755 (the job user cannot change it)" "0 755" "$(docker run --rm --network none --entrypoint stat "$image" -c '%u %a' /usr/local/bin/job-started.sh 2>/dev/null)"
 verdict "bundled Node binaries run (Node 24 or newer)" yes "$(in_image 'for n in /opt/runner-image/externals/node[0-9]*/bin/node; do v=$("$n" --version) && m=${v#v} && [ "${m%%.*}" -ge 24 ] || exit 1; done')"
-# The .NET runner itself starts on this base (as the job user), and is the version the Dockerfile copies (it prints its
-# version, then a log line).
+# The .NET runner itself starts on this base (as the job user), and is the version the Dockerfile copies.
 want=$(sed -n 's/^FROM ghcr\.io\/actions\/actions-runner:\([0-9.]*\)@.*/\1/p' images/runner/Dockerfile)
 got=$(docker run --rm --network none --user 1001 --entrypoint /opt/runner-image/bin/Runner.Listener "$image" --version 2>/dev/null | tr -d '\r' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
 verdict "Runner.Listener --version runs (${want:-?})" "${want:-?}" "${got:-none}"

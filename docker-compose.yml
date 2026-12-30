@@ -47,7 +47,7 @@ x-runner: &runner
   cpus: ${CPU_MAX:-3}
   shm_size: 1g                        # Chrome (64 MB by default: crashes)
   depends_on: [egress]
-  logging: *logging                   # the runner prints its whole diagnostic log (ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT)
+  logging: *logging
 
 services:
   egress:                             # egress proxy of the runners: public Internet only (images/egress/squid.conf)

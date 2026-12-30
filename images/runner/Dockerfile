@@ -22,7 +22,6 @@ FROM mcr.microsoft.com/dotnet/runtime-deps:8.0-noble@sha256:7745316518f2abec3e13
 
 ARG DEBIAN_FRONTEND=noninteractive
 ENV RUNNER_MANUALLY_TRAP_SIG=1 \
-    ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=1 \
     ImageOS=ubuntu24
 # The browser of the checks that launch Chrome (the served repositories read CHROME before channel "chrome").
 ENV CHROME=/usr/lib/chromium/chromium

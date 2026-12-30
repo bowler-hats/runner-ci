@@ -117,6 +117,27 @@ echo "$old_version" | sed 's/^/    /'
 verdict "end-of-life passed, no job: stop announced" yes "$(yes_no grep -q 'past its end-of-life date' <<<"$old_version")"
 verdict "end-of-life passed, no job: runner killed" yes "$(yes_no grep -qx 'main exit 137' <<<"$old_version")"
 verdict "end-of-life passed, no job: registration removed" yes "$(yes_no grep -qx 'unregister 7' <<<"$old_version")"
+# Runner whose process lives but that GitHub shows offline while it waits for a job (stand-in answers): stopped at the second
+# check in a row, and removed; no conclusion from a single check, nor when GitHub does not answer in between.
+offline() { # ANSWERS (one per check, the last one repeated): prints the number of checks made and what happened
+  docker exec test-token-job bash -c '
+  eval "$(sed -n "/^as_runner()/,/; }\$/p" /usr/local/bin/entrypoint.sh)"
+  eval "$(grep "^kill_runner_user()" /usr/local/bin/entrypoint.sh)"
+  eval "$(sed -n "/^watch_job()/,/^}/p" /usr/local/bin/entrypoint.sh)"
+  rm -f /tmp/api-calls /tmp/checks; answers=($1)
+  api() { local n; n=$(cat /tmp/checks 2>/dev/null || echo 0); echo $(( n + 1 )) > /tmp/checks; [ "${answers[n]:=online}" != none ] && echo "${answers[n]}"; }
+  api_status() { echo 000; }; eol_state() { echo none; }; unregister() { echo "unregister $1" >> /tmp/api-calls; }
+  base=/repos/test/test runner_id=7 version=2.0.0
+  as_runner sleep 9 & main=$!
+  watch_job "$main" 3600 1 1 2>&1
+  wait "$main"; echo "main exit $?"; cat /tmp/api-calls 2>/dev/null; echo "checks $(cat /tmp/checks)"' _ "$1" 2>&1
+}
+gone=$(offline "online offline offline"); echo "$gone" | sed 's/^/    /'
+verdict "offline twice in a row, no job: stop announced" yes "$(yes_no grep -q 'Runner offline on GitHub' <<<"$gone")"
+verdict "offline twice in a row, no job: registration removed" yes "$(yes_no grep -qx 'unregister 7' <<<"$gone")"
+verdict "offline twice in a row, no job: at the second check" "checks 3" "$(grep '^checks' <<<"$gone")"
+kept=$(offline "offline online offline none offline"); echo "$kept" | sed 's/^/    /'
+verdict "offline once at a time, or GitHub silent: runner kept" yes "$(yes_no grep -qx 'main exit 0' <<<"$kept")"
 # Runners left offline by stopped containers (stand-in list): only the offline, idle runners of this stack are picked.
 leftover=$(docker exec test-token-job bash -c '
   eval "$(sed -n "/^offline_leftovers()/,/^}/p" /usr/local/bin/entrypoint.sh)"
