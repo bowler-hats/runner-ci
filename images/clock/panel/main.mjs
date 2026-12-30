@@ -7,7 +7,7 @@ import { loadApp } from '../app.mjs';
 import { readConfig } from './config.mjs';
 import { createAuth, loadSalt } from './auth.mjs';
 import { createMachines } from './machines.mjs';
-import { createReader, IDLE } from './reader.mjs';
+import { createReader, roundSleep, IDLE } from './reader.mjs';
 import { createPanelServer } from './server.mjs';
 
 const log = createLogger();
@@ -24,12 +24,7 @@ try { kept = JSON.parse(readFileSync(file(), 'utf8')); } catch { /* first start,
 const stop = new AbortController();
 let wake = () => {};
 const pause = (ms) => new Promise((resolve) => { const t = setTimeout(resolve, ms); wake = () => { clearTimeout(t); resolve(); }; });
-// The board does not hold a round for a limit of GitHub: the round ends there and the next one comes when GitHub says.
-const sleep = async (ms) => {
-  if (ms > 5000 || stop.signal.aborted) throw Object.assign(new Error('GitHub asks to wait'), { until: Date.now() + ms });
-  await new Promise((resolve) => setTimeout(resolve, ms));
-};
-const client = createClient({ sleep, log, userAgent: 'runner-ci-panel', cacheLimit: 20_000_000 });
+const client = createClient({ sleep: roundSleep(() => stop.signal.aborted), log, userAgent: 'runner-ci-panel', cacheLimit: 20_000_000 });
 const machines = createMachines({ kept: kept.machines });
 let reader = null, stage = app ? 'start' : 'create', state = null, trouble = null, started = Date.now(), saved = '';
 

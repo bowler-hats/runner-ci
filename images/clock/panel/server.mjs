@@ -45,7 +45,7 @@ export function createPanelServer(ctx) {
   let creating = false;
   const send = (res, status, body, type = 'text/html; charset=utf-8', extra = {}) => { res.writeHead(status, { ...HEADERS, 'content-type': type, ...extra }); res.end(body); };
   const baseOf = (req) => hostBase(req.headers.host)?.replace(/^http:/, 'https:') ?? null;
-  const frame = () => { const s = ctx.state(); return s && `data: ${JSON.stringify({ ...s, trouble: ctx.trouble(), now: new Date(ctx.now()).toISOString(), build })}\n\n`; };
+  const frame = () => { const s = ctx.state(); return `data: ${JSON.stringify({ ...s, trouble: ctx.trouble(), now: new Date(ctx.now()).toISOString(), build })}\n\n`; };
 
   async function readBody(req) {
     let body = '';
@@ -82,8 +82,7 @@ export function createPanelServer(ctx) {
     if (screens.size >= SCREENS) return send(res, 503, 'trop d’écrans\n', TEXT);
     res.writeHead(200, { ...HEADERS, 'content-type': 'text/event-stream', 'x-accel-buffering': 'no' });
     res.write('retry: 3000\n\n');
-    const f = frame();
-    if (f) res.write(f);
+    res.write(frame());                  // without a state yet: only why there is none
     screens.add(res);
     res.on('close', () => screens.delete(res));
     res.on('error', () => screens.delete(res));
@@ -117,7 +116,7 @@ export function createPanelServer(ctx) {
   return Object.assign(server, {
     screens: () => screens.size,
     // A screen too slow to take what it is sent is let go: it comes back by itself.
-    publish() { const f = frame(); if (f) for (const s of screens) if (s.writableLength > 8_000_000) s.destroy(); else s.write(f); },
+    publish() { const f = frame(); for (const s of screens) if (s.writableLength > 8_000_000) s.destroy(); else s.write(f); },
     release() { for (const s of screens) s.end(); },
   });
 }

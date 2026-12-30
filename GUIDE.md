@@ -375,7 +375,7 @@ The settings are with the clock's (section 8, Settings). A new password signs ev
 
 ### What the key allows, if it leaks
 
-The key of the panel's App (in the `panel` volume, and nowhere else) lets whoever holds it read what the panel reads: the names of the private repositories, their pull requests, issues and job logs, and the three files above. Nothing can be written with it. To revoke it, delete the App on GitHub (organization settings, GitHub Apps, the panel's App, **Advanced**, **Delete GitHub App**); then, for a new one, stop the stack in Dockhand, delete the `panel` volume (not `data`, which is the clock's), deploy, and create the App again as above.
+The key of the panel's App (in the `panel` volume, and nowhere else) lets whoever holds it read what the panel reads: the names of the private repositories, their pull requests, issues and job logs, and the three files above. Nothing can be written with it. To revoke it, delete the App on GitHub (organization settings, GitHub Apps, the panel's App, **Advanced**, **Delete GitHub App**); then, for a new one, take the stack down in Dockhand (containers removed, not only stopped), delete the `panel` volume (not `data`, which is the clock's), deploy, and create the App again as above.
 
 ## What the stack guarantees, and what it does not
 

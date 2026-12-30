@@ -80,7 +80,7 @@ function render(state) {
   const color = (n) => S.broken.some((b) => b.repo === n) ? (S.broken.find((b) => b.repo === n).stop ? "bad" : "queue") : S.signatures.some((s) => s.repo === n) ? "sign" : run.some((j) => j.repo === n) ? "run" : wait.some((j) => j.repo === n) ? "queue" : "";
   // Every repository of the organization is listed, always at the same place, the quiet ones toned down. Past ROWS they
   // are folded into one line that counts them and opens their list.
-  const quiet = (r) => !color(r.name) && !r.prs.length, fold = S.repos.length > ROWS ? S.repos.filter(quiet) : [];
+  const quiet = (r) => !color(r.name) && !r.prs.length && !r.unread, fold = S.repos.length > ROWS ? S.repos.filter(quiet) : [];
   put("#count", `${S.repos.length} dont ${S.repos.filter((r) => color(r.name)).length} en activité`);
   put("#repos", S.repos.filter((r) => !fold.includes(r)).map((r) => { const c = color(r.name), n = r.prs.length; return `<button class="repo ${c ? "active" : quiet(r) ? "quiet" : ""}" style="--c:var(--${c || "line"})" data-k="repo:${esc(r.name)}" data-repo="${esc(r.name)}">${r.private ? LOCK : "<span></span>"}<span class="n">${esc(r.name)}</span><span class="p">${r.unread ? "non lu" : n ? `${n} PR` : ""}</span></button>`; }).join("") + (fold.length ? `<button class="repo quiet" data-k="quiet:"><span></span><span class="n">+ ${many(fold.length, "dépôt")} au repos</span><span></span></button>` : ""));
   put("#queue", wait.length > 3 ? chips(wait) : wait.length ? wait.map((j) => `<button data-k="job:${j.id}" data-repo="${esc(j.repo)}">${esc(j.repo)} · ${esc(jobOf(j))} · <span data-since="${esc(j.created)}"></span></button>`).join("") : "<em>vide</em>");
@@ -112,8 +112,11 @@ function render(state) {
   tick(); if (tipFor) showTip(tipFor); else wires(null);
 }
 
-// The right column never cuts anything without saying so: what does not fit is counted in a line that opens the whole list.
-// Versions give way first, then failed pull requests, problems, and signatures last.
+// The panel answers but has read nothing since its start: what is on screen stays, with the reason.
+function without(why) { if (S) S.trouble = why; tick(); }
+
+// The right column never cuts anything that waits for someone without saying so: what does not fit is counted in a line that opens the whole list.
+// The last versions, which wait for nobody, give way first, then failed pull requests, problems, and signatures last.
 const MORE = (k) => `<button class="more" data-k="${k}" hidden></button>`;
 function fit() {
   const col = $("#sign").parentElement, over = () => col.scrollHeight > col.clientHeight + 1;
@@ -122,15 +125,15 @@ function fit() {
   zones[0][0].hidden = !zones[0][1].length;
   const cut = ([zone, items, more], floor) => {
     let n = items.length;
-    while (n > floor && over()) { items[--n].hidden = true; if (more) { more.hidden = false; more.textContent = `+ ${many(items.length - n, "autre")}`; } }
+    while (n > floor && over()) { items[--n].hidden = true; if (more) { more.hidden = false; more.textContent = `+ ${many(items.length - n, zone.id === "failed" ? "autre dépôt" : "autre", zone.id === "failed" ? "autres dépôts" : "autres")}`; } }
     if (!n && !more) zone.hidden = true;
   };
   cut(zones[0], 0); cut(zones[1], 1); cut(zones[2], 2); cut(zones[3], 3); cut(zones[1], 0); cut(zones[2], 1); cut(zones[3], 1);
 }
 
 // Second view: where each project stands, read from its register, and what Claude is on, read from the pull requests.
-const SOON = 30, left = (d) => Math.floor((ms(d.at) - now()) / 864e5), day = (t) => new Date(t).toLocaleDateString("fr-FR");
-const when = (d) => (left(d) < -1 ? `expiré depuis ${many(-left(d) - 1, "jour")}` : left(d) < 0 ? "expiré aujourd’hui" : left(d) ? `dans ${many(left(d), "jour")}` : "aujourd’hui");
+const SOON = 30, noon = (t) => new Date(t).setHours(12, 0, 0, 0), left = (d) => Math.round((noon(ms(d.at)) - noon(now())) / 864e5), day = (t) => new Date(t).toLocaleDateString("fr-FR");
+const when = (d) => (left(d) < 0 ? `expiré depuis ${many(-left(d), "jour")}` : left(d) ? `dans ${many(left(d), "jour")}` : "aujourd’hui");
 const topicState = (t) => { const open = t.prs.filter((p) => p.open); return t.prs.some((p) => S.signatures.some((s) => s.repo === p.repo && s.n === p.n)) ? ["w", "attend une signature"] : t.prs.some((p) => jobsOf(p.repo, p.n).length) ? ["c", "contrôles en cours"] : open.length ? ["q", many(open.length, "PR ouverte", "PR ouvertes")] : ["d", "fusionné"]; };
 // The pull request that best names a topic: not one that only keeps the notes.
 const topicName = (t) => (t.prs.find((p) => !/^(registre|contexte|passation)\b/i.test(p.title)) || t.prs[0]).title;
@@ -212,7 +215,7 @@ function detail(key, full) {
     const lots = (t, c, l) => (l.length ? `<div><h4>${t} <em>${l.length}</em></h4><ul>${l.map((x) => `<li class="st ${c}"><span>${esc(x.id)}${x.title && x.title !== x.id ? ` · ${esc(x.title)}` : ""}</span></li>`).join("")}</ul></div>` : "");
     return wrap(esc(p.name), `<p>${p.done} lignes faites, ${p.todo} à faire${p.later ? `, ${p.later} pour plus tard` : ""}.</p>${p.week === null ? '<p class="mut">Registre suivi depuis moins de 7 jours.</p>' : ""}` + (full ? `<div class="flow">${lots("En cours", "c", lotsOf(p, "run"))}${lots("Commencés, à finir", "q", lotsOf(p, "part"))}${lots("Ensuite", "", lotsOf(p, "ready", "idea"))}${lots("Attend le propriétaire", "w", p.owner)}</div><div class="acts">${gh(p.url, "Registre sur GitHub")}${p.claude ? gh(p.claude, "Projet Claude") : ""}</div>` : p.owner.length ? `<p class="mut">${many(p.owner.length, "ligne attend", "lignes attendent")} le propriétaire</p>` : ""));
   }
-  if (kind === "quiet") return wrap("Dépôts au repos", `<ul>${S.repos.filter((r) => !r.prs.length && !S.jobs.some((j) => j.repo === r.name) && !S.signatures.some((s) => s.repo === r.name) && !S.broken.some((b) => b.repo === r.name)).map((r) => `<li class="st go2" data-k="repo:${esc(r.name)}" tabindex="0"><span>${esc(r.name)}</span><span>${r.private ? "privé" : "public"}</span></li>`).join("")}</ul>`);
+  if (kind === "quiet") return wrap("Dépôts au repos", `<ul>${S.repos.filter((r) => !r.prs.length && !r.unread && !S.jobs.some((j) => j.repo === r.name) && !S.signatures.some((s) => s.repo === r.name) && !S.broken.some((b) => b.repo === r.name)).map((r) => `<li class="st go2" data-k="repo:${esc(r.name)}" tabindex="0"><span>${esc(r.name)}</span><span>${r.private ? "privé" : "public"}</span></li>`).join("")}</ul>`);
   if (kind === "queue") return wrap("File d’attente", `<ul>${S.jobs.filter((j) => j.state === "queue").map((j) => `<li class="st"><span>${esc(j.repo)} · ${esc(jobOf(j))}</span><span>${since(j.created)}</span></li>`).join("")}</ul>`);
   if (kind === "signs") return full && wrap("Signatures attendues", `<ul>${S.signatures.map((s) => `<li class="st go2 w" data-k="sign:${esc(s.repo)}:${s.n}" tabindex="0"><span>${esc(s.repo)} · PR ${s.n} · ${esc(s.title)}</span><a class="go" target="_blank" rel="noreferrer noopener" href="${esc(s.link)}">${ACT[s.act] || "Signer"}</a></li>`).join("")}</ul>`);
   if (kind === "bads") return full && wrap("Problèmes", `<ul>${S.broken.map((b) => `<li class="st go2 ${b.stop ? "f" : "q"}" data-k="bad:${esc(b.key)}" tabindex="0"><span>${esc(b.what)} <i>${esc(b.detail)}</i></span><span></span></li>`).join("")}</ul>`);

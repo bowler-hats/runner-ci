@@ -22,6 +22,7 @@
       if (build && s.build !== build) return location.reload();
       build = s.build;
       linked = true;
+      if (!s.repos) return without(told(s.trouble)); // the panel is back, with nothing read yet
       render({ ...s, trouble: told(s.trouble) });
     };
     source.onerror = () => { linked = false; if (source.readyState === EventSource.CLOSED) { timer = setTimeout(ask, 5000); } };

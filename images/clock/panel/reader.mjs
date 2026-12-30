@@ -26,6 +26,13 @@ export function pace({ calls, spent, remaining, resetIn }) {
   return Math.min(SLOWEST, Math.max(FAST, calls * 100, quota));
 }
 
+// The client's waits. The board does not hold a round for a limit of GitHub: the round ends there and the next one comes when
+// GitHub says. The client also waits, 8 s at most, between two tries at a server that does not answer: that is no limit.
+export const roundSleep = (stopped = () => false, now = Date.now) => async (ms) => {
+  if (ms > 10_000 || stopped()) throw Object.assign(new Error('GitHub asks to wait'), { until: now() + ms });
+  await new Promise((resolve) => setTimeout(resolve, ms));
+};
+
 // The guard's judge asks the owner to sign the head of a pull request in an annotation; on a draft it may not have judged yet.
 const DRAFT = /^(judged|sensitive) draft: not asked yet/;
 export function awaitsSignature(annotations) {
@@ -204,9 +211,10 @@ export function createReader({ config, client, tokens, machines, log, versions =
     const pick = (l) => l.find((i) => !i.pull_request && i.title === config.reportTitle);
     if (reportRepo && !repos.has(reportRepo.id)) { reportRepo = null; report = null; due = []; alerts = []; lostReport = true; }
     if (!reportRepo && now() - reportsAt < (lostReport ? 5 : 60) * MINUTE) return;
+    let missed = false;
     for (const r of reportRepo ? [reportRepo, ...repos.values()] : repos.values()) {
       let l;
-      try { l = await issues(r); } catch (e) { if (isGlobal(e)) throw e; if (r === reportRepo && ![403, 404, 410].includes(e.status)) return; continue; } // away for a moment: what was read stays
+      try { l = await issues(r); } catch (e) { if (isGlobal(e)) throw e; if (![403, 404, 410].includes(e.status)) { if (r === reportRepo) return; missed = true; } continue; } // away for a moment: what was read stays
       const found = pick(l);
       if (found) {
         reportRepo = r; report = readReport(found); lostReport = !report;
@@ -216,7 +224,8 @@ export function createReader({ config, client, tokens, machines, log, versions =
       }
     }
     lostReport ||= !!reportRepo;           // it was there: closed or renamed, which is said, and looked for again soon
-    reportRepo = null; report = null; due = []; alerts = []; reportsAt = now();
+    reportRepo = null; report = null; due = []; alerts = [];
+    reportsAt = missed ? now() - 59 * MINUTE : now(); // a repository that did not answer may hold it: again in a minute
   }
 
   async function readClock() {
@@ -306,7 +315,7 @@ export function createReader({ config, client, tokens, machines, log, versions =
         else if (ask && c && !c.judged) signatures.push({ repo: r.name, n: p.number, sha: p.head.sha, title: p.title, at: p.updated_at, why: ask, link: p.html_url, act: 'read' });
         return { n: p.number, title: p.title, thread: madeIn(p.body)?.thread ?? null, draft: p.draft, bot: botName(p.user), failed: !!c && !c.sign && (c.refused || hasFailed(c.list, p.draft)) };
       });
-      for (const x of r.mains?.values() ?? []) if (FAILED.has(x.conclusion) && now() - Date.parse(x.updated_at) < WEEK) broken.push({ what: `${r.name} : échec sur la branche principale`, detail: x.name, at: x.updated_at, repo: r.name, url: x.html_url });
+      for (const x of r.mains?.values() ?? []) if (FAILED.has(x.conclusion) && now() - Date.parse(x.updated_at) < WEEK) broken.push({ key: `main:${r.name}:${x.workflow_id}`, what: `${r.name} : échec sur la branche principale`, detail: x.name, at: x.updated_at, repo: r.name, url: x.html_url });
       return { name: r.name, id: r.id, private: r.private, url: r.url, prs, version: r.version, ...(unread && { unread }) };
     });
     // What could not be read is said: silence would pass for "all is well".

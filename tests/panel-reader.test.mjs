@@ -4,15 +4,15 @@ import assert from 'node:assert/strict';
 import { createClient, createTokens } from '../images/clock/github.mjs';
 import { readConfig, PERMISSIONS, FILES } from '../images/clock/panel/config.mjs';
 import { createMachines, machineOf, GRACE } from '../images/clock/panel/machines.mjs';
-import { createReader, pace, awaitsSignature, hasFailed, askOf, riskOf, madeIn, FAST, IDLE, SLOWEST } from '../images/clock/panel/reader.mjs';
+import { createReader, pace, awaitsSignature, hasFailed, askOf, riskOf, madeIn, roundSleep, FAST, IDLE, SLOWEST } from '../images/clock/panel/reader.mjs';
 import { readRegister, statusOf, shortTitle } from '../images/clock/panel/registers.mjs';
 import { readReport, readDue } from '../images/clock/panel/report.mjs';
 import { world, fakeFetch, KEYS, REGISTER, ARCHIVE, REPORT, WANTED, THREAD } from './panel-fake.mjs';
 
 const quiet = { info() {}, warn() {}, error() {} };
-function make(w, { env = {}, versions, machines } = {}) {
+function make(w, { env = {}, versions, machines, sleep } = {}) {
   const now = () => w.now, fetch = fakeFetch(w), config = readConfig({ PANEL_ORG: 'acme', PANEL_CLOCK_URL: 'http://clock:8787', PANEL_SIGN_PAGE: 'https://sign.example/', ...env });
-  const sleep = async (ms) => { throw Object.assign(new Error('wait'), { until: w.now + ms }); };
+  sleep ??= async (ms) => { throw Object.assign(new Error('wait'), { until: w.now + ms }); };
   const client = createClient({ fetch, sleep, now, cacheLimit: 1_000_000 });
   return createReader({ config, client, tokens: createTokens({ client, app: { id: 1, pem: KEYS.privateKey }, now }), machines: machines ?? createMachines({ now }), log: quiet, versions, now, fetch });
 }
@@ -258,6 +258,14 @@ test('runners refused after having been read: the list is said unreadable, no ma
   const { machines } = r.state();
   assert.deepEqual([machines.unread, machines.expected.runners], [true, 2]);
   assert.ok(whats(r).includes('Machines du serveur illisibles'));
+  await rounds(w, r, 30, 3_600_000);
+  assert.equal(r.state().machines.expected.runners, 2, 'a day and more of refusals does not lower what is expected');
+  // Away for a moment, the list read before stands; for long, it is said.
+  const w2 = world(), r2 = make(w2);
+  await r2.round(); w2.now += 20_000;
+  w2.fail = (path) => (path.startsWith('/orgs/') ? refuse(503) : undefined);
+  assert.ok((await r2.round()).ok); assert.equal(r2.state().machines.unread, undefined);
+  assert.ok((await rounds(w2, r2, 3, 20_000)).ok); assert.equal(r2.state().machines.unread, true);
 });
 
 test('a judge that failed without asking for a signature is a failed check; a draft it has not judged is not', async () => {
@@ -291,4 +299,39 @@ test('a clock never reached is not said on time', async () => {
   w.clock = null;
   await r.round();
   assert.equal(r.state().services[0].text, 'pas encore lue');
+});
+
+test('GitHub away while the token has to be renewed is not said as a limit', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const w = world(), r = make(w, { sleep: roundSleep(() => false, () => w.now) }), wait = async (p) => { let done; p.finally(() => { done = true; }); while (!done) { t.mock.timers.tick(1000); await new Promise((x) => setImmediate(x)); } return p; };
+  await wait(r.round()); w.now += 3_600_000;
+  w.fail = () => refuse(502);
+  assert.deepEqual((await wait(r.round())).trouble, { text: 'GitHub ne répond pas' });
+  await assert.rejects(roundSleep(() => false, () => 1000)(60_000), (e) => e.until === 61_000);
+});
+
+test('a list of repositories that does not come, or a repository that never answers, does not hold the board', async (t) => {
+  const w = world(), r = make(w);
+  w.repos.push({ ...w.repos[0], id: 20, name: 'third', full_name: 'acme/third' });
+  for (const k of ['pulls', 'closed', 'runs', 'main', 'issues']) w[k].third = [];
+  await r.round(); w.now += 6 * 60_000;
+  w.fail = (path) => (path === '/installation/repositories' ? refuse(502) : undefined);
+  assert.ok((await r.round()).ok);
+  assert.equal(r.state().repos.length, 3);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  w.fail = (path) => (path.startsWith('/repos/acme/widget/') ? new Promise(() => {}) : undefined);
+  let done = null;
+  r.round().then((x) => { done = x; });
+  for (let i = 0; i < 40 && !done; i++) { t.mock.timers.tick(1000); await new Promise((x) => setImmediate(x)); }
+  assert.ok(done?.ok);
+});
+
+test('the repository of the report away at the first reading: asked again a minute later', async () => {
+  const w = world(), r = make(w);
+  w.fail = (path) => (path === '/repos/acme/tower/issues' ? refuse(502) : undefined);
+  await r.round();
+  assert.equal(r.state().gaps, null);
+  w.fail = () => undefined; w.now += 61_000;
+  await r.round();
+  assert.equal(r.state().gaps.total, 2);
 });

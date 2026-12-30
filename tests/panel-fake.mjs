@@ -75,7 +75,7 @@ export function fakeFetch(w) {
     const u = new URL(url), path = u.pathname, method = init.method ?? 'GET', auth = init.headers?.authorization ?? '';
     w.calls.push({ method, path, query: u.search, auth });
     if (u.host === 'clock:8787') return w.clock ? (path === '/healthz' ? new Response('ok') : json(200, w.clock)) : Promise.reject(new TypeError('fetch failed'));
-    const forced = w.fail(path, u);
+    const forced = await w.fail(path, u);
     if (forced) return forced;
     if (path === '/app/installations') return json(200, w.missing ? [] : [{ id: 5, account: { login: 'Acme' }, repository_selection: w.partial ? 'selected' : 'all', suspended_at: null }]);
     if (/access_tokens$/.test(path)) return json(201, { token: `ghs_FAKE${'a'.repeat(20)}`, expires_at: new Date(w.now + 3_600_000).toISOString() });

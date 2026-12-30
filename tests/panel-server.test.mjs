@@ -14,10 +14,10 @@ const PASSWORD = 'correct horse battery';
 async function start({ stage = 'ready', auth = true, conversion } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-')), config = { ...readConfig({ PANEL_ORG: 'acme' }), dataDir: dir };
   const ctx = {
-    config, log: { info() {}, warn() {}, error() {} }, now: Date.now, app: stage === 'create' ? null : { id: 1, slug: 'acme-panel' }, seen: 0,
+    config, log: { info() {}, warn() {}, error() {} }, now: Date.now, app: stage === 'create' ? null : { id: 1, slug: 'acme-panel' }, seen: 0, board: { org: 'acme', repos: [] },
     auth: auth ? createAuth({ password: PASSWORD, salt: loadSalt(dir) }) : null,
     client: { request: async () => { if (!conversion) throw new Error('refused'); return { data: conversion }; } },
-    getApp: () => ctx.app, startApp: (a) => { ctx.app = a; }, stage: () => stage, state: () => ({ org: 'acme', secretless: true }), trouble: () => ctx.why ?? null, healthy: () => true, onScreen: () => { ctx.seen++; },
+    getApp: () => ctx.app, startApp: (a) => { ctx.app = a; }, stage: () => stage, state: () => ctx.board, trouble: () => ctx.why ?? null, healthy: () => true, onScreen: () => { ctx.seen++; },
   };
   const server = createPanelServer(ctx);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -112,5 +112,18 @@ test('waiting for the installation: the page, and the stage the browser asks for
   const p = await start({ stage: 'install' }), headers = { cookie: await p.cookie() };
   assert.match((await p.ask('/', { headers })).text, /https:\/\/github\.com\/apps\/acme-panel\/installations\/new/);
   assert.equal(JSON.parse((await p.ask('/stage', { headers })).text).stage, 'install');
+  p.close();
+});
+
+test('no news: the reason goes to the screens, to the start page, and to a screen that comes back before anything is read', async () => {
+  const p = await start({ stage: 'start' }), headers = { cookie: await p.cookie() }, why = { text: 'limit', until: '2026-01-05T10:00:00Z' };
+  const read = async () => JSON.parse((await p.ask('/events', { headers, first: true })).text.split('data: ')[1]);
+  p.ctx.why = why;
+  assert.deepEqual((await read()).trouble, why);
+  assert.deepEqual(JSON.parse((await p.ask('/stage', { headers })).text).trouble, why);
+  p.ctx.board = null;
+  const s = await read();
+  assert.deepEqual([s.trouble, s.repos], [why, undefined]);
+  assert.match((await p.ask('/', { headers })).text, /id="why"/);
   p.close();
 });
