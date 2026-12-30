@@ -203,6 +203,11 @@ jobs:
           IMAGE_RUNNER: runner-ci-runner:test
           IMAGE_EGRESS: runner-ci-egress:test
         run: tests/token-test.sh
+      - name: Stop test (a runner told to stop, waiting and during a job; what its log keeps)
+        if: steps.v.outputs.build == 'yes'
+        env:
+          IMAGE_RUNNER: runner-ci-runner:test
+        run: tests/stop-test.sh
       - name: Builder test (a virtual machine doing Docker work, isolation, token, nothing left behind)
         if: steps.v.outputs.build == 'yes'
         env:

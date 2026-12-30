@@ -56,7 +56,7 @@ pid="" runner_id=""
 api() {   # api METHOD path jq-filter [JSON body file] ; return code: that of curl or jq (token refused: stop before any registration)
   local d r=0; d=$(mktemp -d)   # root, 0700: the PAT does not appear in curl's command line
   printf 'Authorization: Bearer %s\n' "$PAT" > "$d/h"
-  curl -fsS -X "$1" -H @"$d/h" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+  curl -fsS -m 20 -X "$1" -H @"$d/h" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
     ${4:+--data-binary @"$4"} "https://api.github.com$2" | jq -er "$3" || r=$?
   rm -rf "$d"
   return "$r"
@@ -65,20 +65,22 @@ api() {   # api METHOD path jq-filter [JSON body file] ; return code: that of cu
 api_status() {
   local d; d=$(mktemp -d)
   printf 'Authorization: Bearer %s\n' "$PAT" > "$d/h"
-  curl -sS -o /dev/null -w '%{http_code}' -H @"$d/h" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+  curl -sS -m 20 -o /dev/null -w '%{http_code}' -H @"$d/h" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
     "https://api.github.com$1" 2>/dev/null || true
   rm -rf "$d"
 }
-# Environment of the runner and the jobs: only what follows (egress through the stack's proxy included, the three ENV
-# of the official image, images/Dockerfile of the runner, and CHROME, the browser of this image), never the PAT. The
+# Environment of the runner and the jobs: only what follows (egress through the stack's proxy included, two of the three ENV
+# of the official image, images/Dockerfile of the runner, and CHROME, the browser of this image), never the PAT. The third,
+# ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT, would copy the diagnostic log, which quotes the job, to the host's disk. The
 # job-started hook (job-started.sh, in the image) runs before every job and refuses a public repository, a pull request
 # from a fork and, when ALLOWED_ACTORS is set, any other actor: the workflow cannot change it, since it lives in the image
 # and in the runner's own environment.
-as_runner() { setpriv --reuid=runner --regid=runner --init-groups --reset-env -- \
+# In a subshell where REPLACE_SHELL is set, the command takes the place of the subshell: its process id is the command's own.
+as_runner() { ${REPLACE_SHELL:+exec} setpriv --reuid=runner --regid=runner --init-groups --reset-env -- \
   env HOME=/home/runner PATH="$PATH" RUSTUP_HOME="${RUSTUP_HOME:-}" CARGO_HOME=/home/runner/cargo \
   http_proxy="${http_proxy:-}" https_proxy="${https_proxy:-}" HTTP_PROXY="${HTTP_PROXY:-}" HTTPS_PROXY="${HTTPS_PROXY:-}" \
   no_proxy="${no_proxy:-}" NO_PROXY="${NO_PROXY:-}" NODE_USE_ENV_PROXY="${NODE_USE_ENV_PROXY:-}" \
-  RUNNER_MANUALLY_TRAP_SIG="${RUNNER_MANUALLY_TRAP_SIG:-}" ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT="${ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT:-}" \
+  RUNNER_MANUALLY_TRAP_SIG="${RUNNER_MANUALLY_TRAP_SIG:-}" \
   ImageOS="${ImageOS:-}" CHROME="${CHROME:-}" ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/bin/job-started.sh ALLOWED_ACTORS="${ALLOWED_ACTORS:-}" \
   RUNNER_CI_HOOK=1 "$@"; }
 
@@ -91,16 +93,26 @@ as_vm() { exec setpriv --reuid=runner --regid=runner --groups "$(stat -c %g /dev
 unregister() {
   local d code; d=$(mktemp -d)
   printf 'Authorization: Bearer %s\n' "$PAT" > "$d/h"
-  code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -H @"$d/h" -H "Accept: application/vnd.github+json" \
+  code=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' -X DELETE -H @"$d/h" -H "Accept: application/vnd.github+json" \
     -H "X-GitHub-Api-Version: 2022-11-28" "https://api.github.com$base/actions/runners/$1" 2>/dev/null || true)
   rm -rf "$d"
   echo "runner $1 unregistered ($2): HTTP ${code:-no answer}"
 }
-# Stop requested (docker stop): stop the runner (CAP_KILL: it runs under another uid), then unregister it (a just-in-time
-# runner that took its job is removed by GitHub; one stopped before its job is deleted here). A runner left registered
-# anyway (container killed, host restarted, redeployment) is deleted by a running container of the stack (leftovers, below).
+# Stop requested (docker stop): the runner is told (CAP_KILL: it runs under another uid), which cancels its job and reports it
+# to GitHub at once; whatever still runs after STOP_SECONDS is killed, so that the rest fits in the compose's
+# stop_grace_period (30 s). Then it is unregistered (a just-in-time runner that took its job is removed by GitHub; one
+# stopped before its job is deleted here). A runner left registered anyway (container killed, host restarted) is deleted by
+# a running container of the stack (leftovers, below).
+STOP_SECONDS=20
 on_stop() {
-  [ -n "$pid" ] && { kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true; }
+  trap '' TERM INT   # a second request would end the runner before it has reported its job
+  if [ -n "$pid" ]; then
+    kill -TERM "$pid" 2>/dev/null || true
+    ( sleep "$STOP_SECONDS"; echo "Runner still running $STOP_SECONDS s after the stop was asked: killing it" >&2; kill_runner_user ) & local limit=$!
+    wait "$pid" || true
+    kill -KILL "$limit" 2>/dev/null || true
+    wait "$limit" 2>/dev/null || true   # otherwise the shell prints the whole command it killed
+  fi
   [ -n "$runner_id" ] && unregister "$runner_id" "container stopped"
   exit 0
 }
@@ -109,13 +121,14 @@ trap on_stop TERM INT
 # Job duration cap: once a job runs (a Runner.Worker process exists), the runner and every process of the runner user are
 # killed after LIMIT seconds; GitHub then fails the job (runner lost) and Docker restarts the container fresh.
 # Before that, every CHECK seconds: the registration is read, gone (404) while no job runs means GitHub dropped this
-# runner (a listener that took a job and hangs without starting it, actions/runner#4855); and the end-of-life date of the
-# runner version is read again, passed means GitHub no longer sends it jobs while it still shows online (the served
-# repositories would keep choosing it): in both cases it is stopped the same way, and removed in the second.
+# runner (a listener that took a job and hangs without starting it, actions/runner#4855), and offline at two reads in a row
+# means a listener that lost GitHub and does not come back; and the end-of-life date of the runner version is read again,
+# passed means GitHub no longer sends it jobs while it still shows online (the served repositories would keep choosing it):
+# in each case it is stopped the same way, and removed in the last two (before the stop, which ends this container).
 # watch_job PID LIMIT_SECONDS POLL_SECONDS CHECK_SECONDS
 kill_runner_user() { local p; for p in /proc/[0-9]*; do [ "$(stat -c %u "$p" 2>/dev/null)" = 1001 ] && kill -KILL "${p#/proc/}" 2>/dev/null || true; done; }
 watch_job() {
-  local start="" checked=$SECONDS
+  local start="" checked=$SECONDS state offline=0
   while kill -0 "$1" 2>/dev/null; do
     if [ -z "$start" ] && grep -qsa 'Runner\.Worker' /proc/[0-9]*/cmdline; then start=$SECONDS; fi
     if [ -n "$start" ] && (( SECONDS - start >= $2 )); then
@@ -124,13 +137,21 @@ watch_job() {
     fi
     if [ -z "$start" ] && (( SECONDS - checked >= $4 )); then
       checked=$SECONDS
-      if [ "$(api_status "$base/actions/runners/$runner_id")" = 404 ]; then
+      state=$(api GET "$base/actions/runners/$runner_id" .status 2>/dev/null) || state=""
+      [ -n "$state" ] || [ "$(api_status "$base/actions/runners/$runner_id")" != 404 ] || state=gone
+      if [ "$state" = gone ]; then
         echo "Runner no longer registered on GitHub and no job started: stopping it (restarted fresh)" >&2
         kill_runner_user; return 0
       fi
-      if [[ "$(eol_state)" == passed\ * ]]; then
+      # GitHub does not answer (empty state): nothing is concluded.
+      if [ "$state" = offline ]; then offline=$(( offline + 1 )); else offline=0; fi
+      if (( offline >= 2 )) && ! grep -qsa 'Runner\.Worker' /proc/[0-9]*/cmdline; then
+        echo "Runner offline on GitHub at two checks in a row ($4 s apart) and no job started: stopping it (restarted fresh)" >&2
+        unregister "$runner_id" "offline"; kill_runner_user; return 0
+      fi
+      if [[ "$(eol_state)" == passed\ * ]] && ! grep -qsa 'Runner\.Worker' /proc/[0-9]*/cmdline; then
         echo "runner $version past its end-of-life date (GitHub) while waiting for a job: stopping and removing it" >&2
-        kill_runner_user; unregister "$runner_id" "past end-of-life"; return 0
+        unregister "$runner_id" "past end-of-life"; kill_runner_user; return 0
       fi
     fi
     sleep "$3"
@@ -164,16 +185,29 @@ watch_vm() {
     fi
     if [ -z "$start" ] && (( SECONDS - seen_online >= $4 )); then
       echo "Runner offline for more than $4 s without a job: stopping the virtual machine (restarted fresh)" >&2
-      kill_runner_user; unregister "$runner_id" "offline"; return 0
+      unregister "$runner_id" "offline"; kill_runner_user; return 0
     fi
     if [ -z "$start" ] && (( SECONDS - checked >= $5 )); then
       checked=$SECONDS
       if [[ "$(eol_state)" == passed\ * ]]; then
         echo "runner $version past its end-of-life date (GitHub) while waiting for a job: stopping and removing it" >&2
-        kill_runner_user; unregister "$runner_id" "past end-of-life"; return 0
+        unregister "$runner_id" "past end-of-life"; kill_runner_user; return 0
       fi
     fi
   done
+}
+
+# The runner's diagnostic log stays in its folder, in memory: it quotes the job's workflow and commands, which must not reach
+# the host's disk through Docker's log (the runner's own output, which goes there, names the job and its result). Its last
+# lines are printed only when the runner ended without any job (no log of a worker), to say why. Read as the runner user: a
+# job could leave a link there to a file of root's. And for a few seconds at most: what a job left running, under the same user, can
+# freeze this reading, never the end of the container.
+print_diagnostics() {
+  as_runner sh -c 'cd /home/runner/_diag 2>/dev/null || exit 0
+    for f in Worker_*; do [ ! -e "$f" ] || exit 0; done
+    for f in Runner_*.log; do last=$f; done
+    [ -f "$last" ] || exit 0
+    echo "Runner ended without a job; last lines of its diagnostic log:"; tail -n 40 "$last" | head -c 16384' || true
 }
 
 # Network check at every start, as the jobs' user: with no direct route to the outside and with the proxy refusing the
@@ -341,11 +375,15 @@ if [ "${RUNNER_LAUNCH:-}" = vm ]; then
   ( as_vm /usr/local/bin/vm.sh <<<"$jit" ) & pid=$!
 else
   cd /home/runner
-  as_runner ./run.sh --jitconfig "$jit" & pid=$!
+  ( REPLACE_SHELL=1; as_runner ./run.sh --jitconfig "$jit" ) & pid=$!   # pid is run.sh itself: it gets the TERM of on_stop
 fi
 unset jit
 ( while sleep "$sweep_seconds"; do sweep_pass || true; done ) & sweep=$!
 if [ "${RUNNER_LAUNCH:-}" = vm ]; then watch_vm "$pid" $(( timeout_minutes * 60 )) 30 300 300 & else watch_job "$pid" $(( timeout_minutes * 60 )) 15 300 & fi
 set +e; wait "$pid"; rc=$?; set -e
 kill "$!" "$sweep" 2>/dev/null || true
+if [ "${RUNNER_LAUNCH:-}" != vm ]; then
+  end=$(( SECONDS + 5 ))   # held by this shell alone, without another process that the job's leftovers could prevent
+  while (( SECONDS < end )) && IFS= read -r -t 5 line; do printf '%s\n' "$line"; done < <(print_diagnostics 2>&1)
+fi
 exit "$rc"
