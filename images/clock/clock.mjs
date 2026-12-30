@@ -1,6 +1,6 @@
 // The clock itself: discovery of the scheduled workflows of the served accounts (every 15 minutes), and a round every minute
 // that launches the slot GitHub's scheduler missed, cancels duplicates, and signals Healthchecks.
-import { selectInstallations, classifyWorkflow, slotAt, graceFor, decide, duplicates, isLate, dueForCheck } from './decide.mjs';
+import { selectInstallations, classifyWorkflow, slotAt, graceFor, decide, duplicates, isLate, dueForCheck, blindAccounts, SERVING_EVENTS } from './decide.mjs';
 import { HttpError, RateLimited } from './github.mjs';
 import { mentionsSchedule } from './workflow-yaml.mjs';
 import { saveState } from './state.mjs';
@@ -24,6 +24,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
   let ignored = [];
   let discoveryErrors = []; // {where, text, since}: since = the first of the discoveries in a row where `where` was in error
   let discoveryApiFailure = false;
+  let blind = []; // the accounts where nothing is left to watch, as sentences: every round fails until they are seen again
   let lastRound = null;
   let failingSince = null; // start of the first of the failed rounds in a row, null after a good one
   const createdAt = now();
@@ -54,6 +55,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     const selection = selectInstallations(installations, config.accounts);
     const previous = new Map(catalog.map((e) => [e.key, e]));
     const next = [];
+    const counts = Object.fromEntries(config.accounts.map((a) => [a, 0])); // scheduled workflows per account; an account read in part is left out
     const offDefault = new Set(); // workflows GitHub knows whose file is not on the default branch: never scheduled
     const errors = [];
     let apiFailure = false;
@@ -62,6 +64,8 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
       if (!(e instanceof HttpError) || e.status >= 500 || e.status === 401) apiFailure = true; // not a refusal specific to that repository
     };
     for (const inst of selection.served) {
+      const login = inst.account.login.toLowerCase();
+      const before = errors.length;
       let repos;
       try {
         repos = await withToken(inst.id, (token) => client.paginate('/installation/repositories', { token }, 'repositories'));
@@ -69,6 +73,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
         if (e instanceof RateLimited) throw e;
         note(e, inst.account.login);
         next.push(...catalog.filter((x) => x.installationId === inst.id)); // keep what was known
+        delete counts[login];
         continue;
       }
       for (const repo of repos.filter((r) => !r.archived && !r.disabled)) {
@@ -81,6 +86,8 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
           next.push(...catalog.filter((x) => x.repo === repo.full_name));
         }
       }
+      if (errors.length > before) delete counts[login];
+      else counts[login] = next.filter((x) => x.installationId === inst.id).length;
     }
     catalog = next;
     served = selection.served.map((i) => i.account.login);
@@ -88,6 +95,12 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     discoveryErrors = errors;
     discoveryApiFailure = apiFailure;
     discoveredAt = now();
+    // An App that lost its installation or its repositories answers without an error: only what was seen before tells it from
+    // an App with nothing to do. Remembered across restarts, or an update of the stack would clear the alarm.
+    blind = blindAccounts(state.seen, counts);
+    const seen = Object.fromEntries(config.accounts.map((a) => [a, counts[a] || state.seen[a]]).filter(([, n]) => n));
+    let changed = JSON.stringify(seen) !== JSON.stringify(state.seen);
+    state.seen = seen;
     // Written when they change only: with no account served, a discovery runs every round.
     const ignoredText = ignored.map((i) => `installation of ${i.login} ignored: ${i.reason}`).join('\n');
     if (ignoredText !== loggedIgnored) for (const l of ignoredText ? ignoredText.split('\n') : []) log.warn(l);
@@ -96,12 +109,11 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     loggedOffDefault = errors.length ? new Set([...loggedOffDefault, ...offDefault]) : offDefault;
     for (const e of errors) log.warn(`discovery: ${e.text}`);
     // The clock only remembers launches of workflows it still sees (a complete discovery only).
-    if (!errors.length) {
+    if (!errors.length && !blind.length) {
       const keys = new Set(catalog.map((e) => e.key));
-      let dropped = false;
-      for (const k of Object.keys(state.launched)) if (!keys.has(k)) { delete state.launched[k]; dropped = true; }
-      if (dropped) persist(state);
+      for (const k of Object.keys(state.launched)) if (!keys.has(k)) { delete state.launched[k]; changed = true; }
     }
+    if (changed) persist(state);
   }
 
   async function discoverRepo(installationId, token, repo, previous, offDefault) {
@@ -145,15 +157,22 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
     const slot = slotAt(entry.crons, t);
     if (!slot || !dueForCheck({ now: t, slot, grace: graceFor(entry.crons, slot, config.grace), lastCheck: entry.lastCheck, checkedSlot: entry.checkedSlot })) return;
     const iso = slot.toISOString();
-    const runs = await withToken(entry.installationId, async (token) => {
-      const { data } = await client.request('GET', `/repos/${entry.repo}/actions/workflows/${entry.id}/runs?per_page=100`, { token });
-      return data.workflow_runs ?? [];
-    });
+    // One event at a time, on the default branch: the runs of pull requests would otherwise fill the page. The launches are read
+    // only when the slot is still empty: neither a run of GitHub's own schedule nor a launch by the clock.
+    const launched = state.launched[entry.key];
+    const runs = [];
+    for (const event of SERVING_EVENTS) {
+      runs.push(...await withToken(entry.installationId, async (token) => {
+        const { data } = await client.request('GET', `/repos/${entry.repo}/actions/workflows/${entry.id}/runs?per_page=100&event=${event}&branch=${encodeURIComponent(entry.branch)}`, { token });
+        return data.workflow_runs ?? [];
+      }));
+      if (launched?.slot === iso || runs.some((r) => Date.parse(r.created_at) >= slot.getTime())) break;
+    }
+    runs.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
     entry.problem = null; // the read works again
     entry.lastCheck = t;
     entry.checkedSlot = iso;
-    entry.lastRunAt = runs[0]?.created_at ?? null;
-    const launched = state.launched[entry.key];
+    entry.lastRunAt = [runs[0]?.created_at, launched?.at].filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
     let cancelFailure = null;
     for (const id of duplicates({ crons: entry.crons, runs, launched })) {
       try {
@@ -222,6 +241,7 @@ export function createClock({ config, app, client, tokens, state, pinger, log, n
       }
       if (apiErrors.length) throw new Error(`${apiErrors.length} API error(s), first: ${apiErrors[0]}`);
       if (discoveryApiFailure) throw new Error(`discovery: ${discoveryErrors[0].text}`);
+      if (blind.length) throw new Error(blind.join('; '));
     } catch (e) {
       if (e instanceof RateLimited) pausedUntil = e.until;
       report.failure = e.message;

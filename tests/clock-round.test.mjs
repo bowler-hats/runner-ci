@@ -71,14 +71,93 @@ test('launch: no run since the slot, grace over: one dispatch on the default bra
   assert.equal(restarted.count(/dispatches/).length, 0);
 });
 
-test('a run of any event since the slot serves it', async () => {
-  for (const event of ['schedule', 'push', 'workflow_dispatch']) {
-    const w = world([repo('org/a', [wf(10, { runs: [{ id: 1, event, status: 'queued', created_at: '2026-12-11T05:24:00Z' }] })])]);
+test('a schedule or workflow_dispatch run on the default branch serves the slot; a pull request, a push or another branch does not', async () => {
+  const launches = async (run) => {
+    const w = world([repo('org/a', [wf(10, { runs: [{ id: 1, status: 'queued', created_at: '2026-12-11T05:24:00Z', ...run }] })])]);
     const t = setup(w);
     advance(w, '2026-12-11T05:40:00Z');
     await t.clock.round();
-    assert.equal(t.count(/dispatches/).length, 0, event);
+    return t.count(/dispatches/).length;
+  };
+  for (const event of ['schedule', 'workflow_dispatch']) assert.equal(await launches({ event }), 0, event);
+  assert.equal(await launches({ event: 'pull_request', head_branch: 'topic' }), 1, 'pull request');
+  assert.equal(await launches({ event: 'push' }), 1, 'push');
+  assert.equal(await launches({ event: 'workflow_dispatch', head_branch: 'topic' }), 1, 'launched on another branch');
+});
+
+test('reads: the runs of one event on the default branch; the launches only when the slot is still empty', async () => {
+  const reads = (t) => t.calls.filter((c) => c.path.endsWith('/runs')).map((c) => c.query);
+  const served = world([repo('org/a', [wf(10, { runs: [{ id: 1, event: 'schedule', status: 'completed', created_at: '2026-12-11T05:24:00Z' }] })], { default_branch: 'release/1&2' })]);
+  served.repos[1][0].workflows[0].runs[0].head_branch = 'release/1&2';
+  const t = setup(served);
+  advance(served, '2026-12-11T05:40:00Z');
+  await t.clock.round();
+  assert.deepEqual(reads(t), ['?per_page=100&event=schedule&branch=release%2F1%262']);
+  assert.equal(t.count(/dispatches/).length, 0);
+  const empty = world([repo('org/a', [wf(10)])]);
+  const u = setup(empty);
+  advance(empty, '2026-12-11T05:40:00Z');
+  await u.clock.round();
+  assert.equal(reads(u).length, 2, 'both events before a launch');
+  advance(empty, '2026-12-11T05:46:00Z');
+  await u.clock.round();
+  assert.equal(reads(u).length, 3, 'launched by the clock: only the late schedule run is still looked for');
+});
+
+test('blind (RC-79): an account that had scheduled workflows and shows none fails the rounds, across a restart, until they are back', async () => {
+  const full = () => [repo('org/a', [wf(10), wf(11)])];
+  const losses = {
+    'no repository left': (w) => { w.repos[1] = []; },
+    'no scheduled workflow left': (w) => { w.repos[1] = [repo('org/a', [wf(10, { file: 'on: push\n' })])]; },
+    'App uninstalled': (w) => { w.installations = []; },
+    'installation suspended': (w) => { w.installations = [{ ...w.installations[0], suspended_at: '2026-12-11T05:30:00Z' }]; },
+  };
+  for (const [name, lose] of Object.entries(losses)) {
+    const w = world(full());
+    const t = setup(w);
+    assert.equal((await t.clock.round()).failure, null, name);
+    assert.deepEqual(loadState(t.dir).seen, { org: 2 });
+    t.state.launched['org/a#10'] = { slot: '2026-12-11T05:23:00.000Z', at: '2026-12-11T05:25:00Z' };
+    lose(w);
+    advance(w, '2026-12-11T05:36:00Z');
+    assert.match((await t.clock.round()).failure, /^no scheduled workflow seen any more on org \(2 before\)/, name);
+    assert.ok(t.pings().at(-1).startsWith('/KEY123/clock/log'), 'logged at first');
+    advance(w, '2026-12-11T06:07:00Z');
+    await t.clock.round();
+    assert.ok(t.pings().at(-1).startsWith('/KEY123/clock/fail'), 'red once it has lasted 30 minutes');
+    assert.ok(t.state.launched['org/a#10'], 'the launches are kept meanwhile');
+    // A restart (an update of the stack) does not clear the alarm.
+    const again = setup(w);
+    again.state.seen = loadState(t.dir).seen;
+    assert.match((await again.clock.round()).failure, /seen any more on org/, `${name}, after a restart`);
+    w.repos[1] = full();
+    w.installations = [{ id: 1, account: { login: 'org' } }];
+    advance(w, '2026-12-11T06:30:00Z');
+    assert.equal((await t.clock.round()).failure, null, `${name}, back`);
   }
+});
+
+test('blind (RC-79): one account lost among two is named; nothing ever seen, an unreadable repository or an account taken out is not a loss', async () => {
+  const two = world([repo('org/a', [wf(10)])], { installations: [{ id: 1, account: { login: 'Org' } }, { id: 2, account: { login: 'other' } }] });
+  two.repos[2] = [repo('other/x', [wf(20)])];
+  const t = setup(two, { config: { accounts: ['org', 'other'] } });
+  await t.clock.round();
+  assert.deepEqual(t.state.seen, { org: 1, other: 1 });
+  two.repos[2] = [];
+  advance(two, '2026-12-11T05:36:00Z');
+  assert.match((await t.clock.round()).failure, /any more on other \(1 before\)/);
+  const out = setup(two);
+  out.state.seen = { org: 1, other: 1 };
+  assert.equal((await out.clock.round()).failure, null, 'taken out of CLOCK_ACCOUNTS');
+  assert.deepEqual(out.state.seen, { org: 1 });
+  const fresh = setup(world([]));
+  assert.equal((await fresh.clock.round()).failure, null, 'nothing seen yet');
+  const w = world([repo('org/a', [wf(10)])]);
+  w.fail = (m, p) => (p === '/repos/org/a/actions/workflows' ? new Response('{"message":"Not Found"}', { status: 404 }) : undefined);
+  const refused = setup(w);
+  refused.state.seen = { org: 1 }; // a restart: nothing known, and the only repository refuses
+  assert.equal((await refused.clock.round()).failure, null, 'reported as coverage unknown instead');
+  assert.deepEqual(refused.state.seen, { org: 1 });
 });
 
 test('after an outage only the last missed slot is caught up, not a burst', async () => {
@@ -498,7 +577,7 @@ test('launch (M-c): a slot given up after the launch attempts is reported in -la
   const other = build();
   for (let m = 0; m < 60; m++) { other.w.time = other.start + m * 60_000; await other.t.clock.round(); }
   assert.match(other.t.lastBody('clock-late'), /given up/);
-  other.w.repos[1][0].workflows[0].runs.push({ id: 9, event: 'push', status: 'completed', created_at: new Date(other.w.time).toISOString() });
+  other.w.repos[1][0].workflows[0].runs.push({ id: 9, event: 'workflow_dispatch', status: 'completed', created_at: new Date(other.w.time).toISOString() });
   for (let m = 0; m < 6; m++) { other.w.time += 60_000; await other.t.clock.round(); }
   assert.ok(!/given up/.test(other.t.lastBody('clock-late') ?? ''), 'cleared once a run exists');
 });

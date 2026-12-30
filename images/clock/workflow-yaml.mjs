@@ -83,6 +83,23 @@ function flowTriggers(text, problems) {
   return { names: items.map((s) => key(s).trim()).filter(Boolean).map(unquote), crons };
 }
 
+// Are all the brackets opened in a flow value closed again (outside quotes)?
+function closed(text) {
+  let depth = 0;
+  let quote = null;
+  for (const c of text) {
+    if (quote) {
+      if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === '[' || c === '{') depth++;
+    else if (c === ']' || c === '}') depth--;
+  }
+  return depth <= 0;
+}
+
+// A cron with its value, as only a schedule item holds (an input named "cron" has a mapping there).
+const CRON_LINE = /\bcron["']?\s*:\s*["'\d*@]/;
+
 // A cheap test, before any reading: can this file hold a `schedule` trigger? (A superset: a comment or a job named
 // "schedule" passes too. A file that fails it is never scheduled.)
 export const mentionsSchedule = (yaml) => /\bschedule\b/.test(yaml);
@@ -92,7 +109,12 @@ export function readTriggers(yaml) {
   const lines = yaml.replace(/\r/g, '').split('\n').map(stripComment);
   const at = lines.findIndex((l) => l.trim() && indentOf(l) === 0 && keyValue(l)?.key === 'on');
   if (at < 0) return { crons: [], dispatch: false, schedule: false, problems: ['no top-level "on:" key'] };
-  const { rest } = keyValue(lines[at]);
+  let { rest } = keyValue(lines[at]);
+  // `on: {` or `on: [` closed on a later line: one inline value, its lines joined.
+  if (/^[[{]/.test(rest)) {
+    for (let i = at + 1; i < lines.length && !closed(rest); i++) rest += ` ${lines[i].trim()}`;
+    if (!closed(rest)) problems.push('"on:" opens a bracket that is never closed');
+  }
   const names = new Set();
   const crons = []; // {cron, timezone}
   let schedule = false;
@@ -151,6 +173,12 @@ export function readTriggers(yaml) {
         }
       }
     }
+  }
+  // The last net: a cron under "on:" that no form above tied to "schedule" (an anchor, for example) is reported, never dropped.
+  if (!schedule && !problems.length) {
+    const next = lines.findIndex((l, i) => i > at && l.trim() && indentOf(l) === 0);
+    const section = `${rest}\n${lines.slice(at + 1, next < 0 ? undefined : next).join('\n')}`;
+    if (CRON_LINE.test(section)) problems.push('a cron under "on:" that the clock cannot read');
   }
   const seen = new Set();
   const schedules = crons.filter((c) => c.cron !== null && !seen.has(`${c.cron}|${c.timezone}`) && seen.add(`${c.cron}|${c.timezone}`));

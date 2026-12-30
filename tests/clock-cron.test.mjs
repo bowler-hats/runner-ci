@@ -131,6 +131,20 @@ test('workflow file: what cannot be read is reported, not guessed', () => {
   assert.match(readTriggers('on:\n  schedule:\n    - cron: >\n        0 0 * * *\n').problems.join(), /cannot read cron/);
 });
 
+test('workflow file (RC-79): an inline "on:" over several lines is read; a cron that no form ties to "schedule" is reported', () => {
+  const Z = [{ cron: '5 4 * * *', timezone: 'Europe/Paris' }];
+  const flow = readTriggers('on: {\n  push: {branches: [main]}, # comment }\n  schedule: [\n    {cron: "5 4 * * *", timezone: Europe/Paris},\n  ],\n  workflow_dispatch: {}\n}\njobs: {}\n');
+  assert.deepEqual([flow.schedules, flow.dispatch, flow.schedule, flow.problems], [Z, true, true, []]);
+  const list = readTriggers('on: [push,\n  workflow_dispatch]\njobs: {}\n');
+  assert.deepEqual([list.dispatch, list.schedule, list.problems], [true, false, []]);
+  assert.match(readTriggers('on: {\n  schedule: [{cron: "5 4 * * *"}],\njobs: x\n').problems.join(), /never closed/);
+  const net = (text) => readTriggers(text).problems.join();
+  assert.match(net('on: &t\n  schedule:\n    - cron: "5 4 * * *"\njobs: {}\n'), /a cron under "on:"/, 'an anchor');
+  assert.match(net('on: &t {schedule: [{cron: "5 4 * * *"}]}\njobs: {}\n'), /a cron under "on:"/);
+  assert.match(net('on:\n  schedule: [\n    {cron: "5 4 * * *"},\n  ]\n'), /cannot read/, 'a list over several lines under its key');
+  assert.equal(net('on:\n  workflow_dispatch:\n    inputs:\n      cron:\n        description: "0 0 * * *"\njobs:\n  a:\n    env: {cron: "1"}\n'), '', 'an input or a job value named cron is not a schedule');
+});
+
 test('workflow file: comments are stripped outside quotes only', () => {
   assert.equal(stripComment('a: "x # y" # c'), 'a: "x # y"');
   assert.equal(stripComment("a: 'it''s # in' # c"), "a: 'it''s # in'");
