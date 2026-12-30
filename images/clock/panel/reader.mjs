@@ -7,6 +7,9 @@
 // - every 5 minutes: the list of repositories, the registers of the projects (the only files the App may read).
 import { machineOf } from './machines.mjs';
 import { readReport, readDue, readAlert } from './report.mjs';
+
+// Said as the board says the urgent gaps of the report (panel.js): the repository, then the case in its own words.
+const urgentOf = (repo, text) => (repo && repo !== 'organisation' ? `${repo} : ${text}` : text.charAt(0).toUpperCase() + text.slice(1));
 import { readRegister } from './registers.mjs';
 
 const MINUTE = 60_000;
@@ -48,10 +51,11 @@ const VALIDATE = /^À valider par [^:\n]{1,40}:[ \t]*(.+)$/m;
 export const askOf = (body) => VALIDATE.exec(body ?? '')?.[1].trim() ?? null;
 export const riskOf = (body) => /^Risk:[ \t]*(.+)$/m.exec(body ?? '')?.[1].trim() ?? null;
 
-// What a pull request of a public repository does, in French: the first sentence of its French section.
+// What a pull request of a public repository does, in French: the first sentence of its French section, whose lines may be folded.
 export function frenchOf(body) {
-  const line = /^## Détail \(français\)[ \t]*\r?\n([^]*)/m.exec(body ?? '')?.[1].split(/\r?\n/).find((l) => l.trim() && !/^\s*(#|<!--|[A-Z][a-zé]+:)/.test(l));
-  return line?.replace(/^\s*[-*]\s+/, '').replace(/[*`]/g, '').split(/(?<=[.!?])\s/)[0].trim().slice(0, 200) || null;
+  const text = /^## Détail \(français\)[ \t]*\n([^]*)/m.exec((body ?? '').replace(/\r/g, ''))?.[1].split(/\n\s*\n|\n(?=\s*(?:[-*]|\d+\.)\s)/).map((t) => t.trim()).find((t) => t && !/^(#|<!--|[|>]|[A-Z][a-zé]+:)/.test(t));
+  const said = text?.split(/\n(?=[A-Z][a-zé]+:)/)[0].replace(/^([-*]|\d+\.)\s+/, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`]/g, '').replace(/\s+/g, ' ').split(/(?<=[^.\s]{3}[.!?])\s/)[0].trim();
+  return !said ? null : said.length > 200 ? `${said.slice(0, 199).replace(/\s\S*$/, '')}…` : said;
 }
 
 // Where a pull request was made: the thread and the project its body links to (written by the sessions that open them).
@@ -225,7 +229,7 @@ export function createReader({ config, client, tokens, machines, log, versions =
       if (found) {
         reportRepo = r; report = readReport(found); lostReport = !report;
         due = readDue(found, config.dueFile ? await fileOf(r, config.dueFile) : null);
-        alerts = l.filter((i) => !i.pull_request && /^Urgent\b/.test(i.title)).map(readAlert);
+        alerts = l.filter((i) => !i.pull_request && /^Urgent\b/.test(i.title)).flatMap(readAlert);
         return;
       }
     }
@@ -331,8 +335,8 @@ export function createReader({ config, client, tokens, machines, log, versions =
     if (refused) broken.push({ what: `Machines du ${config.server} illisibles`, detail: 'GitHub ne donne pas la liste des runners à l’appli du panneau', todo: 'Sur GitHub, vérifier les droits de l’appli.' });
     if (report && now() - Date.parse(report.at) > 7 * 60 * MINUTE) broken.push({ what: 'Contrôle à l’arrêt', detail: 'aucun passage depuis plus de 7 h', todo: 'Regarder le dernier passage du contrôle sur GitHub.', url: report.url });
     if (lostReport) broken.push({ what: 'Contrôle introuvable', detail: `le ticket « ${config.reportTitle} » est fermé, ou a changé de forme`, todo: 'Regarder le dernier passage du contrôle sur GitHub.' });
-    // An urgent gap is a line of the report, which the board already counts, and an issue: said once.
-    if (!report?.list.some((g) => g.urgent)) for (const { repo, why, ...a } of alerts) broken.push({ ...a, alert: true, todo: 'Ouvrir le ticket : il dit quoi vérifier.', ...(why && { why }), ...(repo && { repo }) });
+    // An urgent gap is a line of the report, which the board shows by itself, and a line of an issue: said once.
+    for (const { repo, text, kind, url } of alerts) if (!report?.list.some((g) => g.urgent && g.repo === repo && g.text === text)) broken.push({ what: urgentOf(repo, text), detail: kind === text ? 'alerte urgente du contrôle' : kind, alert: true, todo: 'Ouvrir le ticket : il dit quoi vérifier.', url, ...(repo && repo !== 'organisation' && { repo }) });
     signatures.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     jobs.sort((a, b) => Date.parse(a.started ?? a.created) - Date.parse(b.started ?? b.created) || a.id - b.id);
     return { org: config.org, server: config.server, repos: out, machines: { ...machines.state(), ...(refused && { unread: true }) }, jobs, signatures, broken, services: services(), gaps: report, due, topics: topics(all), projects: projects(all) };

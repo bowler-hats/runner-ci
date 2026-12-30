@@ -15,7 +15,7 @@ function page() {
   const document = { querySelector: one, querySelectorAll: (s) => lists[s] ?? [], addEventListener() {}, contains: () => true, body: element(), documentElement: element(), activeElement: null };
   const c = vm.createContext({ document, addEventListener() {}, setInterval() {}, localStorage: { getItem: () => null, setItem() {} }, CSS: { escape: (x) => x }, innerWidth: 1000, innerHeight: 800, console });
   vm.runInContext(code, c);
-  return { one, lists, column, context: c, run: (x) => vm.runInContext(x, c), render: (s) => { c.state = s; vm.runInContext('render(state)', c); } };
+  return { one, known, lists, column, context: c, run: (x) => vm.runInContext(x, c), render: (s) => { c.state = s; vm.runInContext('render(state)', c); } };
 }
 const live = readFileSync(new URL('../images/clock/panel/public/live.js', import.meta.url), 'utf8');
 const at = () => new Date().toISOString(), days = (n) => new Date(Date.now() + n * 864e5).toISOString();
@@ -98,6 +98,13 @@ test('the right column: what does not fit is counted, versions go first and sign
   p.column.clientHeight = 1000;
   p.render(state());
   assert.deepEqual(Object.keys(items).map(shown), [8, 5, 5, 8], 'everything comes back when there is room');
+  for (const z of Object.keys(items)) p.lists[`${z} :is(.o,.f,.bad,.sig)`] = [];
+  p.known.set('#sign .more', null);                       // an empty zone has no line that counts
+  p.render(state());
+  assert.equal(p.one('#sign').hidden, false, 'no signature: the zone says so');
+  p.lists['#sign :is(.o,.f,.bad,.sig)'] = items['#sign'];
+  p.render(state({ signatures: [sig('widget', 1)] }));
+  assert.equal(p.one('#sign').hidden, false, 'and it is there when one comes');
 });
 
 test('an unread repository is not among those at rest', () => {
@@ -140,4 +147,16 @@ test('the foot of the page: the same urgent count as the problems, what waits fo
   assert.match(foot(), /svc soon" data-k="gaps:"><b>Contrôle<\/b><span>63 écarts, 1 alerte urgente/);
   assert.match(p.run('detail("mine:", true)'), /widget · Choose.*A-1/);
   assert.match(p.one('#topics').innerHTML, /https:\/\/b.*https:\/\/a/, 'what goes on first');
+});
+
+test('an urgent case comes before what only slows, named by its repository; a signature says what it is for in French', () => {
+  const p = page(), slow = { what: 'widget : échec sur la branche principale', detail: 'check' };
+  p.render(state({ broken: [slow, { what: 'gone : maintenant public', detail: 'k', alert: true }] }));
+  assert.equal(p.one('#why').innerHTML, 'gone : maintenant public');
+  p.render(state({ broken: [slow], gaps: { at: at(), url: 'https://x', total: 2, list: [{ urgent: true, repo: 'gone', text: 'maintenant public', url: null }] } }));
+  assert.equal(p.one('#why').innerHTML, 'gone : maintenant public');
+  p.render(state({ signatures: [{ ...sig('widget', 1), says: 'Une <phrase>.' }], repos: [{ name: 'widget', prs: [{ n: 2, title: 't', failed: true, bot: 'Renovate' }] }] }));
+  assert.match(p.one('#sign').innerHTML, /class="what">Une &lt;phrase&gt;\.</);
+  assert.match(p.run('detail("sign:widget:1", false)'), /Une &lt;phrase&gt;.*t1/);
+  assert.match(p.one('#failed').innerHTML, /widget <i>Renovate<\/i>/);
 });

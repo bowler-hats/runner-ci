@@ -63,6 +63,8 @@ test('words of a pull request: signature awaited, reason, thread, failure', () =
   assert.equal(frenchOf('What: x\n\n## Détail (français)\n\n- **Un** `outil` de plus. Et la suite.\nRelecture: y'), 'Un outil de plus.');
   assert.equal(frenchOf('## Détail (français)\n\nRelecture: y'), null);
   assert.equal(frenchOf('no section'), null);
+  assert.equal(frenchOf('## Détail (français)\r\n\r\n1. Une phrase, p. ex. pliée\r\nsur [deux](https://x) lignes. Suite.'), 'Une phrase, p. ex. pliée sur deux lignes.');
+  assert.match(frenchOf(`## Détail (français)\n\n${'mot '.repeat(80)}`), /^(mot )+mot…$/);
   assert.deepEqual(madeIn(`x ${THREAD})`), { thread: THREAD, project: 'https://claude.ai/code/project/chan_01Abc' });
   assert.equal(madeIn('https://claude.ai.evil.example/code/project/chan_1?thread=cmsg_1'), null);
   assert.ok(hasFailed([{ name: 'check', conclusion: 'failure' }], false));
@@ -127,10 +129,10 @@ test('a round: jobs, signatures, versions, breakdowns, report, topics and projec
   assert.deepEqual(s.machines, { runners: ['a'.repeat(12), 'b'.repeat(12)], builders: ['c'.repeat(12)], expected: { runners: 2, builders: 1 } });
   assert.equal(s.signatures.length, 1);
   assert.equal(s.signatures[0].link, `https://sign.example/#v=1&repo=acme%2Fwidget&rid=11&pr=1&sha=${'1'.repeat(40)}`);
-  assert.deepEqual([s.signatures[0].why, s.signatures[0].act], ['adds a secret', 'sign']);
+  assert.deepEqual([s.signatures[0].why, s.signatures[0].says, s.signatures[0].act], ['adds a secret', 'adds a secret', 'sign']);
   assert.deepEqual(widget.prs.map((p) => [p.n, p.bot, p.failed, p.thread]), [[1, null, false, THREAD], [2, null, false, null], [3, 'Renovate', true, null]]);
   assert.deepEqual(widget.version, { tag: 'v1.2.3', at: '2026-01-05T08:00:00Z' });
-  assert.deepEqual(s.broken.map((b) => b.what), ['widget : échec sur la branche principale'], 'the urgent issue is the urgent line of the report');
+  assert.deepEqual(s.broken.map((b) => b.what), ['widget : échec sur la branche principale', 'Repository gone is missing : deleted or moved'], 'the urgent issue is the urgent line of the report');
   assert.equal(s.gaps.list.length, 2);
   assert.equal(s.due.length, 4);
   assert.deepEqual(s.topics.map((t) => [t.url, t.prs.map((p) => p.n)]), [[THREAD, [1, 9]]]);
@@ -151,6 +153,14 @@ test('the second round costs nothing of the quota when nothing changed', async (
   w.now += 60_000;
   assert.ok((await r.round()).ok);
   assert.equal(w.limits.remaining, left);
+});
+
+test('a signature whose request names no reason for the owner says its French sentence, and keeps its risk line', async () => {
+  const w = world();
+  w.pulls.widget[0].body = 'Risk: a new key\n\n## Détail (français)\n\nUne clé de plus. Suite.';
+  const r = make(w);
+  await r.round();
+  assert.deepEqual([r.state().signatures[0].says, r.state().signatures[0].why], ['Une clé de plus.', 'a new key']);
 });
 
 test('without the sign page or the files, the board still says what it knows', async () => {
@@ -294,7 +304,11 @@ test('a report closed or changed is said, and found again within minutes; the ur
   w.now += 5 * 60_000; await r.round();
   assert.ok(!whats(r).includes('Contrôle introuvable'));
   const alert = r.state().broken.find((b) => b.alert);
-  assert.deepEqual([alert.what, alert.why], ['Repository gone is missing', 'repository gone is missing : deleted or moved'], 'what is concerned, not the kind of trouble');
+  assert.deepEqual([alert.what, alert.detail], ['Repository gone is missing : deleted or moved', 'a kind of trouble'], 'what is concerned, then the kind of trouble');
+  const same = '| urgent | R1 | (org) | setting `x` off \\| on | [lien](https://github.com/acme) |';
+  w.issues.tower = [kept[0], { ...kept[1], body: `${same}\n| urgent | VIS | widget | now public | [x](https://github.com/acme) |` }];
+  w.now += 5 * 60_000; await r.round();
+  assert.deepEqual(r.state().broken.filter((b) => b.alert).map((b) => [b.what, b.repo]), [['widget : now public', 'widget']], 'each case of an issue, but not the one the report already gives');
   w.issues.tower = [{ ...kept[0], body: 'another form' }];
   w.now += 61_000; await r.round();
   assert.ok(whats(r).includes('Contrôle introuvable'));

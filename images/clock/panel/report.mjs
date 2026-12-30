@@ -11,10 +11,10 @@ export function readReport(issue) {
   return { at: at ? `${at[1]}T${at[2]}:00Z` : issue.updated_at, url: issue.html_url, total: Number(total[1]), list: rowsOf(body) };
 }
 
-// An urgent issue of the same check: its title names a kind of trouble, the first row of its table what is concerned.
+// An urgent issue of the same check: its title names a kind of trouble, each row of its table one case of it.
 export function readAlert(issue) {
-  const [row, ...others] = rowsOf(issue.body ?? ''), title = issue.title.replace(/^Urgent\s*:\s*/, ''), what = row ? row.text.split(' : ')[0] : title;
-  return { what: what.charAt(0).toUpperCase() + what.slice(1), detail: `alerte urgente du contrôle${others.length ? `, et ${others.length} de plus dans le ticket` : ''}`, why: row?.text ?? null, repo: row && row.repo !== 'organisation' ? row.repo : null, url: issue.html_url };
+  const kind = issue.title.replace(/^Urgent\s*:\s*/, ''), rows = rowsOf(issue.body ?? '');
+  return (rows.length ? rows : [{ repo: null, text: kind }]).map(({ repo, text }) => ({ repo, text, kind, url: issue.html_url }));
 }
 
 const iso = (t) => (Number.isFinite(t) ? new Date(t).toISOString() : null);
