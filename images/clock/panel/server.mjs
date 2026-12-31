@@ -21,17 +21,15 @@ const ASSETS = { '/': ['index.html', 'text/html; charset=utf-8'], '/panel.css': 
 const SCREENS = 50;
 
 const page = (title, body) => `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>
-<style>:root{color-scheme:light dark}body{font:18px/1.5 system-ui,sans-serif;max-width:36rem;margin:12vh auto;padding:0 1.2rem;background:light-dark(#f3f7fb,#071b2f);color:light-dark(#0b2239,#e9f2fb)}h1{font-size:1.6rem}input,button{font:inherit;padding:.6rem .9rem;border-radius:.5rem;border:1px solid light-dark(#8aa0b6,#4d7294);background:light-dark(#fff,#0c2640);color:inherit}button{background:light-dark(#0a5a92,#7fd4ff);color:light-dark(#fff,#071b2f);border:0;cursor:pointer;font-weight:600}button.second{background:none;color:inherit;border:1px solid}form{margin:1.2rem 0;display:flex;gap:.7rem;flex-wrap:wrap}.bad{color:light-dark(#a8322a,#ff8f8f)}code{background:#8883;padding:0 .3rem;border-radius:.2rem}</style>
+<style>:root{color-scheme:light dark}body{font:18px/1.5 system-ui,sans-serif;max-width:36rem;margin:12vh auto;padding:0 1.2rem;background:light-dark(#f3f7fb,#071b2f);color:light-dark(#0b2239,#e9f2fb)}h1{font-size:1.6rem}input,button{font:inherit;padding:.6rem .9rem;border-radius:.5rem;border:1px solid light-dark(#8aa0b6,#4d7294);background:light-dark(#fff,#0c2640);color:inherit}button{background:light-dark(#0a5a92,#7fd4ff);color:light-dark(#fff,#071b2f);border:0;cursor:pointer;font-weight:600}form{margin:1.2rem 0;display:flex;gap:.7rem;flex-wrap:wrap}.bad{color:light-dark(#a8322a,#ff8f8f)}code{background:#8883;padding:0 .3rem;border-radius:.2rem}</style>
 <h1>${esc(title)}</h1>${body}</html>
 `;
 const loginPage = (error) => page('Panneau de l’usine', `${error ? `<p class="bad" role="alert">${esc(error)}</p>` : ''}<form method="post" action="/login"><input type="password" name="password" aria-label="Mot de passe" autocomplete="current-password" autofocus required><button>Entrer</button></form>`);
+// The right on a few files ("Single file") is not asked here: GitHub refuses it in a manifest (HTTP 422, seen on 31 December 2026). The owner adds it in the App's settings.
 function createPage(config, state, base) {
   const action = `https://github.com/organizations/${encodeURIComponent(config.org)}/settings/apps/new?state=${state}`;
-  const plain = { ...manifest(config, base), setup_url: `${base}/` };
-  const full = { ...plain, default_permissions: { ...plain.default_permissions, single_file: 'read' }, single_file_name: FILES[0], single_file_paths: FILES };
-  const form = (m, label, cls = '') => `<form method="post" action="${esc(action)}"><input type="hidden" name="manifest" value="${esc(JSON.stringify(m))}"><button class="${cls}">${label}</button></form>`;
-  return page('Créer l’appli GitHub du panneau', `<p>Le panneau lit l’organisation <code>${esc(config.org)}</code> avec sa propre appli, en lecture seule : travaux, contrôles, PR, tickets et runners. Parmi les fichiers des dépôts, elle ne lit que ceux-ci : ${FILES.map((f) => `<code>${esc(f)}</code>`).join(', ')}.</p>
-${form(full, 'Créer l’appli')}<p>Si GitHub refuse à cause des fichiers, celle-ci marche aussi, sans la vue « Projets » :</p>${form(plain, 'Créer l’appli sans les fichiers', 'second')}`);
+  return page('Créer l’appli GitHub du panneau', `<p>Le panneau lit l’organisation <code>${esc(config.org)}</code> avec sa propre appli, en lecture seule : travaux, contrôles, PR, tickets et runners.</p>
+<form method="post" action="${esc(action)}"><input type="hidden" name="manifest" value="${esc(JSON.stringify({ ...manifest(config, base), setup_url: `${base}/` }))}"><button>Créer l’appli</button></form><p>La vue « Projets » demande un droit de plus, à ajouter ensuite dans les réglages de l’appli : « Single file », en lecture, sur ${FILES.map((f) => `<code>${esc(f)}</code>`).join(', ')}.</p>`);
 }
 const installPage = (app) => page('Installer l’appli sur l’organisation', `<p>L’appli existe. Il reste à l’installer, sur tous les dépôts (« All repositories »).</p><form method="get" action="${esc(installUrl(app.slug))}"><button>Installer l’appli</button></form><p>Cette page passe au panneau dans la minute qui suit.</p><script src="/live.js"></script>`);
 
@@ -75,7 +73,7 @@ export function createPanelServer(ctx) {
       return send(res, 303, '', TEXT, { location: installUrl(app.slug) });
     } catch (e) {
       ctx.log.error(`App creation: ${e.message}`);
-      return send(res, 502, page('Création refusée', '<p>GitHub n’a pas créé l’appli ; sa raison est dans le journal du conteneur.</p><p>Revenir au <a href="/">panneau</a> et prendre <b>Créer l’appli sans les fichiers</b> : tout marche, sauf la vue « Projets ». Le droit de lire ces fichiers s’ajoute ensuite dans les réglages de l’appli.</p>'));
+      return send(res, 502, page('Création refusée', '<p>GitHub n’a pas créé l’appli ; sa raison est dans le journal du conteneur.</p><p><a href="/">Revenir au panneau</a> pour recommencer.</p>'));
     } finally { creating = false; }
   }
   function events(req, res) {
