@@ -63,8 +63,21 @@ test('played: any doubt', () => {
 test('the job: always run, every step of the images on the same answer, everything played on main and by hand', () => {
   assert.match(job, /^ {4}if: \$\{\{ !cancelled\(\) && github\.event_name != 'schedule' \}\}$/m);
   assert.match(job, /fetch-depth: 2 /);
-  assert.equal(job.split('tools/images-needed.sh HEAD^1 HEAD').length, 2);
-  assert.match(job, /if \[ "\$EVENT" = pull_request \]; then\n {12}build=\$\(tools\/images-needed\.sh/, 'asked on pull requests only');
+  // The whole decision, as written: a script that breaks fails the step (no `||`), and nothing else can answer "no".
+  assert.ok(job.includes(`          set -euo pipefail
+          v=$(sed`));
+  assert.ok(job.includes(`          if [ "$EVENT" = pull_request ]; then
+            build=$(tools/images-needed.sh HEAD^1 HEAD)
+            echo "build=$build" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" != push ]; then
+            echo "build=yes" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
+          elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$v" >/dev/null 2>&1; then
+`), 'the decision');
+  // After it, a step waits for "publish" only to upload the release's files; the compose files are always read.
+  const steps = job.slice(job.indexOf('      - name: Docker >= 28')).split(/^(?= {6}- )/m);
+  const others = steps.filter((s) => !/^ {6}(?:- |  )if: steps\.v\.outputs\.build == 'yes'$/m.test(s));
+  assert.ok(steps.length - others.length >= 20, 'steps of the images');
+  for (const s of others) assert.match(s, /^ {6}- (name: \w+ compose loads |if: steps\.v\.outputs\.publish == 'yes'\n {8}uses: actions\/upload-artifact@)/);
   for (const p of patterns.trim().split('\n').slice(1)) {
     const re = new RegExp(`^${p.replace(/^!\//, '').replace(/[.]/g, '\\.').replace(/\*/g, '[^/]*')}`);
     assert.ok(files.some((f) => re.test(f)), `${p}: matches no file`);

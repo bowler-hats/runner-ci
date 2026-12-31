@@ -6,7 +6,7 @@
 # Usage: tools/images-needed.sh <base> <head>   (prints yes or no, the reason on the error output)
 set -uo pipefail
 answer() { echo "images: $2" >&2; echo "$1"; exit 0; }
-touched=$(git diff --no-renames --name-only "$1" "$2" 2>/dev/null) || answer yes "base unreadable, everything is played"
+touched=$(git diff --no-renames --ignore-submodules=none --name-only "$1" "$2" 2>/dev/null) || answer yes "base unreadable, everything is played"
 [ -n "$touched" ] || answer yes "no changed file found, everything is played"
 while IFS= read -r f; do
   [ "$f" = CHANGELOG.md ] && continue
