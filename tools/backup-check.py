@@ -6,7 +6,7 @@ Usage: python3 backup-check.py <folder>
 
 Same checks as the stack's monthly restore test, against the record the pass wrote in the copy (`github/checked.json`): each
 mirror is sound (git fsck), its branches and tags are those the pass checked, every issue, pull request and release the pass saw
-is there, every release file has its size, and the files of the settings and of the organization's rulesets are the ones the pass
+is there and its file holds it, every release file has its size, and the files of the settings and of the organization's rulesets are the ones the pass
 wrote; a repository of the record whose folder is not in the copy fails if that pass saw anything in it. Reads only; needs git
 and Python 3.7 or later, nothing else (no network).
 Exit 0 when every repository is whole, 1 when one is not, 2 when the folder cannot be checked.
@@ -37,6 +37,26 @@ def names(folder, pattern):
                 for e in os.scandir(folder) if e.is_file() and re.search(pattern, e.name)}
     except OSError:
         return set()
+
+
+def unreadable(repo, copy):
+    """Items whose file is cut short, empty or another item's: a file carries its own number or tag."""
+    parts = []
+    for kind in ('issues', 'pulls', 'releases'):
+        bad = []
+        for item in copy[kind]:
+            try:
+                with open(os.path.join(repo, kind, item + '.json'), encoding='utf-8') as f:
+                    x = json.load(f)
+                found = x['tag_name'].replace('/', '__') if kind == 'releases' else str(x['number'])
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                found = None
+            if found != item:
+                bad.append(item)
+        if bad:
+            shown = ', '.join(('' if kind == 'releases' else '#') + b for b in sorted(bad)[:5]) + ('...' if len(bad) > 5 else '')
+            parts.append('%d %s (%s)' % (len(bad), kind, shown))
+    return ['empty or unreadable in the copy: ' + ', '.join(parts)] if parts else []
 
 
 def check_mirror(mirror):
@@ -89,6 +109,7 @@ def check_repository(root, name, rec):
     lack = ['%d %s' % (n, k) for k, n in ((k, len(set(rec.get(k, [])) - copy[k])) for k in copy) if n]
     if lack:
         problems.append('missing from the copy: ' + ', '.join(lack))
+    problems += unreadable(repo, copy)
     absent = wrong = 0
     for a in rec.get('assets', []):
         path = os.path.join(repo, 'releases', a['release'], a['name'])

@@ -7,6 +7,7 @@ import { listRepositories, apiRefs, apiItems } from './repos.mjs';
 import { backupRun, cleanRemotes, copiedNames, repoDir, missedAttachments, skippedData, gitFailureText, missingLfs } from './mirror.mjs';
 import { writableProblem } from './folders.mjs';
 import { checkRepository, checkMirror } from './verify.mjs';
+import { loadSeen, saveSeen, compareSeen, countGone } from './gone.mjs';
 import { SETTINGS, ORG_RULESETS, readConfiguration, writeSettings, writeOrganizationRulesets, checkConfiguration } from './configuration.mjs';
 import { tail } from './proc.mjs';
 import { tag } from './scrub.mjs';
@@ -40,6 +41,7 @@ export function createBackup(deps) {
   const outDir = join(config.dumpDir, 'github');
   const restoreDir = join(config.dataDir, 'restore-test');
   let running = null; // 'pass' | 'restore-test' | null
+  let seen = loadSeen(config.dataDir); // what the last good check of each repository saw, and what disappeared since (gone.mjs)
   let names = []; // names of repositories known (full and short), for the scrubber
 
   // The key as a file for github-backup (it signs its own JWTs with openssl): /data/app.pem, mode 600, same place as the fallback.
@@ -76,9 +78,16 @@ export function createBackup(deps) {
   const unreadLine = (unread) => (Object.keys(unread).length ? `settings GitHub does not show to the App: ${Object.entries(unread).map(([k, n]) => `${k} (${n} repositories)`).join(', ')}` : '');
   const keptLine = (kept) => (Object.keys(kept).length ? `kept in the copy, no longer on GitHub: ${Object.entries(kept).map(([k, n]) => `${n} ${k}`).join(', ')}` : '');
 
+  const goneLine = (gone) => (Object.keys(gone).length ? `disappeared from GitHub since the last check (named on the status page): ${Object.entries(gone).map(([k, n]) => `${n} ${k}`).join(', ')}` : '');
+
   async function nightly(signal) {
     running = 'pass';
     const started = now();
+    // Attempt of the night: a failed pass is retried (schedule.mjs) and reported as failed only at the last attempt. A retry
+    // belongs to the night it retries, even past midnight: the day of the pass stays that night's.
+    const retry = Boolean(state.retryAt);
+    const night = retry && state.lastPassDay ? state.lastPassDay : dayOf(started, config.tz);
+    const found = { repositories: {}, gone: [] }; // of this attempt: added to `seen` once every repository was gone through
     const failures = []; // { repo: 'repo-ab12cd' | null, text }
     const fail = (repo, text) => failures.push({ repo, text: scrub(text) });
     let repos = [];
@@ -140,6 +149,12 @@ export function createBackup(deps) {
           record[r.name] = toRecord(r, view);
           for (const p of verdict.problems) fail(id, p);
           addKept(kept, verdict.kept);
+          // Compared from one good check to the next: a repository that fails tonight keeps its last one.
+          if (verdict.ok) {
+            const { after, gone } = await compareSeen({ config, outDir, repo: r, before: seen.repositories[r.name], view, signal });
+            found.repositories[r.name] = after;
+            found.gone.push(...gone.map((g) => ({ night, repo: r.full_name, ...g })));
+          }
         } catch (e) {
           if (signal?.aborted) throw e;
           fail(id, `check failed: ${e.message}`);
@@ -147,6 +162,20 @@ export function createBackup(deps) {
         log.info(`copied ${i + 1}/${repos.length}`);
       }
       if (signal?.aborted) throw new Error('stopping');
+      // What disappeared. A repository no longer listed keeps its folder in the copy; it is said once.
+      if (repos.length) {
+        const listedNames = new Set(repos.map((r) => r.name));
+        const left = Object.entries(seen.repositories).filter(([name]) => !listedNames.has(name));
+        found.gone.push(...left.map(([name, r]) => ({ night, repo: r.fullName, kind: 'repositories', name })));
+        const next = { repositories: { ...seen.repositories, ...found.repositories }, gone: [...seen.gone, ...found.gone] };
+        for (const [name] of left) delete next.repositories[name];
+        try {
+          saveSeen(config.dataDir, next, night);
+          seen = next;
+        } catch (e) {
+          fail(null, `what the checks saw was not written (nothing that disappeared is said tonight): ${e.message}`);
+        }
+      }
       // The organization's rulesets, once each. A repository not read tonight would be missing from their lists: the last file stays.
       try {
         if (repos.length && inherited.size === repos.length) rulesetsHash = writeOrganizationRulesets(outDir, inherited);
@@ -192,19 +221,18 @@ export function createBackup(deps) {
       fail(null, e.message);
     }
     const ok = failures.length === 0;
-    // Attempt of the night: a failed pass is retried (schedule.mjs) and reported as failed only at the last attempt. A retry
-    // belongs to the night it retries, even past midnight: the day of the pass stays that night's.
-    const retry = Boolean(state.retryAt);
+    const gone = countGone(seen.gone.filter((g) => g.night === night)); // of every attempt of the night
     const attempt = retry ? (state.attempt ?? 1) + 1 : 1;
     const final = ok || attempt >= attempts;
-    const summary = { at: started.toISOString(), seconds: Math.round((now() - started) / 1000), ok, attempt, repositories: repos.length, failures, offsite: offsiteLine, kept, lfsMissing, unread, attachments: { newlyMissed, missed: missedTotal } };
-    if (!retry || !state.lastPassDay) state.lastPassDay = dayOf(started, config.tz);
+    const summary = { at: started.toISOString(), seconds: Math.round((now() - started) / 1000), ok, attempt, repositories: repos.length, failures, offsite: offsiteLine, kept, gone, lfsMissing, unread, attachments: { newlyMissed, missed: missedTotal } };
+    if (!retry || !state.lastPassDay) state.lastPassDay = night;
     state.lastPass = summary;
     state.attempt = attempt;
     state.retryAt = final ? null : new Date(now().getTime() + RETRY_MS).toISOString();
     persist(state);
-    const body = `repositories: ${repos.length}, failed: ${new Set(failures.map((f) => f.repo ?? 'pass')).size}\n${offsiteLine}\n${keptLine(kept)}\n${lfsLine(lfsMissing)}\n${unreadLine(unread)}\n${failures.map((f) => `${f.repo ?? 'pass'}: ${f.text}`).join('\n')}`.replace(/\n+/g, '\n').trim();
+    const body = `repositories: ${repos.length}, failed: ${new Set(failures.map((f) => f.repo ?? 'pass')).size}\n${offsiteLine}\n${goneLine(gone)}\n${keptLine(kept)}\n${lfsLine(lfsMissing)}\n${unreadLine(unread)}\n${failures.map((f) => `${f.repo ?? 'pass'}: ${f.text}`).join('\n')}`.replace(/\n+/g, '\n').trim();
     for (const f of failures) log.error(`${f.repo ?? 'pass'}: ${f.text}`);
+    if (Object.keys(gone).length) log.info(goneLine(gone));
     if (!final) {
       log.warn(`pass failed (attempt ${attempt} of ${attempts}): tried again at ${state.retryAt}`);
       await pinger.ping(config.hcSlug, 'log', `attempt ${attempt} of ${attempts} failed, tried again at ${state.retryAt}\n${failures[0].text}\n${body}`);
@@ -357,6 +385,8 @@ export function createBackup(deps) {
     knownNames: () => names,
     // Short hash -> owner/name of the repositories known, for the status page alone (never the log, a signal or /status.json).
     nameMap: () => new Map(names.filter((n) => n.includes('/')).map((n) => [tag(n), n])),
+    // What disappeared, latest first, with its names: for the status page alone, like nameMap.
+    gone: () => seen.gone.toReversed(),
     status: () => ({ app: { id: app.id, slug: app.slug }, offsite: config.offsite, dumpProblem: writableProblem(config.dumpDir), lastPass: state.lastPass, lastRestore: state.lastRestore, running, reported: state.reported.length }),
   };
 }

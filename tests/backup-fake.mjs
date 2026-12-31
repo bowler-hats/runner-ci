@@ -174,12 +174,15 @@ export function fakeCopy(template, world, { attachments = {}, exit = {}, out = {
   };
 }
 
+// An item as github-backup writes it: GitHub's answer, with its number or its tag.
+export const itemFile = (kind, x) => JSON.stringify(kind === 'releases' ? { tag_name: String(x) } : { number: Number(x) });
+
 // The files of the items of a repository's copy (also used to build a restic snapshot).
 export function writeItems(dir, r) {
   const it = itemsOf(r);
   for (const kind of ['issues', 'pulls', 'releases']) {
     mkdirSync(join(dir, kind), { recursive: true });
-    for (const x of it[kind]) writeFileSync(join(dir, kind, `${String(x).replaceAll('/', '__')}.json`), '{}');
+    for (const x of it[kind]) writeFileSync(join(dir, kind, `${String(x).replaceAll('/', '__')}.json`), itemFile(kind, x));
   }
   for (const a of r.assets ?? []) {
     mkdirSync(join(dir, 'releases', a.release), { recursive: true });

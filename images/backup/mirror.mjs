@@ -1,5 +1,6 @@
 // The copy of one repository by github-backup (pinned, installed in /opt/gb), and what its output folder holds.
 import { readdirSync, readFileSync, existsSync, statSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { run, tail } from './proc.mjs';
@@ -122,6 +123,22 @@ export function dumpItems(outDir, name) {
   const dir = repoDir(outDir, name);
   const names = (kind, re) => new Set(items(join(dir, kind), re).map((e) => e.name.replace(/\.json$/, '')));
   return { issues: names('issues', /^\d+\.json$/), pulls: names('pulls', /^\d+\.json$/), releases: names('releases', /\.json$/) };
+}
+
+// The items of the copy whose file does not hold them (`dump`: dumpItems): cut short, empty, or another item's. A file is GitHub's
+// answer as the tool wrote it, so it carries its own number or tag. { issues, pulls, releases }: names.
+export async function unreadableItems(outDir, name, dump) {
+  const bad = { issues: [], pulls: [], releases: [] };
+  for (const kind of Object.keys(bad)) {
+    for (const item of dump[kind]) {
+      try {
+        const x = JSON.parse(await readFile(join(repoDir(outDir, name), kind, `${item}.json`), 'utf8'));
+        if ((kind === 'releases' ? x.tag_name.replaceAll('/', '__') : String(x.number)) === item) continue;
+      } catch { /* not JSON, or without its number or tag */ }
+      bad[kind].push(item);
+    }
+  }
+  return bad;
 }
 
 // The files of a release, where github-backup puts them; their size, or null when absent.
