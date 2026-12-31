@@ -45,7 +45,7 @@ const gone = [['branches', 'feature/example'], ['tags', 'v1.0.0'], ['issues', 7]
 const status = {
   app: { id: 1, slug: 'acme-backup' }, installUrl: 'https://github.com/apps/acme-backup/installations/new', offsite: 'restic', running: null,
   next: { passLocal: '2026-01-06 02:30 Europe/Paris', restoreTest: '2026-02-01' },
-  lastPass: { at: '2026-01-05T01:30:00Z', ok: false, seconds: 95, repositories: 12, offsite: 'restic', attachments: { missed: 3, newlyMissed: 1 }, unread: { rulesets: 2 }, kept: { branches: 4 }, failures: failed },
+  lastPass: { at: '2026-01-05T01:30:00Z', ok: false, seconds: 95, repositories: 12, offsite: 'restic: snapshot 0a1b2c3d written', attachments: { missed: 3, newlyMissed: 1 }, unread: { rulesets: 2 }, kept: { branches: 4 }, failures: failed },
   lastRestore: { at: '2026-01-01T02:00:00Z', ok: true, checked: 12, source: 'restic', failures: [] },
 };
 const backup = {
@@ -56,8 +56,8 @@ const backup = {
 const clock = {
   '/clock-create': clockSetupPage(readClockConfig({ CLOCK_ORG: 'acme' }), 'state', 'http://192.0.2.10:8787'),
   '/clock': clockStatusPage({
-    app: { id: 1, slug: 'acme-clock' }, installUrl: installUrl('acme-clock'), served: ['acme'], ignored: [{ login: 'example', reason: 'not in the list' }],
-    covered: 12, uncovered: 1, problems: 2, discoveredAt: '2026-01-05T09:30:00.000Z', lastTour: { at: '2026-01-05T09:59:00.000Z', dispatched: 1, cancelled: 0 },
+    app: { id: 1, slug: 'acme-clock' }, installUrl: installUrl('acme-clock'), served: ['acme'], ignored: [{ login: 'example', reason: 'account not listed in CLOCK_ACCOUNTS' }],
+    covered: 12, uncovered: 1, problems: 2, discoveredAt: '2026-01-05T09:50:00.000Z', lastTour: { at: '2026-01-05T09:59:00.000Z', dispatched: 1, cancelled: 0 },
   }),
 };
 const plain = { '/guide': guide, ...clock, ...backup };
