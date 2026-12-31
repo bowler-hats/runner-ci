@@ -33,6 +33,25 @@ export function readSpending(issue) {
   return github || judge || paused ? { github, judge, paused } : null;
 }
 
+// The use of the Claude plan, which a computer signed in to it writes in an issue of its own beside the report; the panel
+// itself has no access to the plan. Numbers and dates only; another shape is null: not connected. When
+// the computer's clock runs ahead, the time GitHub gives the issue stands for the reading's.
+export function readPlan(issues, now) {
+  for (const i of issues) {
+    if (i.pull_request || i.title !== 'Forfait Claude') continue;
+    let x;
+    try { x = JSON.parse(/<!-- forfait: (\{.*\}) -->/.exec(i.body ?? '')?.[1] ?? 'null'); } catch { continue; }
+    const share = (v) => Number.isFinite(v) && v >= 0 && v <= 100, end = (r) => (Number.isFinite(r) && r > x.t && r - x.t <= 8 * 864e5 ? iso(r) : null);
+    if (!x || !share(x.p) || !Number.isFinite(x.t) || x.t <= 0) continue;
+    const at = x.t > now + 6e5 ? Date.parse(i.updated_at) : x.t;
+    if (!(at <= now + 6e5)) continue;
+    const session = share(x.s?.p) && end(x.s.r) ? { used: x.s.p, resets: end(x.s.r) } : null;
+    const models = (Array.isArray(x.m) ? x.m.slice(0, 5) : []).filter((m) => share(m?.p) && typeof m.n === 'string' && /^[\w .-]{1,20}$/.test(m.n)).map((m) => ({ name: m.n, used: m.p, resets: end(m.r) }));
+    return { at: iso(at), used: x.p, resets: end(x.r), session, models };
+  }
+  return null;
+}
+
 const iso = (t) => (Number.isFinite(t) && Math.abs(t) <= 864e13 ? new Date(t).toISOString() : null); // beyond, a date throws
 // file: the text of the wanted state, or null when the App may not read it (names and dates only, then).
 export function readDue(issue, file) {

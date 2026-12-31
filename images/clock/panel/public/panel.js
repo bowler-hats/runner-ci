@@ -143,7 +143,7 @@ function without(why) { if (S) S.trouble = why; tick(); }
 // judge's is an estimate (≈), from what its answers used.
 const LINK = "non relié", NEAR = .8, OLD = 7 * 36e5, usd = (v) => `${v.toFixed(2)} $`;
 function costs() {
-  const { github, judge, paused } = S.spending, month = new Date(now()).toISOString().slice(0, 7);
+  const { github, judge, paused } = S.spending ?? {}, month = new Date(now()).toISOString().slice(0, 7);
   const line = (name, x, about, full) => {
     if (!x) return { name, said: "non lu" };
     if (now() - ms(x.at) > OLD) return { name, said: `pas lu depuis ${ago(x.at).replace("il y a ", "")}` };
@@ -152,13 +152,24 @@ function costs() {
     const short = x.partial || x.since > `${month}-01`;
     return { name, ...x, short, about: about ? (short ? "au moins ≈ " : "≈ ") : "", pace: day > 6 && !(x.since > `${month}-01`) ? x.used / day * days : null, c: full ? "over" : x.used > 0 && x.used >= NEAR * x.limit ? "soon" : "" };
   };
-  return [line(`GitHub${github?.product && (github.product !== "Actions" || github.extra) ? ` (${esc(github.product)})` : ""}, mois`, github, false, github?.used > 0 && github.used >= github.limit), line("Juge de la garde, mois", judge, true, judge?.full), { name: "Crédit API des fils", said: paused ? `en pause depuis le ${paused.slice(8)}/${paused.slice(5, 7)}` : "non lu" }, { name: "Forfait Claude, semaine", said: LINK }];
+  return [line(`GitHub${github?.product && (github.product !== "Actions" || github.extra) ? ` (${esc(github.product)})` : ""}, mois`, github, false, github?.used > 0 && github.used >= github.limit), line("Juge de la garde, mois", judge, true, judge?.full), { name: "Crédit API des fils", said: paused ? `en pause depuis le ${paused.slice(8)}/${paused.slice(5, 7)}` : "non lu" }, plan()];
+}
+// The plan's week, read by a computer that may be off: past three hours its share is a floor ("au moins"), in grey and
+// without a bar; past the reset it says nothing any more. A model close to its own limit is named.
+const ASLEEP = 3 * 36e5;
+function plan() {
+  const x = S.plan, name = "Forfait Claude, semaine", old = x && now() - ms(x.at) > ASLEEP;
+  if (!x) return { name, plan: true, said: LINK };
+  if (x.resets ? now() >= ms(x.resets) : old) return { name, plan: true, said: x.resets ? "pas lu depuis la remise à zéro" : `pas lu depuis ${ago(x.at).replace("il y a ", "")}` };
+  const models = x.models.filter((m) => m.used > x.used && m.used >= 90 && !(m.resets && now() >= ms(m.resets))), top = Math.max(x.used, ...models.map((m) => m.used)), pct = (v) => `${Math.floor(v)} %`;
+  const text = [pct(x.used), ...models.map((m) => `${esc(m.name)} ${pct(m.used)}`)].join(", ");
+  return { name, ...x, plan: true, old, text, share: top, c: top >= 100 ? "over" : top >= 90 ? "soon" : "" };
 }
 function spend() {
-  $("#spend").hidden = !S.spending;
-  if (!S.spending) return;
-  const l = costs(), short = l.some((x) => x.short || x.said && x.said !== LINK && !x.said.startsWith("en pause"));
-  put("#spend", `<span class="head"><b>Dépenses et limites</b><span class="calm">${short ? "chiffres incomplets" : l.some((x) => x.c) ? "" : "aucune limite proche"}</span></span>` + l.map((x) => `<span class="sp ${x.c ?? ""}"><b>${x.name}</b><span class="v">${x.said ?? `<b>${x.about}${usd(x.used)}</b> sur ${x.limit} $`}</span>${x.said ? "" : `<span class="g"><i style="width:${x.limit ? Math.min(100, 100 * x.used / x.limit) : x.used ? 100 : 0}%"></i></span>`}</span>`).join(""));
+  $("#spend").hidden = !S.spending && !S.plan;
+  if (!S.spending && !S.plan) return;
+  const l = costs(), short = l.some((x) => !x.plan && (x.short || x.said && !x.said.startsWith("en pause")));
+  put("#spend", `<span class="head"><b>Dépenses et limites</b><span class="calm">${short ? "chiffres incomplets" : l.some((x) => x.c) ? "" : "aucune limite proche"}</span></span>` + l.map((x) => `<span class="sp ${x.c ?? ""}"><b>${x.name}</b><span class="v">${x.said ?? (x.old ? (x.c ? `<b>au moins ${x.text}</b>` : `au moins ${x.text}`) + `, ${ago(x.at)}` : x.plan ? `<b>${x.text}</b>` : `<b>${x.about}${usd(x.used)}</b> sur ${x.limit} $`)}</span>${x.said || x.old ? "" : `<span class="g"><i style="width:${x.share ?? (x.limit ? Math.min(100, 100 * x.used / x.limit) : x.used ? 100 : 0)}%"></i></span>`}</span>`).join(""));
 }
 
 // The right column never cuts anything that waits for someone without saying so: what does not fit is counted in a line that opens the whole list.
@@ -255,10 +266,10 @@ function detail(key, full) {
     return wrap("Contrôle", `<p>${many(S.gaps.total ?? S.gaps.list.length, "écart")} entre les réglages et ce qui est voulu, ${urgents()}.</p><p class="mut">Dernier passage ${ago(S.gaps.at)}.</p>` + (full ? `<ul>${by.map(([n, l]) => `<li class="st go2 ${l.some((g) => g.urgent) ? "f" : "q"}" data-k="gaps:${esc(n)}" tabindex="0"><span>${esc(n)}</span><span>${many(l.length, "écart")}</span></li>`).join("")}</ul><div class="acts">${gh(S.gaps.url, "Ticket sur GitHub")}</div>` : ""));
   }
   if (kind === "spend") {
-    if (!S.spending) return null;
-    const [g, j] = costs(), pace = (x) => (x.c === "over" ? "Limite atteinte. " : x.pace ? `À ce rythme, ${x.about}${usd(x.pace)} à la fin du mois. ` : "");
+    if (!S.spending && !S.plan) return null;
+    const [g, j, , f] = costs(), pace = (x) => (x.c === "over" ? "Limite atteinte. " : x.pace ? `À ce rythme, ${x.about}${usd(x.pace)} à la fin du mois. ` : "");
     const say = (x, more) => `<p><b>${x.name}</b> : ${x.said ?? `${x.about}${usd(x.used)} sur ${x.limit} $`}.</p><p class="mut">${x.said ? "" : `${pace(x)}${more}Relevé ${ago(x.at)}.`}</p>`;
-    return wrap("Dépenses et limites", say(g, g.extra ? `Hors budget : ${usd(g.extra)}. ` : "") + say(j, `Estimation d’après les jetons de ses avis${j.partial ? ", dont certains n’ont pas pu être lus" : ""}${j.since > `${j.month}-01` ? `, comptés depuis le ${day(j.since)}` : ""}. `) + (full ? `<div class="acts">${gh(`https://github.com/organizations/${S.org}/settings/billing`, "Facture GitHub")}${gh("https://platform.claude.com/cost", "Console Claude")}${gh("https://claude.ai/settings/usage", "Forfait Claude")}</div>` : ""));
+    return wrap("Dépenses et limites", say(g, g.extra ? `Hors budget : ${usd(g.extra)}. ` : "") + say(j, `Estimation d’après les jetons de ses avis${j.partial ? ", dont certains n’ont pas pu être lus" : ""}${j.since > `${j.month}-01` ? `, comptés depuis le ${day(j.since)}` : ""}. `) + (S.plan ? `<p><b>${f.name}</b> : ${f.said ?? (f.old ? "au moins " : "") + f.text}.</p><p class="mut">${f.said ? "" : `${f.resets ? `Remise à zéro ${new Date(f.resets).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}. ` : ""}${f.session && !f.old && now() < ms(f.session.resets) ? `Limite de 5 h : ${Math.floor(f.session.used)} %. ` : ""}`}Relevé ${ago(S.plan.at)}.</p>` : "") + (full ? `<div class="acts">${gh(`https://github.com/organizations/${S.org}/settings/billing`, "Facture GitHub")}${gh("https://platform.claude.com/cost", "Console Claude")}${gh("https://claude.ai/settings/usage", "Forfait Claude")}</div>` : ""));
   }
   if (kind === "bots") {
     const l = S.repos.flatMap((r) => r.prs.filter((p) => p.bot === "Renovate").map((p) => [r.name, p]));

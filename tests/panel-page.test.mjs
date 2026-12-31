@@ -174,6 +174,42 @@ test('spending: the pace of the month once a week has passed; a limit reached sa
   assert.ok(/12\.00/.test(soon) && !soon.includes('À ce rythme'), 'too early to say');
 });
 
+test('plan: its week with a bar; read long ago, a floor in words without a bar; past the reset, nothing; off, the card stays complete', () => {
+  const p = page(), text = () => p.one('#spend').innerHTML, month = new Date().toISOString().slice(0, 7);
+  const github = { at: at(), month, used: 12.4, limit: 60, product: 'Actions', extra: 0 }, judge = { at: at(), month, used: 8.1, limit: 30, since: `${month}-01`, partial: false, full: false };
+  const spending = { github, judge, paused: '2026-12-15' }, week = { at: at(), used: 60.7, resets: days(3), session: null, models: [] };
+  const line = (plan, o = { spending }) => { p.render(state({ ...o, plan: plan && { ...week, ...plan } })); return text().split('<span class="sp ')[4]; };
+  assert.match(line(null), /^"><b>Forfait Claude, semaine<.*non relié/);
+  assert.match(text(), /aucune limite proche/);
+  assert.match(line({}), /^"><b>Forfait Claude, semaine<\/b><span class="v"><b>60 %<\/b><.*width:60\.7%/);
+  const old = line({ at: days(-14 / 24) });
+  assert.ok(/^">.*<span class="v">au moins 60 %, il y a 14 h</.test(old) && !/width|<b>au/.test(old), old);
+  assert.match(text(), /aucune limite proche/, 'a computer that is off is no missing figure');
+  assert.match(line({ at: days(-2.9 / 24) }), /width/);
+  assert.ok(!/width/.test(line({ at: days(-3.1 / 24) })));
+  assert.match(line({ at: days(-1), used: 91 }), /^soon">.*<b>au moins 91 %<\/b>, il y a 1 j/, 'near its limit: the color stays');
+  assert.ok(/pas lu depuis la remise à zéro/.test(line({ at: days(-1), used: 100, resets: days(-.1) })) && !/100 %|width|over/.test(line({ at: days(-1), used: 100, resets: days(-.1) })));
+  assert.match(line({ at: days(-1), resets: null }), /pas lu depuis 1 j/);
+  assert.match(line({ resets: null }), /width/);
+  assert.deepEqual([89.9, 90, 99.9, 100].map((used) => /^\w*/.exec(line({ used }))[0]), ['', 'soon', 'soon', 'over']);
+  assert.match(line({ used: 99.9 }), /99 %/, 'never rounded up to the limit');
+  assert.match(line({ models: [{ name: 'Fable', used: 100 }, { name: 'Other', used: 89 }] }), /^over">.*<b>60 %, Fable 100 %<\/b>.*width:100%/);
+  assert.match(line({ models: [{ name: 'Fable', used: 100, resets: days(-.1) }] }), /^">.*<b>60 %<\/b>/, 'a model whose own week is over');
+  assert.match(line({ used: 95, models: [{ name: 'Fable', used: 92 }] }), /<b>95 %<\/b>/, 'a model under the total adds nothing');
+  assert.match(line({}, {}), /60 %/, 'without the report\'s figures too');
+  p.render(state({ spending, plan: { ...week, session: { used: 30, resets: days(.1) } } }));
+  const more = p.run('detail("spend:", true)');
+  assert.ok(/Forfait Claude, semaine<\/b> : 60 %\./.test(more) && /Remise à zéro \w+ \d+/.test(more) && /Limite de 5 h : 30 %\./.test(more), more);
+  p.render(state({ spending, plan: { ...week, session: { used: 30, resets: days(-.1) } } }));
+  assert.ok(!p.run('detail("spend:", true)').includes('5 h'));
+  p.render(state({ spending, plan: { ...week, at: days(-14 / 24), session: { used: 30, resets: days(.1) } } }));
+  assert.ok(/: au moins 60 %\./.test(p.run('detail("spend:", true)')) && !p.run('detail("spend:", true)').includes('5 h'));
+  p.render(state({ plan: week }));
+  assert.match(p.run('detail("spend:", true)'), /60 %/);
+  p.render(state({ spending, plan: null }));
+  assert.ok(!p.run('detail("spend:", true)').includes('Forfait Claude, semaine'));
+});
+
 test('a problem met elsewhere than on GitHub does not say its button leads there', () => {
   const p = page(), button = (url) => { p.render(state({ broken: [{ key: 'k', what: 'x', detail: 'y', url }] })); return p.run('detail("bad:k", true)'); };
   assert.match(button('https://github.com/acme'), /Voir sur GitHub/);

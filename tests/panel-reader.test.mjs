@@ -6,7 +6,7 @@ import { readConfig, PERMISSIONS, FILES } from '../images/clock/panel/config.mjs
 import { createMachines, machineOf, GRACE } from '../images/clock/panel/machines.mjs';
 import { createReader, pace, awaitsSignature, hasFailed, askOf, riskOf, frenchOf, madeIn, roundSleep, FAST, IDLE, SLOWEST } from '../images/clock/panel/reader.mjs';
 import { readRegister, statusOf, shortTitle } from '../images/clock/panel/registers.mjs';
-import { readReport, readDue, readSpending } from '../images/clock/panel/report.mjs';
+import { readReport, readDue, readSpending, readPlan } from '../images/clock/panel/report.mjs';
 import { world, fakeFetch, KEYS, REGISTER, ARCHIVE, REPORT, WANTED, THREAD } from './panel-fake.mjs';
 
 const quiet = { info() {}, warn() {}, error() {} };
@@ -88,6 +88,45 @@ test('spending: each part with its date; what is missing or misshapen is null, n
   assert.deepEqual([github({ h: 3 }).extra, github({ h: -3 }).extra], [3, 0]);
   for (const e of [1e20, null, '']) assert.equal(readDue({ body: `<!-- etat: ${JSON.stringify({ perissables: { P: { e } } })} -->` })[0].at, null, `no date, neither 1970 nor a stopped round: ${e}`);
   for (const x of [{ body: REPORT }, { body: '<!-- etat: {broken} -->' }, spent({}), spent('x'), undefined]) assert.equal(readSpending(x), null);
+});
+
+const WEEK_END = T0 + 3 * 864e5, planned = (o, x) => ({ title: 'Forfait Claude', body: `Text.\n<!-- forfait: ${JSON.stringify({ t: T0, p: 60, r: WEEK_END, ...o })} -->`, ...x });
+
+test('plan: read from the issue of its name; another shape, a share out of bounds or a date to come is null', () => {
+  const read = (o, x) => readPlan([planned(o, x)], T0);
+  assert.deepEqual(read({ s: { p: 30, r: T0 + 36e5 }, m: [{ n: 'Fable', p: 95, r: T0 + 864e5 }, { n: '<b>', p: 5 }, { n: 'x', p: 'y' }, null, { p: 5 }, { n: null, p: 5 }, { n: ['A'], p: 5 }] }), {
+    at: '2026-01-05T09:00:00.000Z', used: 60, resets: '2026-01-08T09:00:00.000Z', session: { used: 30, resets: '2026-01-05T10:00:00.000Z' }, models: [{ name: 'Fable', used: 95, resets: '2026-01-06T09:00:00.000Z' }] });
+  assert.deepEqual([read({ s: { p: 101, r: T0 + 1 }, m: 'x' }).session, read({ s: { p: 5 } }).session, read({ m: 'x' }).models], [null, null, []]);
+  for (const r of [null, 'x', T0 - 1, T0 + 9 * 864e5, 1e20]) assert.equal(read({ r }).resets, null, `no such reset: ${r}`);
+  for (const o of [{ p: -1 }, { p: 101 }, { p: '60' }, { p: null }, { t: 0 }, { t: null }, { t: T0 + 6.1e5 }, { t: 1e20 }]) assert.equal(read(o), null, JSON.stringify(o));
+  assert.equal(read({ t: T0 + 5.9e5 }).at, new Date(T0 + 5.9e5).toISOString());
+  assert.equal(read({ t: T0 + 6.1e5 }, { updated_at: '2026-01-05T08:00:00Z' }).at, '2026-01-05T08:00:00.000Z', 'a clock ahead: the time GitHub gives');
+  assert.equal(read({ r: T0 + 1 }).resets, '2026-01-05T09:00:00.001Z');
+  for (const x of [{ title: 'Forfait' }, { pull_request: {} }, { body: null }, { body: '<!-- forfait: {broken} -->' }, { body: '<!-- forfait: null -->' }]) assert.equal(read({}, x), null, JSON.stringify(x));
+  assert.equal(readPlan([planned({}, { body: 'a namesake' }), planned({ p: 7 })], T0).used, 7);
+});
+
+test('plan: read with the report, in the same answer; its limit reached is a problem until the reset, however old the reading', async () => {
+  const w = world(), r = make(w), plain = await r.round().then(() => r.state());
+  assert.equal(plain.plan, null);
+  w.issues.tower = [...w.issues.tower, planned({ t: w.now, p: 99, r: w.now + 864e5 })];
+  const spent = () => r.state().broken.some((b) => b.key === 'spent:plan');
+  w.now += 61_000; await r.round();
+  assert.deepEqual([r.state().plan.used, spent()], [99, false]);
+  w.issues.tower = [w.issues.tower[0], planned({ t: w.now, p: 100, r: w.now + 864e5 })];
+  w.now += 61_000; await r.round();
+  assert.ok(spent());
+  w.now += 20 * 36e5; await r.round();
+  assert.ok(spent(), 'a share only grows until the reset');
+  w.now += 5 * 36e5; await r.round();
+  assert.ok(!spent(), 'reset');
+  w.issues.tower = [w.issues.tower[0], planned({ t: w.now, p: 100, r: null })];
+  w.now += 61_000; await r.round();
+  assert.ok(spent(), 'no reset said: a fresh reading holds');
+  w.now += 3 * 36e5; await r.round();
+  assert.ok(!spent());
+  w.issues.tower = []; w.now += 61_000; await r.round();
+  assert.equal(r.state().plan, null, 'gone with the report');
 });
 
 test('spending: a limit reached is a problem this month only; GitHub stops, the judge only stays silent', async () => {
