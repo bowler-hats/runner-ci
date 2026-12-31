@@ -129,6 +129,15 @@ test('spending: each figure beside its limit, near it said by its color; missing
   assert.match(j, /^over".*au moins ≈ 29\.00/);
   assert.match(t, /non lu/);
   assert.ok(!text().includes('aucune limite proche'));
+  const threads = { at: at(), month, used: 42, limit: 150, partial: false, full: false };
+  t = lines({ github, judge, threads, paused: null })[2];
+  assert.match(t, /^"><b>Crédit API des fils, mois<.*<b>≈ 42\.00 \$<\/b> sur 150 \$.*width:28%/);
+  assert.match(text(), /aucune limite proche/);
+  assert.match(lines({ github, judge, threads: { ...threads, used: 0 }, paused: null })[2], /≈ 0\.00 \$/, 'open and not used yet');
+  assert.match(lines({ github, judge, threads: { ...threads, full: true, partial: true }, paused: null })[2], /^over".*au moins ≈ 42/);
+  p.run('open("spend:")');
+  assert.match(p.one('#body').innerHTML, /Crédit API des fils, mois<\/b> : au moins ≈ 42\.00 \$ sur 150 \$.*Limite atteinte\. Estimation donnée par chaque appel, dont certains sans coût connu/);
+  lines({ github: { ...github, used: 48, product: 'gros fichiers' }, judge: { ...judge, used: 29, full: true, partial: true }, paused: null });
   assert.match(text(), /chiffres incomplets/, 'said beside a line near its limit too: the reduced card hides the others');
   lines({ github: { ...github, used: 48 }, judge, paused: '2026-12-15' });
   assert.ok(!/chiffres incomplets|aucune limite/.test(text()));

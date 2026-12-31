@@ -78,7 +78,10 @@ const GH = { t: T0, m: '2026-01', u: 12.4, l: 60, p: 'actions' }, JUDGE = { t: T
 test('spending: each part with its date; what is missing or misshapen is null, never zero', () => {
   assert.deepEqual(readSpending(spent({ github: GH, juge: { ...JUDGE, i: 2 }, fils: { d: '2025-12-15' } })), {
     github: { at: '2026-01-05T09:00:00.000Z', month: '2026-01', used: 12.4, limit: 60, product: 'Actions', extra: 0 },
-    judge: { at: '2026-01-05T09:00:00.000Z', month: '2026-01', used: 8.1, limit: 30, since: '2026-01-01', partial: true, full: false }, paused: '2025-12-15' });
+    judge: { at: '2026-01-05T09:00:00.000Z', month: '2026-01', used: 8.1, limit: 30, since: '2026-01-01', partial: true, full: false }, threads: null, paused: '2025-12-15' });
+  const threads = (o) => readSpending(spent({ fils: { ...GH, l: 150, ...o } }));
+  assert.deepEqual(threads({ i: 1 }), { github: null, judge: null, threads: { at: '2026-01-05T09:00:00.000Z', month: '2026-01', used: 12.4, limit: 150, partial: true, full: false }, paused: null });
+  assert.deepEqual([threads({ x: T0 }).threads.full, threads({ u: 0 }).threads.used, threads({ u: 'x' })], [true, 0, null]);
   const s = readSpending(spent({ github: { ...GH, u: '<b>' }, juge: { ...JUDGE, x: T0, d: 'x' } }));
   assert.equal(s.github, null);
   assert.deepEqual([s.judge.full, s.judge.since, s.paused], [true, null, null]);
@@ -137,11 +140,11 @@ test('spending: a limit reached is a problem this month only; GitHub stops, the 
     await r.round();
     return r.state();
   };
-  const near = await seen({ github: GH, juge: JUDGE });
+  const near = await seen({ github: GH, juge: JUDGE, fils: GH });
   assert.equal(near.spending.github.used, 12.4);
   assert.ok(!near.broken.some((b) => b.key?.startsWith('spent:')));
-  const over = (await seen({ github: { ...GH, u: 60 }, juge: { ...JUDGE, x: T0 } })).broken.filter((b) => b.key?.startsWith('spent:'));
-  assert.deepEqual(over.map((b) => [b.key, !!b.stop]), [['spent:github', true], ['spent:judge', false]]);
+  const over = (await seen({ github: { ...GH, u: 60 }, juge: { ...JUDGE, x: T0 }, fils: { ...GH, x: T0 } })).broken.filter((b) => b.key?.startsWith('spent:'));
+  assert.deepEqual(over.map((b) => [b.key, !!b.stop]), [['spent:github', true], ['spent:judge', false], ['spent:threads', false]]);
   const none = await seen({ github: { ...GH, p: 'packages', u: 0, l: 0 }, juge: JUDGE });
   assert.ok(!none.broken.some((b) => b.key?.startsWith('spent:')), 'nothing spent on a budget of nothing');
   const packages = (await seen({ github: { ...GH, p: 'packages', u: 0.4, l: 0 }, juge: JUDGE })).broken.find((b) => b.key === 'spent:github');

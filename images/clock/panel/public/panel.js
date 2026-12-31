@@ -140,10 +140,10 @@ function render(state) {
 function without(why) { if (S) S.trouble = why; tick(); }
 
 // What the month costs, each line beside its limit. A figure that is missing or old is said in words, without a bar; the
-// judge's is an estimate (≈), from what its answers used.
+// judge's and the sessions' are estimates (≈), from what their calls used.
 const LINK = "non relié", NEAR = .8, OLD = 7 * 36e5, usd = (v) => `${v.toFixed(2)} $`;
 function costs() {
-  const { github, judge, paused } = S.spending ?? {}, month = new Date(now()).toISOString().slice(0, 7);
+  const { github, judge, threads, paused } = S.spending ?? {}, month = new Date(now()).toISOString().slice(0, 7);
   const line = (name, x, about, full) => {
     if (!x) return { name, said: "non lu" };
     if (now() - ms(x.at) > OLD) return { name, said: `pas lu depuis ${ago(x.at).replace("il y a ", "")}` };
@@ -152,7 +152,7 @@ function costs() {
     const short = x.partial || x.since > `${month}-01`;
     return { name, ...x, short, about: about ? (short ? "au moins ≈ " : "≈ ") : "", pace: day > 6 && !(x.since > `${month}-01`) ? x.used / day * days : null, c: full ? "over" : x.used > 0 && x.used >= NEAR * x.limit ? "soon" : "" };
   };
-  return [line(`GitHub${github?.product && (github.product !== "Actions" || github.extra) ? ` (${esc(github.product)})` : ""}, mois`, github, false, github?.used > 0 && github.used >= github.limit), line("Juge de la garde, mois", judge, true, judge?.full), { name: "Crédit API des fils", said: paused ? `en pause depuis le ${paused.slice(8)}/${paused.slice(5, 7)}` : "non lu" }, plan()];
+  return [line(`GitHub${github?.product && (github.product !== "Actions" || github.extra) ? ` (${esc(github.product)})` : ""}, mois`, github, false, github?.used > 0 && github.used >= github.limit), line("Juge de la garde, mois", judge, true, judge?.full), paused ? { name: "Crédit API des fils", said: `en pause depuis le ${paused.slice(8)}/${paused.slice(5, 7)}` } : line("Crédit API des fils, mois", threads, true, threads?.full), plan()];
 }
 // The plan's week, read by a computer that may be off: past three hours its share is a floor ("au moins"), in grey and
 // without a bar; past the reset it says nothing any more. A model close to its own limit is named.
@@ -267,9 +267,9 @@ function detail(key, full) {
   }
   if (kind === "spend") {
     if (!S.spending && !S.plan) return null;
-    const [g, j, , f] = costs(), pace = (x) => (x.c === "over" ? "Limite atteinte. " : x.pace ? `À ce rythme, ${x.about}${usd(x.pace)} à la fin du mois. ` : "");
+    const [g, j, t, f] = costs(), pace = (x) => (x.c === "over" ? "Limite atteinte. " : x.pace ? `À ce rythme, ${x.about}${usd(x.pace)} à la fin du mois. ` : "");
     const say = (x, more) => `<p><b>${x.name}</b> : ${x.said ?? `${x.about}${usd(x.used)} sur ${x.limit} $`}.</p><p class="mut">${x.said ? "" : `${pace(x)}${more}Relevé ${ago(x.at)}.`}</p>`;
-    return wrap("Dépenses et limites", say(g, g.extra ? `Hors budget : ${usd(g.extra)}. ` : "") + say(j, `Estimation d’après les jetons de ses avis${j.partial ? ", dont certains n’ont pas pu être lus" : ""}${j.since > `${j.month}-01` ? `, comptés depuis le ${day(j.since)}` : ""}. `) + (S.plan ? `<p><b>${f.name}</b> : ${f.said ?? (f.old ? "au moins " : "") + f.text}.</p><p class="mut">${f.said ? "" : `${f.resets ? `Remise à zéro ${new Date(f.resets).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}. ` : ""}${f.session && !f.old && now() < ms(f.session.resets) ? `Limite de 5 h : ${Math.floor(f.session.used)} %. ` : ""}`}Relevé ${ago(S.plan.at)}.</p>` : "") + (full ? `<div class="acts">${gh(`https://github.com/organizations/${S.org}/settings/billing`, "Facture GitHub")}${gh("https://platform.claude.com/cost", "Console Claude")}${gh("https://claude.ai/settings/usage", "Forfait Claude")}</div>` : ""));
+    return wrap("Dépenses et limites", say(g, g.extra ? `Hors budget : ${usd(g.extra)}. ` : "") + say(j, `Estimation d’après les jetons de ses avis${j.partial ? ", dont certains n’ont pas pu être lus" : ""}${j.since > `${j.month}-01` ? `, comptés depuis le ${day(j.since)}` : ""}. `) + say(t, `Estimation donnée par chaque appel${t.partial ? ", dont certains sans coût connu" : ""}. `) + (S.plan ? `<p><b>${f.name}</b> : ${f.said ?? (f.old ? "au moins " : "") + f.text}.</p><p class="mut">${f.said ? "" : `${f.resets ? `Remise à zéro ${new Date(f.resets).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}. ` : ""}${f.session && !f.old && now() < ms(f.session.resets) ? `Limite de 5 h : ${Math.floor(f.session.used)} %. ` : ""}`}Relevé ${ago(S.plan.at)}.</p>` : "") + (full ? `<div class="acts">${gh(`https://github.com/organizations/${S.org}/settings/billing`, "Facture GitHub")}${gh("https://platform.claude.com/cost", "Console Claude")}${gh("https://claude.ai/settings/usage", "Forfait Claude")}</div>` : ""));
   }
   if (kind === "bots") {
     const l = S.repos.flatMap((r) => r.prs.filter((p) => p.bot === "Renovate").map((p) => [r.name, p]));

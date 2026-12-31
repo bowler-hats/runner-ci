@@ -27,10 +27,11 @@ export function readSpending(issue) {
   const sum = (v) => Number.isFinite(v) && v >= 0;
   const part = (x) => (sum(x?.t) && iso(x.t) && /^\d{4}-\d\d$/.test(x.m) && sum(x.u) && sum(x.l) ? { at: iso(x.t), month: x.m, used: x.u, limit: x.l } : null);
   const day = (d) => (/^\d{4}-\d\d-\d\d$/.test(d ?? '') ? d : null);
-  const github = part(kept.github), judge = part(kept.juge), paused = day(kept.fils?.d);
+  const github = part(kept.github), judge = part(kept.juge), threads = part(kept.fils), paused = threads ? null : day(kept.fils?.d);
   if (github) Object.assign(github, { product: PRODUCTS.get(kept.github.p) ?? (/^\w{1,40}$/.test(kept.github.p) ? kept.github.p.replaceAll('_', ' ') : null), extra: sum(kept.github.h) ? kept.github.h : 0 });
   if (judge) Object.assign(judge, { since: day(kept.juge.d), partial: kept.juge.i > 0, full: sum(kept.juge.x) });
-  return github || judge || paused ? { github, judge, paused } : null;
+  if (threads) Object.assign(threads, { partial: kept.fils.i > 0, full: sum(kept.fils.x) });
+  return github || judge || threads || paused ? { github, judge, threads, paused } : null;
 }
 
 // The use of the Claude plan, which a computer signed in to it writes in an issue of its own beside the report; the panel
