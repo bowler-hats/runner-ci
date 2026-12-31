@@ -377,7 +377,7 @@ test('ci: the clock, backup and builder images are built, tested, scanned, expor
   // Nothing that makes the workflow riskier: same triggers, same rights as before the clock.
   assert.deepEqual([...ci.split('\npermissions:')[0].matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]), ['pull_request', 'push', 'schedule', 'workflow_dispatch']);
   assert.deepEqual(Object.fromEntries(Object.entries(jobs).map(([n, j]) => [n, capabilities(j)])),
-    { checks: [], 'fonts-reference': [], images: [], publish: ['packages', 'id-token', 'attestations'], release: ['contents'], 'deploy-files': [], deploy: ['contents'],
+    { checks: [], 'fonts-reference': [], images: [], publish: ['packages', 'id-token', 'attestations'], release: ['contents'], 'deploy-files': [], deploy: ['contents', 'checks'],
       'site-build': [], site: ['pages', 'id-token', 'environment'], common: [], version: [], 'before-after': [], check: [], 'weekly-images': [], 'weekly-scan': ['security-events'] });
   assert.doesNotMatch(jobs['weekly-scan'], /^\s+run:|actions\/checkout/m, 'the job that writes to the Security tab runs no file of the repository');
 });

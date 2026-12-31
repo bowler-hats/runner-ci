@@ -34,8 +34,11 @@ case "$*" in
   *git/blobs*) [ "$STUB_BLOB" = fail ] && exit 1; printf '%040x\n' "$RANDOM" ;;
   *git/trees*) echo tree-new ;;
   *git/ref/heads/deploy*) [ "$STUB_BRANCH" = missing ] && exit 1; echo c0 ;;
+  *git/commits/c0*.message*) echo "runner-ci v$STUB_HELD" ;;
   *git/commits/c0*) echo "$STUB_BRANCH" ;;
+  *check-runs*) [ "$STUB_CHECK" != fail ] || exit 1 ;;
   *git/commits*) echo c1 ;;
+  *git/refs*) [ "$(grep -c 'git/refs' "$STUB_LOG")" -gt "$STUB_REFUSED" ] || exit 1 ;;
 esac
 `;
 
@@ -54,10 +57,11 @@ function prepare() {
   return dir;
 }
 
-function run(branch, blob = 'ok') {
+function run(branch, blob = 'ok', { held = '1.2.2', check = 'ok', refused = 0 } = {}) {
   const dir = prepare();
   fs.mkdirSync(path.join(dir, 'bin'));
   fs.writeFileSync(path.join(dir, 'bin', 'gh'), STUB, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'bin', 'sleep'), '#!/bin/sh\n', { mode: 0o755 });
   const log = path.join(dir, 'log');
   fs.writeFileSync(log, '');
   let out, status = 0;
@@ -71,8 +75,12 @@ function run(branch, blob = 'ok') {
         DIR: path.join(dir, 'out'),
         BRANCH: 'deploy',
         STUB_LOG: log,
+        STUB_REFUSED: String(refused),
         STUB_BRANCH: branch,
         STUB_BLOB: blob,
+        STUB_HELD: held,
+        STUB_CHECK: check,
+        GITHUB_RUN_ID: '42',
       },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -152,6 +160,38 @@ test('deploy branch: a new release is a fast-forward commit on top of the previo
   const commit = JSON.parse(calls.find(([a]) => /git\/commits --input/.test(a))[1]);
   assert.deepEqual(commit.parents, ['c0']);
   assert.ok(calls.some(([a]) => a.includes('-X PATCH repos/o/r/git/refs/heads/deploy -f sha=c1 -F force=false')));
+});
+
+test('deploy branch: the commit is marked `delivered` just before the branch moves to it', () => {
+  for (const branch of ['missing', 'tree-old']) {
+    const args = run(branch).calls.map(([a]) => a);
+    assert.match(args.at(-2), /check-runs -f name=delivered -f head_sha=c1 -f status=completed -f conclusion=success -f external_id=42$/);
+    assert.match(args.at(-1), /git\/refs/);
+  }
+  const { status, calls } = run('tree-old', 'ok', { check: 'fail' });
+  assert.notEqual(status, 0);
+  assert.ok(!calls.some(([a]) => /git\/refs/.test(a)), 'no mark, no move');
+});
+
+test('deploy branch: a mark read late is tried again, a lasting refusal fails', () => {
+  const moves = (r) => r.calls.filter(([a]) => /git\/refs/.test(a)).length;
+  for (const branch of ['missing', 'tree-old']) {
+    const late = run(branch, 'ok', { refused: 2 });
+    assert.equal(late.status, 0);
+    assert.equal(moves(late), 3);
+  }
+  const never = run('tree-old', 'ok', { refused: 99 });
+  assert.notEqual(never.status, 0);
+  assert.equal(moves(never), 5);
+  assert.match(never.out, /could not be moved to c1/);
+});
+
+test('deploy branch: an older version never replaces a newer one', () => {
+  const { status, out, calls } = run('tree-old', 'ok', { held: '1.10.0' });
+  assert.notEqual(status, 0);
+  assert.match(out, /holds v1\.10\.0, newer than v1\.2\.3/);
+  assert.ok(!calls.some(([a]) => /git\/commits --input|git\/refs/.test(a)));
+  assert.equal(run('tree-old', 'ok', { held: '1.2.3' }).status, 0, 'the same version may be repaired');
 });
 
 test('deploy branch: unchanged files write nothing', () => {
