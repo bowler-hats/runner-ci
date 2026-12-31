@@ -50,7 +50,9 @@ test('nothing of the board without the password; the cookie is bound, secure and
   assert.match(ok.headers['set-cookie'][0], /^__Host-panel=[^;]+; Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=Lax$/);
   const cookie = ok.headers['set-cookie'][0].split(';')[0];
   assert.match((await p.ask('/', { headers: { cookie } })).text, /id="verdict"/);
-  assert.equal((await p.ask('/events', { headers: { cookie: cookie.slice(0, -2) + 'AA' } })).status, 401);
+  // The first, then the last character of the signature changed: never the true cookie by chance.
+  const other = (c) => (c === 'A' ? 'B' : 'A');
+  for (const forged of [cookie.replace(/\.(.)/, (_, c) => `.${other(c)}`), cookie.slice(0, -1) + other(cookie.at(-1))]) assert.equal((await p.ask('/events', { headers: { cookie: forged } })).status, 401, forged);
   assert.equal((await p.ask('/events', { headers: { cookie: cookie.replace(/=\d/, '=9') } })).status, 401, 'a later expiry is not signed');
   p.close();
 });
@@ -95,7 +97,7 @@ test('without a usable password: only what to set', async () => {
 });
 
 test('creation of the App: read only, only the named files, a one-time code, credentials saved with mode 600', async () => {
-  const p = await start({ stage: 'create', conversion: { id: 7, slug: 'acme-panel', pem: KEYS.privateKey, client_secret: 'zzz' } }), headers = { cookie: await p.cookie() };
+  const p = await start({ stage: 'create', conversion: { id: 7, slug: 'acme-panel', pem: KEYS.privateKey, client_secret: 'CLIENTSECRET' } }), headers = { cookie: await p.cookie() };
   const { text } = await p.ask('/', { headers });
   const forms = [...text.matchAll(/name="manifest" value="([^"]+)"/g)].map((m) => JSON.parse(m[1].replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&amp;', '&')));
   assert.equal(forms.length, 2);
@@ -107,7 +109,7 @@ test('creation of the App: read only, only the named files, a one-time code, cre
   assert.deepEqual([back.status, back.headers.location], [303, 'https://github.com/apps/acme-panel/installations/new']);
   const file = path.join(p.ctx.config.dataDir, 'app.json');
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /zzz/);
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /CLIENTSECRET/);
   assert.equal((await p.ask(`/callback?code=abcdefgh12&state=${state}`, { headers })).headers.location, '/', 'no second App');
   p.close();
 });
