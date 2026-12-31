@@ -14,7 +14,7 @@ export const HEADER =
   '# Set PAT_1 (as a secret) and ORG_1 or REPO_1; change another value only to depart from it. IMAGE_* stay commented: rollback only.';
 export const CLOCK_HEADER =
   '# runner-ci clock stack, read by Dockhand as the Additional env file of the stack (deploy branch, folder clock/, written by the CI): each value is the recommended one.\n' +
-  '# Set CLOCK_ORG, and CLOCK_HC_PING_KEY (a secret in Dockhand; optional: empty means no monitoring); change another value only to depart from it. IMAGE_* stay commented: rollback only.';
+  '# Set CLOCK_ORG, and CLOCK_HC_PING_KEY (a secret in Dockhand; optional: empty means no monitoring) and PANEL_PASSWORD (a secret; optional: empty means no panel); change another value only to depart from it. IMAGE_* stay commented: rollback only.';
 
 export const BACKUP_HEADER =
   '# runner-ci backup stack, read by Dockhand as the Additional env file of the stack (deploy branch, folder backup/, written by the CI): each value is the recommended one.\n' +

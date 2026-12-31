@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Panneau de l’usine</title><link rel="stylesheet" href="/panel.css"></head>
+<body>
+<header><div class="name" id="name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 20V9l5 3V9l5 3V9l5 3V4h3v16z"/><path d="M7 16h2M12 16h2M17 16h1"/></svg><h1><strong id="verdict"></strong><span id="why"></span></h1></div><div id="nums" style="display:contents"></div><div class="sys"><div id="views" role="group" aria-label="Vue"><button data-v="now">Maintenant</button><button data-v="plans">Projets</button></div><div id="fresh" class="fresh"></div><button id="theme" class="ico"></button></div></header>
+<main><svg id="wires" aria-hidden="true"></svg>
+<section><div class="head"><h2>Dépôts</h2><span id="count"></span></div><div id="repos" class="repos"></div></section>
+<section><div class="queue"><h2>File d’attente</h2><div id="queue" style="display:contents"></div></div><div id="runners" class="zone"></div><div id="builder" class="zone"></div><div id="github" class="zone gh"></div></section>
+<section><div id="sign" class="zone sign"></div><div id="broken" class="zone" hidden></div><div id="failed" class="zone" hidden></div><div id="out" class="zone out"></div></section></main>
+<div id="board"><div id="plans" class="zone"></div><div id="topics" class="zone"></div></div>
+<footer id="services"></footer>
+<div id="tip" hidden></div><dialog><button class="ico x" aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button><div id="body"></div></dialog>
+<script src="/panel.js"></script><script src="/live.js"></script></body></html>

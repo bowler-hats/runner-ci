@@ -147,7 +147,8 @@ test('compose files: no plain value with ": " (not YAML)', () => {
 });
 
 test('public repository: no served repository name or token in the stack files', () => {
-  const clockCode = ['clock', 'backup'].flatMap((d) => fs.readdirSync(new URL(`images/${d}/`, root)).filter((f) => f.endsWith('.mjs')).map((f) => [`images/${d}/${f}`, read(`images/${d}/${f}`)]));
+  const clockCode = ['clock', 'clock/panel', 'backup'].flatMap((d) => fs.readdirSync(new URL(`images/${d}/`, root)).filter((f) => f.endsWith('.mjs')).map((f) => [`images/${d}/${f}`, read(`images/${d}/${f}`)]));
+  for (const f of fs.readdirSync(new URL('images/clock/panel/public/', root))) clockCode.push([`images/clock/panel/public/${f}`, read(`images/clock/panel/public/${f}`)]);
   for (const [f, t] of clockCode) assert.doesNotMatch(t, /bowler-hats\/(?!runner-ci)/, `${f}: another repository's name`);
   for (const [f, t] of [['docker-compose.yml', compose], ['.env.example', env], ['clock/docker-compose.yml', clockCompose], ['clock/.env.example', clockEnv], ['backup/docker-compose.yml', backupCompose], ['backup/.env.example', backupEnv], ['builder/docker-compose.yml', builderCompose], ['builder/.env.example', builderEnv]]) {
     assert.doesNotMatch(t, /bowler-hats\/(?!runner-ci)/, `${f}: served repository name (it goes in the stack's variables in Dockhand)`);
@@ -185,21 +186,24 @@ test('images: bases pinned by version and digest', () => {
   }
 });
 
-test('clock compose: hardened, non-root, read-only, bounded, volume for its data, port on every interface by default (home network)', () => {
+test('clock compose (clock and panel): hardened, non-root, read-only, bounded, a volume each, ports on every interface by default (home network)', () => {
   assert.doesNotMatch(clockCompose, /^version:/m);
   assert.doesNotMatch(clockCompose, /privileged|network_mode|docker\.sock|env_file|pid:|ipc:/);
   for (const directive of ['read_only: true', 'cap_drop: [ALL]', 'no-new-privileges:true', 'pids_limit:', 'mem_limit:', 'memswap_limit:', 'logging: *logging', 'healthcheck:'])
-    assert.equal(clockCompose.split(directive).length - 1, 1, `${directive}: expected once, on the clock`);
+    assert.equal(clockCompose.split(directive).length - 1, 2, `${directive}: expected on the clock and on the panel`);
   assert.doesNotMatch(clockCompose, /cap_add/, 'no capability added back');
-  assert.match(clockCompose, /^ {4}user: "1000:1000"/m, 'not root');
-  assert.match(clockCompose, /mem_limit: 128m\n {4}memswap_limit: 128m[^\n]*\n/, 'swap limit equal to the memory limit (no swap)');
+  assert.equal([...clockCompose.matchAll(/^ {4}user: "1000:1000"/gm)].length, 2, 'not root');
+  for (const m of ['128m', '256m']) assert.match(clockCompose, new RegExp(`mem_limit: ${m}[^\\n]*\\n {4}memswap_limit: ${m}[^\\n]*\\n`), 'swap limit equal to the memory limit (no swap)');
   assert.match(clockCompose, /^x-logging: &logging[^\n]*\n {2}driver: local$/m, 'logs rotated by the local driver');
   assert.match(clockCompose, /- "\$\{CLOCK_LISTEN:-0\.0\.0\.0\}:\$\{CLOCK_PORT:-8787\}:\$\{CLOCK_PORT:-8787\}"/, 'published on every interface unless CLOCK_LISTEN says otherwise: the server is on the home network, the page shows counts only');
   assert.match(clockCompose, /CLOCK_PUBLIC_URL: \$\{CLOCK_PUBLIC_URL:-\}/, 'optional: empty by default');
-  assert.equal([...clockCompose.matchAll(/^ {6}- "/gm)].length, 1, 'one published port');
+  assert.equal([...clockCompose.matchAll(/^ {6}- "/gm)].length, 2, 'one published port each');
+  assert.match(clockCompose, /- "\$\{PANEL_LISTEN:-0\.0\.0\.0\}:\$\{PANEL_PORT:-8789\}:\$\{PANEL_PORT:-8789\}"/, 'for a reverse proxy of the home network: the panel refuses plain HTTP and anything without its password');
+  assert.match(clockCompose, /PANEL_PASSWORD: \$\{PANEL_PASSWORD:-\}/, 'optional: without it the stack still starts');
+  assert.match(clockCompose, /^ {4}image: \*image\n {4}entrypoint: \[node, \/app\/panel\/main\.mjs\]\n {4}depends_on: \[clock\]/m, "the panel runs from the clock's image, and starts after it: a panel that cannot start never keeps the clock stopped");
   assert.match(clockCompose, /volumes:\n {6}- data:\/data\s[^\n]*\n/, 'named volume for /data, not a host folder');
-  assert.match(clockCompose, /^volumes:\n {2}data:\n/m);
-  assert.equal(clockCompose.match(/^ {4}volumes:\n((?: {6}- .*\n)+)/m)[1].trim().split('\n').length, 1, 'only the data volume is mounted: no host path');
+  assert.match(clockCompose, /^volumes:\n {2}data:\n {2}panel:\n/m);
+  assert.deepEqual([...clockCompose.matchAll(/^ {4}volumes:\n((?: {6}- .*\n)+)/gm)].map((m) => m[1].trim().split(/\s+/).slice(0, 2).join(' ') + ` ${m[1].trim().split('\n').length}`), ['- data:/data 1', '- panel:/data 1'], 'a named volume each, neither reads the other: no host path');
   assert.match(clockCompose, /CLOCK_ORG: "\$\{CLOCK_ORG:\?/, 'the organization is required');
   assert.match(clockCompose, /test: \[CMD, node, \/app\/healthcheck\.mjs\]/);
   assert.equal(compose.includes('clock'), false, 'the runners\' compose does not mention the clock: the existing installation stays as it is');
@@ -252,6 +256,11 @@ test('clock image: Node only, no npm dependency, pinned base, non-root user, fil
   assert.ok(!dir.includes('package.json') && !dir.includes('node_modules'));
   const modules = dir.filter((f) => f.endsWith('.mjs'));
   assert.ok(modules.includes('main.mjs') && modules.includes('healthcheck.mjs'));
+  assert.match(dockerfile, /^COPY panel\/ \/app\/panel\/$/m, 'the panel beside it');
+  const panel = fs.readdirSync(new URL('images/clock/panel/', root));
+  for (const f of panel.filter((x) => x.endsWith('.mjs')))
+    for (const [, spec] of read(`images/clock/panel/${f}`).matchAll(/^import .*? from '([^']+)'/gm))
+      assert.ok(spec.startsWith('node:') || (spec.startsWith('./') ? panel.includes(spec.slice(2)) : spec.startsWith('../') && modules.includes(spec.slice(3))), `panel/${f}: imports ${spec}`);
   for (const f of modules) {
     for (const [, spec] of read(`images/clock/${f}`).matchAll(/^import .*? from '([^']+)'/gm))
       assert.ok(spec.startsWith('node:') || spec.startsWith('./'), `${f}: imports ${spec}, which is not a Node built-in or a module of the image`);

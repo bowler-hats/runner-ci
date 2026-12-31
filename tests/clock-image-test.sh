@@ -16,7 +16,7 @@ verdict() { # label expected obtained
 # "github_pat_" would: it is in redact.mjs). tests/clock-image-script.test.mjs runs this very line on the sources.
 leak='-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}'
 name=clock-test-$$
-cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm -f "$name-data" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -f "$name" "$name-panel" >/dev/null 2>&1 || true; docker volume rm -f "$name-data" "$name-panel" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 inside() { docker exec "$name" sh -c "$1" >/dev/null 2>&1 && echo yes || echo no; }
 
@@ -56,6 +56,32 @@ out=$(docker run --rm "$image" 2>&1); code=$?
 verdict "no CLOCK_ORG: exit 1, names CLOCK_ORG" "1 yes" "$code $(grep -q 'CLOCK_ORG' <<<"$out" && echo yes || echo no)"
 out=$(docker run --rm -e CLOCK_ORG=test-org -e CLOCK_GRACE=5 "$image" 2>&1); code=$?
 verdict "bad CLOCK_GRACE: exit 1, names it" "1 yes" "$code $(grep -q 'CLOCK_GRACE' <<<"$out" && echo yes || echo no)"
+
+echo "== Panel (second service of the stack, from the same image)"
+panel() { # curl options
+  curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-Proto: https' "$@"
+}
+docker volume create "$name-panel" >/dev/null
+docker run -d --name "$name-panel" --user 1000:1000 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+  --pids-limit 64 --memory 256m --memory-swap 256m -e PANEL_ORG=test-org -e PANEL_PASSWORD=a-test-password \
+  -v "$name-panel:/data" -p 127.0.0.1:18789:8789 --entrypoint node \
+  --health-cmd 'node /app/panel/healthcheck.mjs' --health-interval 2s --health-timeout 4s --health-retries 3 "$image" /app/panel/main.mjs >/dev/null
+status=starting
+for _ in $(seq 1 30); do
+  status=$(docker inspect -f '{{.State.Health.Status}}' "$name-panel" 2>/dev/null || echo gone)
+  [ "$status" = healthy ] && break
+  sleep 1
+done
+verdict "panel healthy" healthy "$status"
+verdict "panel: plain HTTP refused" 403 "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18789/)"
+verdict "panel: the live stream needs the password" 401 "$(panel http://127.0.0.1:18789/events)"
+verdict "panel: a wrong password is refused" 401 "$(panel -d password=nope http://127.0.0.1:18789/login)"
+cookie=$(curl -s -D - -o /dev/null -H 'X-Forwarded-Proto: https' -d password=a-test-password http://127.0.0.1:18789/login | sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p')
+page=$(curl -s -H 'X-Forwarded-Proto: https' -H "Cookie: $cookie" http://127.0.0.1:18789/)
+verdict "panel: with it, the page that creates its App" yes "$(grep -q 'action="https://github.com/organizations/test-org/settings/apps/new?state=' <<<"$page" && echo yes || echo no)"
+verdict "panel: the App asks for no write right" no "$(grep -q '&quot;write&quot;' <<<"$page" && echo yes || echo no)"
+docker stop -t 10 "$name-panel" >/dev/null
+verdict "panel: stops on SIGTERM with exit code 0" 0 "$(docker inspect -f '{{.State.ExitCode}}' "$name-panel")"
 
 echo "== Stop"
 start=$(date +%s)

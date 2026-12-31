@@ -1,0 +1,205 @@
+// The board's script, run without a browser: a page of empty elements, enough for the words, the windows and the fold of
+// the right column. The drawing itself (sizes, colors, hover) is looked at in a browser.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+
+const code = readFileSync(new URL('../images/clock/panel/public/panel.js', import.meta.url), 'utf8');
+function element(id = '') {
+  return { id, dataset: {}, style: {}, hidden: false, innerHTML: '', textContent: '', className: '', scrollTop: 0, scrollHeight: 0, clientHeight: 0, open: false, classList: { toggle() {} }, setAttribute() {}, focus() {}, querySelector: () => null, querySelectorAll: () => [], showModal() { this.open = true; }, close() { this.open = false; }, getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }) };
+}
+function page() {
+  const known = new Map(), lists = {}, column = element();
+  const one = (s) => { if (!known.has(s)) known.set(s, Object.assign(element(s.replace(/^#/, '')), { parentElement: column })); return known.get(s); };
+  const document = { querySelector: one, querySelectorAll: (s) => lists[s] ?? [], addEventListener() {}, contains: () => true, body: element(), documentElement: element(), activeElement: null };
+  const c = vm.createContext({ document, addEventListener() {}, setInterval() {}, localStorage: { getItem: () => null, setItem() {} }, CSS: { escape: (x) => x }, innerWidth: 1000, innerHeight: 800, console });
+  vm.runInContext(code, c);
+  return { one, known, lists, column, context: c, run: (x) => vm.runInContext(x, c), render: (s) => { c.state = s; vm.runInContext('render(state)', c); } };
+}
+const live = readFileSync(new URL('../images/clock/panel/public/live.js', import.meta.url), 'utf8');
+const at = () => new Date().toISOString(), days = (n) => new Date(Date.now() + n * 864e5).toISOString();
+const sig = (repo, n) => ({ repo, n, title: `t${n}`, at: at(), link: 'https://x', act: 'sign' });
+const state = (extra = {}) => ({ at: at(), org: 'acme', server: 'serveur', machines: { runners: ['a', 'b'], builders: ['c'], expected: { runners: 2, builders: 1 } }, repos: [{ name: 'widget', prs: [] }], jobs: [], signatures: [], broken: [], services: [], gaps: null, due: [], topics: [], projects: [], ...extra });
+
+test('verdict: all well, slowed, stopped; a machine gone is named, one that cannot be read is not called missing', () => {
+  const p = page(), says = () => [p.one('#verdict').innerHTML, p.one('#why').innerHTML];
+  p.render(state());
+  assert.deepEqual(says(), ['Tout roule', 'aucun problème']);
+  p.render(state({ machines: { runners: [null, 'b'], builders: ['c'], expected: { runners: 2, builders: 1 } } }));
+  assert.deepEqual(says(), ['Ça gêne', '1 runner du serveur hors ligne']);
+  assert.match(p.one('#runners').innerHTML, /Runner 1<.*hors ligne.*Runner 2<.*libre/);
+  p.render(state({ machines: { runners: [null, null], builders: ['c'], expected: { runners: 2, builders: 1 } } }));
+  assert.equal(says()[0], 'Bloqué');
+  p.render(state({ machines: { runners: [null, null], builders: [null], expected: { runners: 2, builders: 1 }, unread: true } }));
+  assert.equal(says()[0], 'Tout roule', 'the server says by itself that the list is refused');
+  assert.match(p.one('#runners').innerHTML, /état inconnu/);
+  p.render(state({ machines: { runners: [], builders: [], expected: { runners: 0, builders: 0 }, unread: true } }));
+  assert.match(p.one('#builder').innerHTML, /état inconnu : liste illisible/);
+});
+
+test('no news: the verdict is the silence and its reason', () => {
+  const p = page();
+  p.render(state());
+  p.run('const real = Date.now; Date.now = () => real() + 120000; S.trouble = "limite"; tick()');
+  assert.deepEqual([p.one('#verdict').innerHTML, p.one('#why').innerHTML], ['Plus de nouvelles', 'limite']);
+  p.run('linked = false; tick()');
+  assert.equal(p.one('#why').innerHTML, 'le panneau ne répond plus');
+  p.run('linked = true; without("clé refusée")');
+  assert.equal(p.one('#why').innerHTML, 'clé refusée');
+});
+
+test('an open window stays on its signature or its problem when the list changes, and says when it is over', () => {
+  const p = page(), body = () => p.one('#body').innerHTML, bad = (url) => ({ key: 'main:widget:1', what: 'widget : échec', detail: 'x', url });
+  p.render(state({ signatures: [sig('widget', 1)], broken: [bad('u1')] }));
+  p.run('open("sign:widget:1")');
+  p.render(state({ signatures: [sig('other', 9), sig('widget', 1)] }));
+  assert.match(body(), /widget · PR 1/);
+  p.render(state({ signatures: [sig('other', 9)] }));
+  assert.match(body(), /Signature plus attendue/);
+  p.render(state({ broken: [bad('u1')] }));
+  p.run('open("bad:main:widget:1")');
+  p.render(state({ broken: [{ what: 'autre', detail: '', stop: true }, bad('u2')] }));
+  assert.match(body(), /widget : échec/, 'failed again: the same problem');
+});
+
+test('the window of a running job is the same text from one second to the next: only the clocks in it move', () => {
+  const p = page(), job = { id: 7, repo: 'widget', wf: 'check', name: 'tests', title: 't', state: 'run', where: 'runner', slot: 'a', created: at(), started: at(), pr: null, branch: 'main', url: 'https://x', steps: [{ name: 'One', start: at(), end: null }] };
+  p.render(state({ jobs: [job] }));
+  const first = p.run('detail("job:7", true)');
+  p.run('const real = Date.now; Date.now = () => real() + 5000');
+  assert.equal(p.run('detail("job:7", true)'), first);
+  assert.match(first, /data-since/);
+});
+
+test('expiry dates: days of the calendar, and past ones said as past', () => {
+  const p = page(), when = (d) => p.run(`when({ at: ${JSON.stringify(d)} })`);
+  p.render(state());
+  assert.deepEqual([when(days(-3)), when(days(0)), when(days(1)), when(days(30))], ['expiré depuis 3 jours', 'expire aujourd’hui', 'dans 1 jour', 'dans 30 jours']);
+  // At ten in the evening, half past midnight is tomorrow, and this morning is today, but past.
+  const evening = new Date(2026, 0, 5, 22).getTime();
+  p.run(`Date.now = () => ${evening}`);
+  const on = (...x) => new Date(...x).toISOString();
+  assert.equal(when(on(2026, 0, 6, 0, 30)), 'dans 1 jour');
+  p.render({ ...state(), at: on(evening), due: [{ name: 'T', at: on(2026, 0, 5, 8) }] });
+  assert.match(p.one('#services').innerHTML, /class="svc ko" data-k="due:"><b>Échéances<\/b><span>T expire aujourd’hui/);
+});
+
+test('the right column: what does not fit is counted, versions go first and signatures last', () => {
+  const p = page(), make = (n) => Array.from({ length: n }, () => element());
+  const items = { '#out': make(8), '#failed': make(5), '#broken': make(5), '#sign': make(8) };
+  for (const [z, l] of Object.entries(items)) p.lists[`${z} :is(.o,.f,.bad,.sig)`] = l;
+  const shown = (z) => items[z].filter((e) => !e.hidden).length;
+  Object.defineProperty(p.column, 'scrollHeight', { get: () => Object.keys(items).reduce((n, z) => n + shown(z), 0) * 10 });
+  p.column.clientHeight = 120;
+  p.render(state());
+  assert.deepEqual(Object.keys(items).map(shown), [0, 1, 3, 8]);
+  assert.deepEqual([p.one('#broken .more').textContent, p.one('#failed .more').textContent, p.one('#sign .more').hidden], ['+ 2 autres', '+ 4 autres dépôts', true]);
+  p.column.clientHeight = 1000;
+  p.render(state());
+  assert.deepEqual(Object.keys(items).map(shown), [8, 5, 5, 8], 'everything comes back when there is room');
+  for (const z of Object.keys(items)) p.lists[`${z} :is(.o,.f,.bad,.sig)`] = [];
+  p.known.set('#sign .more', null);                       // an empty zone has no line that counts
+  p.render(state());
+  assert.equal(p.one('#sign').hidden, false, 'no signature: the zone says so');
+  p.lists['#sign :is(.o,.f,.bad,.sig)'] = items['#sign'];
+  p.render(state({ signatures: [sig('widget', 1)] }));
+  assert.equal(p.one('#sign').hidden, false, 'and it is there when one comes');
+});
+
+test('an unread repository is not among those at rest', () => {
+  const p = page();
+  p.render(state({ repos: Array.from({ length: 40 }, (_, i) => ({ name: `r${i}`, prs: [], unread: i === 39 ? 'GitHub ne répond pas' : null })) }));
+  assert.match(p.one('#repos').innerHTML, /r39/);
+  assert.doesNotMatch(p.run('detail("quiet:", true)'), /r39</);
+});
+
+test('the stream: a lost one is said, a panel back without anything read gives its reason, a new version reloads', () => {
+  const p = page(), says = () => p.one('#why').innerHTML, send = (s) => p.source.onmessage({ data: JSON.stringify({ build: 'b1', ...s }) });
+  let reloads = 0;
+  Object.assign(p.context, { location: { reload() { reloads++; } }, EventSource: class { constructor() { p.source = this; } }, setTimeout() {}, clearTimeout() {} });
+  p.run(live);
+  send(state());
+  assert.equal(p.one('#verdict').innerHTML, 'Tout roule');
+  p.run('const real = Date.now; Date.now = () => real() + 120000');
+  p.source.onerror(); p.run('tick()');
+  assert.equal(says(), 'le panneau ne répond plus');
+  send({ trouble: { text: 'limite de GitHub atteinte', until: '2026-01-05T10:00:00Z' } });
+  assert.match(says(), /^limite de GitHub atteinte, reprise à \d\d:\d\d$/);
+  assert.equal(reloads, 0);
+  send({ build: 'b2' });
+  assert.equal(reloads, 1);
+});
+
+test('the start page says why nothing is read yet', async () => {
+  const why = {}, stage = { stage: 'start', trouble: { text: 'GitHub ne répond pas' } };
+  vm.runInNewContext(live, { document: { getElementById: () => why }, fetch: async () => ({ ok: true, status: 200, json: async () => stage }), location: { reload() { throw new Error('reloaded'); } }, setTimeout() {}, clearTimeout() {}, Date });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(why.textContent, 'GitHub ne répond pas');
+});
+
+test('the foot of the page: the same urgent count as the problems, what waits for a decision, what Claude is on', () => {
+  const p = page(), foot = () => p.one('#services').innerHTML, pr = (open) => ({ repo: 'widget', n: 1, title: 't', open, at: at() });
+  const base = { gaps: { at: at(), url: 'https://x', total: 63, list: [] }, projects: [{ repo: 'widget', name: 'widget', done: 1, todo: 2, later: 0, owner: [{ id: 'A-1', title: 'Choose' }, { id: 'A-2', title: 'Sign' }], lots: [], week: 1 }], topics: [{ url: 'https://a', at: at(), prs: [pr(false)] }, { url: 'https://b', at: at(), prs: [pr(true)] }] };
+  p.render(state(base));
+  assert.match(foot(), /63 écarts, aucun urgent.*1 sujet en cours.*À décider<\/b><span>2 points/);
+  p.render(state({ ...base, broken: [{ what: 'Dépôt x absent', detail: 'alerte urgente du contrôle', alert: true, url: 'https://x' }] }));
+  assert.match(foot(), /svc soon" data-k="gaps:"><b>Contrôle<\/b><span>63 écarts, 1 alerte urgente/);
+  assert.match(p.run('detail("mine:", true)'), /widget · Choose.*A-1/);
+  assert.match(p.one('#topics').innerHTML, /https:\/\/b.*https:\/\/a/, 'what goes on first');
+});
+
+test('an urgent case comes before what only slows, named by its repository; a signature says what it is for in French', () => {
+  const p = page(), slow = { what: 'widget : échec sur la branche principale', detail: 'check' };
+  p.render(state({ broken: [slow, { what: 'gone : maintenant public', detail: 'k', alert: true }] }));
+  assert.equal(p.one('#why').innerHTML, 'gone : maintenant public');
+  p.render(state({ broken: [slow], gaps: { at: at(), url: 'https://x', total: 2, list: [{ urgent: true, repo: 'gone', text: 'maintenant public', url: null }] } }));
+  assert.equal(p.one('#why').innerHTML, 'gone : maintenant public');
+  p.render(state({ signatures: [{ ...sig('widget', 1), says: 'Une <phrase>.' }], repos: [{ name: 'widget', prs: [{ n: 2, title: 't', failed: true, bot: 'Renovate' }] }] }));
+  assert.match(p.one('#sign').innerHTML, /class="what">Une &lt;phrase&gt;\.</);
+  assert.match(p.run('detail("sign:widget:1", false)'), /Une &lt;phrase&gt;.*t1/);
+  assert.match(p.one('#failed').innerHTML, /widget <i>Renovate<\/i>/);
+});
+
+test('the queue: one chip per repository and machine, since the oldest wait, and a true count of the others', () => {
+  const p = page(), T = (n) => `2026-12-30T00:0${n}:00Z`;
+  const wait = (id, repo, where, n) => ({ id, repo, where, wf: 'check', name: 'tests', title: 't', state: 'queue', created: T(n), started: null, slot: null, steps: [], pr: null, url: 'https://x' });
+  // What is written between the tags, read rather than obtained by erasing them.
+  const text = (html) => [...html.matchAll(/(?:^|>)([^<]*)/g)].map((m) => m[1]).join('');
+  const chips = (...jobs) => { p.render(state({ jobs })); return [...p.one('#queue').innerHTML.matchAll(/<button data-k="([^"]*)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[1], text(m[2].replace(/<span data-since="([^"]*)"><\/span>/, '$1'))]); };
+  assert.deepEqual(chips(wait(1, 'widget', 'builder', 5), wait(2, 'gone', 'github', 4)), [['job:2', `gone → GitHub · ${T(4)}`], ['job:1', `widget → builder · ${T(5)}`]]);
+  assert.deepEqual(chips(wait(1, 'widget', 'runner', 6), wait(2, 'widget', 'runner', 3)), [['queue:', `widget × 2 → runner · ${T(3)}`]]);
+  assert.deepEqual(chips(wait(1, 'widget', 'runner', 1), wait(2, 'widget', 'builder', 2)), [['job:1', `widget → runner · ${T(1)}`], ['job:2', `widget → builder · ${T(2)}`]]);
+  assert.deepEqual(chips(wait(1, 'a', 'runner', 1), wait(2, 'b', 'runner', 2), wait(3, 'c', 'runner', 3), wait(4, 'c', 'runner', 4), wait(5, 'd', 'runner', 5)).map((c) => c[1]).slice(2), ['+ 3']);
+  assert.match(p.run('detail("queue:", false)'), /<span>d · /);
+});
+
+test('a line from each repository to its machines is there without any hover; a crowd of jobs on GitHub shares one per repository', () => {
+  const p = page(), run = (id, repo, where) => ({ id, repo, where, wf: 'check', name: 'tests', title: 't', state: 'run', created: at(), started: at(), slot: null, steps: [], pr: null, url: 'https://x' });
+  const lines = (many, ...jobs) => { p.known.set('#github .many', many); p.render(state({ jobs })); return [...p.one('#wires').innerHTML.matchAll(/<g class="(\w*)">/g)].map((m) => m[1]); };
+  assert.deepEqual(lines(null, run(1, 'widget', 'runner'), run(2, 'widget', 'github'), run(3, 'other', 'github'), { ...run(4, 'other', 'runner'), state: 'queue' }), ['', '', '']);
+  p.run('focusRepo("widget")');
+  assert.deepEqual([...p.one('#wires').innerHTML.matchAll(/<g class="(\w*)">/g)].map((m) => m[1]), ['on', 'on', 'off']);
+  assert.deepEqual(lines({}, run(1, 'widget', 'runner'), run(2, 'widget', 'github'), run(3, 'widget', 'github'), run(4, 'other', 'github')), ['', '', '']);
+  assert.deepEqual(lines(null), []);
+});
+
+test('projects: a register read wrong is said, and none is ever called finished; a long reason is cut at its first sense', () => {
+  const p = page(), base = { repo: 'widget', name: 'widget', done: 5, todo: 0, later: 0, unread: null, owner: [], lots: [], week: 1 }, plans = () => p.one('#plans').innerHTML;
+  p.render(state({ projects: [{ ...base, unread: 'forme non reconnue' }] }));
+  assert.match(plans(), /width:0%.*registre illisible<\/b> : forme non reconnue/);
+  assert.match(plans(), /class="none">–<.*class="o ">–<\/span>/, 'nothing is counted from it');
+  p.render(state({ projects: [{ ...base, later: 1 }] }));
+  assert.match(plans(), /5 faites, aucune ouverte, 1 pour plus tard/);
+  assert.match(plans(), /class="o ">–<\/span>/, 'a register that does not say who decides is not a zero');
+  p.render(state({ broken: [{ what: 'Dépôt gone absent de la liste de l’organisation : supprimé, transféré, ou sorti de l’accès', detail: '' }] }));
+  assert.equal(p.one('#why').innerHTML, 'Dépôt gone absent de la liste de l’organisation');
+  assert.match(p.one('#broken').innerHTML, /sorti de l’accès/);
+  // Never a bare name, never half a clause: at worst whose problem it is, and where to read it.
+  const long = 'a-repository-with-a-long-name', why = (what, repo) => { p.render(state({ broken: [{ what, detail: '', repo }] })); return p.one('#why').innerHTML; };
+  assert.equal(why(`${long} : privé au passage du contrôle précédent, maintenant public`, long), `${long} : alerte, voir les problèmes`);
+  assert.equal(why('L’exigence de double authentification de l’organisation est passée de active à inactive', 'organisation'), 'Alerte, voir les problèmes');
+  assert.equal(why('gone : alerte n°12 de classification malware : @scope/some-package-with-a-long-name', 'gone'), 'gone : alerte n°12 de classification malware');
+  assert.equal(why('Liste des noms (names.txt) absente ou vide : le contrôle et la fusion sont aveugles', 'organisation'), 'Alerte, voir les problèmes');
+  assert.equal(why('gone : maintenant public', 'gone'), 'gone : maintenant public');
+});

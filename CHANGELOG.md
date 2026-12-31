@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.14.0 (2026-12-30)
+Clock stack: a second service, the panel, shows on one live screen what runs, waits, fails and needs the owner's signature across the organization, down to each step, and where each project stands. It reads GitHub with a read-only App of its own, behind a password and HTTPS; until PANEL_PASSWORD is set it shows only what to set, and the clock does not change.
+
 ## v1.13.3 (2026-12-30)
 The runner now hears a stop: a job in progress is cancelled and reported to GitHub at once instead of being cut off without a word, and a runner that GitHub shows offline for more than five minutes without a job is restarted. Docker's log no longer copies the runner's diagnostic log, which quotes the jobs; its last lines are printed only when a runner ends without any job, to say why.
 
