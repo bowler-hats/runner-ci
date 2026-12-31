@@ -448,7 +448,7 @@ test('workflows: the required checks exist (organization ruleset: check)', () =>
   const ci = Object.fromEntries(jobsOf(read('.github/workflows/ci.yml')));
   for (const name of ['checks', 'images', 'common', 'version', 'check']) assert.ok(ci[name], `job ${name} in ci.yml`);
   assert.match(ci.check, /^ {4}if: \$\{\{ always\(\) && /m, 'check runs whatever happened upstream');
-  assert.match(ci.check, /^ {4}needs: \[checks, fonts-reference, images, common, version\]$/m, 'check needs every job of the pull request CI');
+  assert.match(ci.check, /^ {4}needs: \[checks, fonts-reference, images, common, version\]$/m, 'check needs every job of the pull request CI but before-after, which only informs');
   assert.match(ci.check, /length == 5 and all/, 'check counts every job it needs');
   assert.match(ci.common, /^ {4}uses: bowler-hats\/\.github\/\.github\/workflows\/common-check\.yml@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m,
     'common calls the organization\'s common check at a pinned commit with its version tag');
@@ -471,8 +471,8 @@ test('workflows: the required checks exist (organization ruleset: check)', () =>
 
 test('renovate: never merges an update by itself, over the shared preset', () => {
   const r = JSON.parse(read('renovate.json'));
-  assert.ok(r.extends.includes('github>bowler-hats/.github:renovate-config'), 'extends the shared preset');
-  // The preset holds the setting of security updates (never merged by themselves): one here could only repeat or loosen it.
+  assert.deepEqual(r.extends, ['github>bowler-hats/.github:renovate-config'], 'extends the shared preset, and no other that could loosen it');
+  // The preset holds the setting of security updates (never merged by themselves): one value, one place.
   assert.ok(!('vulnerabilityAlerts' in r), 'security updates follow the shared preset');
   const last = r.packageRules.at(-1);
   assert.equal(last.automerge, false, 'the last rule (applied after the preset) turns automerge off');

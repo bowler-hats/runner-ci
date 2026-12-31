@@ -26,7 +26,7 @@
 #   writes it), same reusable source and pin, read-only;
 # - before-after: the pages of the panel and of the guide before and after a pull request that changes them (tests/before-after.mjs),
 #   same reusable source and pin, read-only; it informs and holds nothing, so check does not wait for it;
-# - check: the single check required on pull requests, green only when every job of the pull request CI passed;
+# - check: the single check required on pull requests, green only when every job it waits for passed;
 # - weekly: zizmor and Trivy on the published images (weekly-images, no right), findings in the Security tab (weekly-scan).
 name: CI
 on:
@@ -640,7 +640,7 @@ jobs:
 
   check:
     # The single check that the organization's rules require on pull requests: it runs whatever happened upstream (a required
-    # check that is skipped counts as passed) and fails unless every job of the pull request CI passed. No path filter.
+    # check that is skipped counts as passed) and fails unless every job it needs passed. No path filter.
     if: ${{ always() && github.event_name == 'pull_request' }}
     needs: [checks, fonts-reference, images, common, version]
     runs-on: ubuntu-26.04
