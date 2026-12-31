@@ -86,7 +86,7 @@ test('spending: each part with its date; what is missing or misshapen is null, n
   for (const o of [{ t: 1e20 }, { t: -1 }, { t: null }, { u: -1 }, { l: -1 }, { l: undefined }, { l: null }, { m: '2026' }]) assert.equal(github(o), null, JSON.stringify(o));
   assert.deepEqual(['git_lfs', 'actions_storage', 'constructor', '<b>'].map((p) => github({ p }).product), ['gros fichiers', 'actions storage', 'constructor', null]);
   assert.deepEqual([github({ h: 3 }).extra, github({ h: -3 }).extra], [3, 0]);
-  assert.equal(readDue({ body: '<!-- etat: {"perissables":{"P":{"e":1e20}}} -->' })[0].at, null, 'a date out of range does not stop the round');
+  for (const e of [1e20, null, '']) assert.equal(readDue({ body: `<!-- etat: ${JSON.stringify({ perissables: { P: { e } } })} -->` })[0].at, null, `no date, neither 1970 nor a stopped round: ${e}`);
   for (const x of [{ body: REPORT }, { body: '<!-- etat: {broken} -->' }, spent({}), spent('x'), undefined]) assert.equal(readSpending(x), null);
 });
 
@@ -103,6 +103,8 @@ test('spending: a limit reached is a problem this month only; GitHub stops, the 
   assert.ok(!near.broken.some((b) => b.key?.startsWith('spent:')));
   const over = (await seen({ github: { ...GH, u: 60 }, juge: { ...JUDGE, x: T0 } })).broken.filter((b) => b.key?.startsWith('spent:'));
   assert.deepEqual(over.map((b) => [b.key, !!b.stop]), [['spent:github', true], ['spent:judge', false]]);
+  const none = await seen({ github: { ...GH, p: 'packages', u: 0, l: 0 }, juge: JUDGE });
+  assert.ok(!none.broken.some((b) => b.key?.startsWith('spent:')), 'nothing spent on a budget of nothing');
   const packages = (await seen({ github: { ...GH, p: 'packages', u: 0.4, l: 0 }, juge: JUDGE })).broken.find((b) => b.key === 'spent:github');
   assert.deepEqual([!!packages.stop, packages.detail], [false, 'budget « paquets » : GitHub refuse la suite']);
   const old = await seen({ github: { ...GH, u: 60, t: T0 - 8 * 36e5 }, juge: { ...JUDGE, x: T0, t: T0 - 8 * 36e5 } });
@@ -291,6 +293,7 @@ test('nothing readable is never "all is well"; one repository in trouble does no
 
 test('a repository that leaves the list is said for a day; an archived one just leaves', async () => {
   const w = world(), r = make(w), all = w.repos;
+  w.issues.tower[0].body = w.issues.tower[0].body.replace(/<!-- etat[^]*/, '') + spent({ fils: { d: '2025-12-15' } }).body;
   await r.round(); w.now += 6 * 60_000;
   w.repos = [all[1]];
   await r.round();
@@ -302,6 +305,10 @@ test('a repository that leaves the list is said for a day; an archived one just 
   w.repos = all; w.now += 6 * 60_000; await r.round();
   w.repos = [{ ...all[0], archived: true }, all[1]]; w.now += 6 * 60_000; await r.round();
   assert.deepEqual(r.state().repos.map((x) => x.name), ['tower']);
+  assert.ok(r.state().spending);
+  w.now += 4 * 60_000; await r.round();                  // the report read again, the list not yet
+  w.repos = [{ ...all[1], archived: true }]; w.now += 90_000; await r.round();
+  assert.equal(r.state().spending, null, 'gone with the repository of the report');
 });
 
 test('the default branch: failures of runs a bot launches count, a trial by hand neither fails nor hides, an old failure is not lost', async () => {

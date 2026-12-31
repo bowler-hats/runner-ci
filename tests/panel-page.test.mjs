@@ -133,7 +133,10 @@ test('spending: each figure beside its limit, near it said by its color; missing
   lines({ github: { ...github, used: 48 }, judge, paused: '2026-12-15' });
   assert.ok(!/chiffres incomplets|aucune limite/.test(text()));
   assert.match(lines({ github: { ...github, extra: 7 }, judge: { ...judge, since: `${month}-29` }, paused: null })[0], /^"><b>GitHub \(Actions\), mois/);
-  assert.match(text(), /au moins ≈ 8\.10.*/, 'counted from the 29th: at least');
+  const quiet = (j) => { lines({ github, judge: { ...judge, ...j }, paused: '2026-12-15' }); return /aucune limite proche/.test(text()); };
+  assert.deepEqual([quiet({}), quiet({ partial: true }), quiet({ since: `${month}-29` })], [true, false, false]);
+  assert.match(text(), /au moins ≈ 8\.10/, 'counted from the 29th: at least');
+  assert.match(lines({ github: { ...github, used: 90 }, judge, paused: null })[0], /width:100%/);
   assert.match(lines({ github: { ...github, product: '<b>' }, judge, paused: null })[0], /GitHub \(&lt;b&gt;\)/);
   [g, j] = lines({ github: { ...github, at: days(-2) }, judge: null, paused: null });
   assert.ok(/pas lu depuis 2 j/.test(g) && !/\$|width/.test(g), 'an old figure is not shown');
@@ -162,6 +165,9 @@ test('spending: the pace of the month once a week has passed; a limit reached sa
   assert.match(both, /Limite atteinte\./);
   assert.equal(both.split('À ce rythme').length, 2);
   assert.ok(!says({ github, judge: null, paused: null }).includes('Estimation'));
+  assert.ok(!both.includes('Hors budget'));
+  assert.match(says({ github: { ...github, extra: 7 }, judge, paused: null }), /Hors budget : 7\.00 \$/);
+  assert.equal(says({ github, judge: { ...judge, full: false, since: '2026-04-03' }, paused: null }).split('À ce rythme').length, 2, 'no pace from a month counted from its third day');
   const early = '2026-04-06T12:00:00.000Z';
   on(Date.parse(early));
   const soon = says({ github: { ...github, at: early }, judge: { ...judge, at: early }, paused: null }, early);

@@ -150,14 +150,14 @@ function costs() {
     if (x.month !== month) return { name, said: "pas encore lu ce mois" };
     const day = new Date(now()).getUTCDate(), days = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate();
     const short = x.partial || x.since > `${month}-01`;
-    return { name, ...x, about: about ? (short ? "au moins ≈ " : "≈ ") : "", pace: day > 6 && !(x.since > `${month}-01`) ? x.used / day * days : null, c: full ? "over" : x.used > 0 && x.used >= NEAR * x.limit ? "soon" : "" };
+    return { name, ...x, short, about: about ? (short ? "au moins ≈ " : "≈ ") : "", pace: day > 6 && !(x.since > `${month}-01`) ? x.used / day * days : null, c: full ? "over" : x.used > 0 && x.used >= NEAR * x.limit ? "soon" : "" };
   };
   return [line(`GitHub${github?.product && (github.product !== "Actions" || github.extra) ? ` (${esc(github.product)})` : ""}, mois`, github, false, github?.used > 0 && github.used >= github.limit), line("Juge de la garde, mois", judge, true, judge?.full), { name: "Crédit API des fils", said: paused ? `en pause depuis le ${paused.slice(8)}/${paused.slice(5, 7)}` : "non lu" }, { name: "Forfait Claude, semaine", said: LINK }];
 }
 function spend() {
   $("#spend").hidden = !S.spending;
   if (!S.spending) return;
-  const l = costs(), short = l.some((x) => x.partial || x.said && x.said !== LINK && !x.said.startsWith("en pause"));
+  const l = costs(), short = l.some((x) => x.short || x.said && x.said !== LINK && !x.said.startsWith("en pause"));
   put("#spend", `<span class="head"><b>Dépenses et limites</b><span class="calm">${short ? "chiffres incomplets" : l.some((x) => x.c) ? "" : "aucune limite proche"}</span></span>` + l.map((x) => `<span class="sp ${x.c ?? ""}"><b>${x.name}</b><span class="v">${x.said ?? `<b>${x.about}${usd(x.used)}</b> sur ${x.limit} $`}</span>${x.said ? "" : `<span class="g"><i style="width:${x.limit ? Math.min(100, 100 * x.used / x.limit) : x.used ? 100 : 0}%"></i></span>`}</span>`).join(""));
 }
 

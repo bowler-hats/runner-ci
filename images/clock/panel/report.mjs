@@ -33,7 +33,7 @@ export function readSpending(issue) {
   return github || judge || paused ? { github, judge, paused } : null;
 }
 
-const iso = (t) => (Math.abs(t) <= 864e13 ? new Date(t).toISOString() : null); // beyond, a date throws
+const iso = (t) => (Number.isFinite(t) && Math.abs(t) <= 864e13 ? new Date(t).toISOString() : null); // beyond, a date throws
 // file: the text of the wanted state, or null when the App may not read it (names and dates only, then).
 export function readDue(issue, file) {
   let kept = {}, wanted = {};
