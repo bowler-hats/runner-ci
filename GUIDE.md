@@ -26,10 +26,10 @@ All five images are built by this repository's CI from `images/`; the runner has
 | `runner-ci-egress` | Base image | `ubuntu/squid:7.2-26.04_stable` |
 | `runner-ci-egress` | Copied file | `squid.conf` to `/etc/squid/egress.conf` |
 | `runner-ci-egress` | Copied file | `egress.pl` to `/usr/local/lib/egress.pl` |
-| `runner-ci-clock` | Base image | `node:24.24.0-alpine3.25` |
+| `runner-ci-clock` | Base image | `node:26.15.1-alpine3.25` |
 | `runner-ci-clock` | Copied file | `*.mjs` to `/app/` |
 | `runner-ci-clock` | Copied file | `panel/` to `/app/panel/` |
-| `runner-ci-backup` | Base image | `node:24.24.0-alpine3.25` |
+| `runner-ci-backup` | Base image | `node:26.15.1-alpine3.25` |
 | `runner-ci-backup` | Tools | `git`, `git-lfs`, `openssl`, `python3` |
 | `runner-ci-backup` | Installed | Python packages `github-backup 0.69.2` (pip, hashes required) |
 | `runner-ci-backup` | restic | `restic 0.20.0` (release binary, checked against the release SHA256SUMS) |
@@ -43,9 +43,9 @@ All five images are built by this repository's CI from `images/`; the runner has
 | `runner-ci-builder` | Copied from `ghcr.io/actions/actions-runner:2.339.1` | `/files/version` to `/opt/vm/runner-version` |
 | `runner-ci-builder` | Copied file | `runner/entrypoint.sh builder/vm.sh` to `/usr/local/bin/` |
 | `runner-ci-builder`, virtual machine | Base image | `ubuntu:26.04` |
-| `runner-ci-builder`, virtual machine | Kernel, init, Docker, transparent way out (redsocks), libraries of the runner, job tools | `linux-image-virtual`, `systemd-sysv`, `udev`, `kmod`, `iproute2`, `iptables`, `redsocks`, `sudo`, `util-linux`, `docker.io`, `docker-buildx`, `docker-compose-v2`, `libicu78`, `libssl3t64`, `libkrb5-3`, `zlib1g`, `libstdc++6`, `git`, `jq`, `curl`, `wget`, `ca-certificates`, `gnupg`, `openssl`, `unzip`, `zip`, `xz-utils`, `zstd`, `file`, `procps`, `python3`, `python3-pip`, `python3-venv`, `gh`, `skopeo` |
-| `runner-ci-builder`, virtual machine | Copied from `node:24.24.0-trixie-slim` | `/usr/local/bin/node` to `/usr/local/bin/node` |
-| `runner-ci-builder`, virtual machine | Copied from `node:24.24.0-trixie-slim` | `/usr/local/lib/node_modules/npm` to `/usr/local/lib/node_modules/npm` |
+| `runner-ci-builder`, virtual machine | Kernel, init, Docker, transparent way out (redsocks), libraries of the runner and of Node (libatomic1, since Node 26), job tools | `linux-image-virtual`, `systemd-sysv`, `udev`, `kmod`, `iproute2`, `iptables`, `redsocks`, `sudo`, `util-linux`, `docker.io`, `docker-buildx`, `docker-compose-v2`, `libicu78`, `libssl3t64`, `libkrb5-3`, `zlib1g`, `libstdc++6`, `libatomic1`, `git`, `jq`, `curl`, `wget`, `ca-certificates`, `gnupg`, `openssl`, `unzip`, `zip`, `xz-utils`, `zstd`, `file`, `procps`, `python3`, `python3-pip`, `python3-venv`, `gh`, `skopeo` |
+| `runner-ci-builder`, virtual machine | Copied from `node:26.15.1-trixie-slim` | `/usr/local/bin/node` to `/usr/local/bin/node` |
+| `runner-ci-builder`, virtual machine | Copied from `node:26.15.1-trixie-slim` | `/usr/local/lib/node_modules/npm` to `/usr/local/lib/node_modules/npm` |
 | `runner-ci-builder`, virtual machine | Copied from `adguard/dnsproxy:v0.87.1` | `/opt/dnsproxy/dnsproxy` to `/usr/local/bin/dnsproxy` |
 | `runner-ci-builder`, virtual machine | Copied from `ghcr.io/actions/actions-runner:2.339.1` | `/files/runner` to `/home/runner` |
 | `runner-ci-builder`, virtual machine | Copied file | `builder/guest/etc/` to `/etc/` |

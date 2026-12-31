@@ -264,7 +264,7 @@ test('builder: same runner version and job-started hook as the runner image, its
 
 test('clock image: Node only, no npm dependency, pinned base, non-root user, files copied by pattern', () => {
   const dockerfile = read('images/clock/Dockerfile');
-  assert.match(dockerfile, /^FROM node:24[\w.-]*@sha256:[0-9a-f]{64}$/m, 'Node 24, pinned');
+  assert.match(dockerfile, /^FROM node:26[\w.-]*@sha256:[0-9a-f]{64}$/m, 'Node 26, pinned');
   assert.match(dockerfile, /^USER node$/m);
   assert.doesNotMatch(dockerfile.replace(/^#.*$/gm, ''), /\bnpm\b|\bapk\b|\bcurl\b|package(-lock)?\.json/, 'nothing installed');
   const dir = fs.readdirSync(new URL('images/clock/', root));

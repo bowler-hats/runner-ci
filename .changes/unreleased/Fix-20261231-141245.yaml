@@ -1,0 +1,3 @@
+kind: Fix
+body: The clock, the backup and the jobs' virtual machine move from Node 24 to Node 26, the current long-term version. The virtual machine gains the system library this Node needs (libatomic1), without which npm did not start in a job.
+time: 2026-12-31T14:12:45.90632327Z

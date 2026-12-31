@@ -48,7 +48,7 @@ done
 verdict "github-backup is the pinned version" "github-backup $pinned" "$(docker exec "$name" /opt/gb/bin/github-backup --version 2>&1 | head -1)"
 verdict "restic runs" yes "$(inside 'restic version')"
 verdict "git, git-lfs and openssl run" yes "$(inside 'git --version && git lfs version && openssl version')"
-verdict "Node 24" 24 "$(docker exec "$name" node -p 'process.versions.node.split(".")[0]' 2>/dev/null)"
+verdict "Node 26" 26 "$(docker exec "$name" node -p 'process.versions.node.split(".")[0]' 2>/dev/null)"
 verdict "runs as uid 1000, not root" 1000 "$(docker exec "$name" id -u 2>/dev/null)"
 verdict "data and dump volumes writable by that user" yes "$(inside 'touch /data/probe /dump/probe && rm /data/probe /dump/probe')"
 verdict "root filesystem read-only" yes "$(inside '! touch /app/probe')"

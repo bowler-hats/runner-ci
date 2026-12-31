@@ -17,7 +17,7 @@ RUN mkdir /files \
  && test -s /files/version
 
 # Node and npm for the jobs (same image and digest as the clock's Node version, Debian build): Ubuntu's npm is years old.
-FROM node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS node
 
 # Names over HTTPS: the virtual machine's only way out is an HTTP proxy, which carries no DNS.
 FROM adguard/dnsproxy:v0.87.1@sha256:96b6d2d336a5d530f59ada015b3090ab1b3492a0bf0c34528025e852347593a0 AS dnsproxy
@@ -29,14 +29,14 @@ ARG DEBIAN_FRONTEND=noninteractive
 # REFRESH (the day, set by the CI): the packages are never older than the build day.
 ARG REFRESH=none
 
-# Kernel, init, Docker, transparent way out (redsocks), libraries of the runner, job tools.
+# Kernel, init, Docker, transparent way out (redsocks), libraries of the runner and of Node (libatomic1, since Node 26), job tools.
 # The tools are those of GitHub's runners that Docker jobs use. /tmp stays on the disk: tmp.mount would put it in memory.
 RUN echo "build of ${REFRESH}" \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       linux-image-virtual systemd-sysv udev kmod iproute2 iptables redsocks sudo util-linux \
       docker.io docker-buildx docker-compose-v2 \
-      libicu78 libssl3t64 libkrb5-3 zlib1g libstdc++6 \
+      libicu78 libssl3t64 libkrb5-3 zlib1g libstdc++6 libatomic1 \
       git jq curl wget ca-certificates gnupg openssl unzip zip xz-utils zstd file procps \
       python3 python3-pip python3-venv gh skopeo \
  && apt-get upgrade -y \
