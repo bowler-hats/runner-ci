@@ -24,6 +24,8 @@
 #   bowler-hats/.github called at a pinned commit that Renovate advances, read-only;
 # - version: the organization's version check (the number a pull request carries was computed by changie, tools/pret.sh
 #   writes it), same reusable source and pin, read-only;
+# - before-after: the pages of the panel and of the guide before and after a pull request that changes them (tests/before-after.mjs),
+#   same reusable source and pin, read-only; it informs and holds nothing, so check does not wait for it;
 # - check: the single check required on pull requests, green only when every job of the pull request CI passed;
 # - weekly: zizmor and Trivy on the published images (weekly-images, no right), findings in the Security tab (weekly-scan).
 name: CI
@@ -445,7 +447,7 @@ jobs:
     # this repository.
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
     needs: [publish]
-    uses: bowler-hats/.github/.github/workflows/version.yml@052bf33dbde04dc8da6c4c0746bfc80eacb187d6 # v1.3.3
+    uses: bowler-hats/.github/.github/workflows/version.yml@2a870a1023d2245a99e36e8499f9c44158aeb5a5 # v1.11.1
     with:
       assets: assets
     permissions:
@@ -615,7 +617,7 @@ jobs:
     # The organization's common check: its tools and configurations come from bowler-hats/.github at the pinned commit,
     # this repository is read as data. Read-only token, no secret.
     if: ${{ github.event_name != 'schedule' }}
-    uses: bowler-hats/.github/.github/workflows/common-check.yml@052bf33dbde04dc8da6c4c0746bfc80eacb187d6 # v1.3.3
+    uses: bowler-hats/.github/.github/workflows/common-check.yml@2a870a1023d2245a99e36e8499f9c44158aeb5a5 # v1.11.1
     permissions:
       contents: read
 
@@ -623,9 +625,18 @@ jobs:
     # The organization's version check: a pull request that changes a delivered path (tools/pret.conf) carries the release
     # commit written by tools/pret.sh (changie), above the base's version. Read-only token, no secret.
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
-    uses: bowler-hats/.github/.github/workflows/version-check.yml@052bf33dbde04dc8da6c4c0746bfc80eacb187d6 # v1.3.3
+    uses: bowler-hats/.github/.github/workflows/version-check.yml@2a870a1023d2245a99e36e8499f9c44158aeb5a5 # v1.11.1
     permissions:
       contents: read
+
+  before-after:
+    # Outside what check needs: it informs, and never fails on a screen.
+    if: github.event_name == 'pull_request'
+    uses: bowler-hats/.github/.github/workflows/before-after.yml@2a870a1023d2245a99e36e8499f9c44158aeb5a5 # v1.11.1
+    permissions:
+      contents: read
+    with:
+      settings: tests/before-after.mjs
 
   check:
     # The single check that the organization's rules require on pull requests: it runs whatever happened upstream (a required

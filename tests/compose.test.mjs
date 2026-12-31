@@ -378,7 +378,7 @@ test('ci: the clock, backup and builder images are built, tested, scanned, expor
   assert.deepEqual([...ci.split('\npermissions:')[0].matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]), ['pull_request', 'push', 'schedule', 'workflow_dispatch']);
   assert.deepEqual(Object.fromEntries(Object.entries(jobs).map(([n, j]) => [n, capabilities(j)])),
     { checks: [], 'fonts-reference': [], images: [], publish: ['packages', 'id-token', 'attestations'], release: ['contents'], 'deploy-files': [], deploy: ['contents'],
-      'site-build': [], site: ['pages', 'id-token', 'environment'], common: [], version: [], check: [], 'weekly-images': [], 'weekly-scan': ['security-events'] });
+      'site-build': [], site: ['pages', 'id-token', 'environment'], common: [], version: [], 'before-after': [], check: [], 'weekly-images': [], 'weekly-scan': ['security-events'] });
   assert.doesNotMatch(jobs['weekly-scan'], /^\s+run:|actions\/checkout/m, 'the job that writes to the Security tab runs no file of the repository');
 });
 
@@ -462,13 +462,18 @@ test('workflows: the required checks exist (organization ruleset: check)', () =>
     'release calls the organization\'s version workflow at a pinned commit with its version tag');
   assert.match(ci.release, /^ {4}permissions:\n {6}contents: write # [^\n]*\n(?! {6})/m, 'release holds contents: write only');
   assert.doesNotMatch(ci.release, /^ {4}secrets:/m, 'no secret passed to the shared workflow');
+  assert.match(ci['before-after'], /^ {4}uses: bowler-hats\/\.github\/\.github\/workflows\/before-after\.yml@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m,
+    'before-after calls the organization\'s workflow at a pinned commit with its version tag');
+  assert.match(ci['before-after'], /^ {4}permissions:\n {6}contents: read\n(?! {6})/m, 'before-after is read-only');
+  assert.doesNotMatch(ci['before-after'], /^ {4}secrets:/m, 'no secret beside the code of the pull request');
   assert.doesNotMatch(read('.github/workflows/ci.yml').split('\njobs:\n')[0], /paths(-ignore)?:/, 'no path filter on the workflow');
 });
 
 test('renovate: never merges an update by itself, over the shared preset', () => {
   const r = JSON.parse(read('renovate.json'));
   assert.ok(r.extends.includes('github>bowler-hats/.github:renovate-config'), 'extends the shared preset');
-  assert.equal(r.vulnerabilityAlerts?.automerge, false, 'security updates never merge by themselves');
+  // The preset holds the setting of security updates (never merged by themselves): one here could only repeat or loosen it.
+  assert.ok(!('vulnerabilityAlerts' in r), 'security updates follow the shared preset');
   const last = r.packageRules.at(-1);
   assert.equal(last.automerge, false, 'the last rule (applied after the preset) turns automerge off');
   assert.deepEqual(Object.keys(last).filter((k) => k.startsWith('match')), ['matchUpdateTypes'], 'that rule matches on update types only');
