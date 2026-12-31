@@ -1,4 +1,4 @@
-// Pages of the panel and of the guide, on made-up data and a fixed hour, for the before/after of a pull request
+// Pages of the panel, of the backup and of the guide, on made-up data and a fixed hour, for the before/after of a pull request
 // (tests/before-after.mjs). The panel is the real one, its reader and its server, in front of the fake GitHub of its tests:
 // no network, no password, nothing kept. Prints its address. Not a test file.
 import { createServer } from 'node:http';
@@ -8,6 +8,8 @@ import { readConfig } from '../images/clock/panel/config.mjs';
 import { createMachines } from '../images/clock/panel/machines.mjs';
 import { createReader } from '../images/clock/panel/reader.mjs';
 import { createPanelServer } from '../images/clock/panel/server.mjs';
+import { setupPage, statusPage } from '../images/backup/pages.mjs';
+import { readConfig as readBackupConfig } from '../images/backup/settings.mjs';
 import { renderPage } from '../tools/site.mjs';
 import { world, fakeFetch, KEYS } from './panel-fake.mjs';
 
@@ -34,9 +36,25 @@ const digest = `sha256:${'0'.repeat(64)}`;
 const images = ['runner-ci', 'runner-ci-egress'].map((name) => ({ name: `ghcr.io/bowler-hats/${name}`, version: '1.0.0', digest }));
 const guide = renderPage(readFileSync(new URL('../GUIDE.md', import.meta.url), 'utf8'), { version: '1.0.0', images });
 
+// The two pages of the backup: before its App exists, then after a night with a failure of each kind.
+const failed = [{ repo: 'repo-abc123', text: 'counts differ' }, { repo: 'repo-def456', text: 'branches and tags differ: 0 missing, 1 extra, 3 moved' }];
+const gone = [['branches', 'feature/example'], ['tags', 'v1.0.0'], ['issues', 7], ['repositories', 'old']]
+  .map(([kind, name]) => ({ night: '2026-01-04', repo: 'acme/shop', kind, name, sha: '0123456789abcdef' }));
+const status = {
+  app: { id: 1, slug: 'acme-backup' }, installUrl: 'https://github.com/apps/acme-backup/installations/new', offsite: 'restic', running: null,
+  next: { passLocal: '2026-01-06 02:30 Europe/Paris', restoreTest: '2026-02-01' },
+  lastPass: { at: '2026-01-05T01:30:00Z', ok: false, seconds: 95, repositories: 12, offsite: 'restic', attachments: { missed: 3, newlyMissed: 1 }, unread: { rulesets: 2 }, kept: { branches: 4 }, failures: failed },
+  lastRestore: { at: '2026-01-01T02:00:00Z', ok: true, checked: 12, source: 'restic', failures: [] },
+};
+const backup = {
+  '/backup-create': setupPage(readBackupConfig({ BACKUP_ORG: 'acme' }), 'state', 'http://192.0.2.10:8788'),
+  '/backup': statusPage(status, new Map([['repo-abc123', 'acme/shop'], ['repo-def456', 'acme/site']]), gone),
+};
+const plain = { '/guide': guide, ...backup };
+
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url, 'http://local');
-  if (pathname === '/guide') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(guide); }
+  if (plain[pathname]) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(plain[pathname]); }
   req.headers['x-forwarded-proto'] = 'https'; // what the reverse proxy says in front of the real panel
   if (pages[pathname]) { req.url = '/'; return pages[pathname].emit('request', req, res); }
   return (pathname === '/stage' ? setup : board).emit('request', req, res); // only the pages before the board ask for the stage
