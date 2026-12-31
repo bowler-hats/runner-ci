@@ -17,7 +17,7 @@ RUN mkdir /files \
  && test -s /files/version
 
 # Node and npm for the jobs (same image and digest as the clock's Node version, Debian build): Ubuntu's npm is years old.
-FROM node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS node
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS node
 
 # Names over HTTPS: the virtual machine's only way out is an HTTP proxy, which carries no DNS.
 FROM adguard/dnsproxy:v0.87.1@sha256:96b6d2d336a5d530f59ada015b3090ab1b3492a0bf0c34528025e852347593a0 AS dnsproxy
