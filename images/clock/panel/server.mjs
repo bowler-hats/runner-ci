@@ -29,7 +29,7 @@ const loginPage = (error) => page('Panneau de l’usine', `${error ? `<p class="
 function createPage(config, state, base) {
   const action = `https://github.com/organizations/${encodeURIComponent(config.org)}/settings/apps/new?state=${state}`;
   return page('Créer l’appli GitHub du panneau', `<p>Le panneau lit l’organisation <code>${esc(config.org)}</code> avec sa propre appli, en lecture seule : travaux, contrôles, PR, tickets et runners.</p>
-<form method="post" action="${esc(action)}"><input type="hidden" name="manifest" value="${esc(JSON.stringify({ ...manifest(config, base), setup_url: `${base}/` }))}"><button>Créer l’appli</button></form><p>La vue « Projets » demande un droit de plus, à ajouter ensuite dans les réglages de l’appli : « Single file », en lecture, sur ${FILES.map((f) => `<code>${esc(f)}</code>`).join(', ')}.</p>`);
+<form method="post" action="${esc(action)}"><input type="hidden" name="manifest" value="${esc(JSON.stringify({ ...manifest(config, base), setup_url: `${base}/` }))}"><button>Créer l’appli</button></form><p>La vue « Projets » demande un droit de plus, à ajouter ensuite dans les réglages de l’appli : « Single file », en lecture, sur ${FILES.map((f) => `<code>${esc(f)}</code>`).join(', ')}. Accepter ensuite la demande sur l’installation, dans les réglages de l’organisation. D’ici là, « Projets » reste vide et les échéances sont incomplètes.</p>`);
 }
 const installPage = (app) => page('Installer l’appli sur l’organisation', `<p>L’appli existe. Il reste à l’installer, sur tous les dépôts (« All repositories »).</p><form method="get" action="${esc(installUrl(app.slug))}"><button>Installer l’appli</button></form><p>Cette page passe au panneau dans la minute qui suit.</p><script src="/live.js"></script>`);
 

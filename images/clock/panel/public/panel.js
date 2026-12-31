@@ -207,7 +207,7 @@ function projects() {
   put("#plans", `<div class="plan th"><span>Projet</span><span>Avancement du registre</span><span>Lots en cours</span><span>À décider</span><span>Terminé en 7 jours</span></div>` + S.projects.map((p) => {
     const run = lotsOf(p, "run"), all = p.done + p.todo || 1;
     return `<button class="plan" data-k="plan:${esc(p.repo)}"><span class="n">${esc(p.name)}</span><span class="bar"><span><i style="width:${p.unread ? 0 : 100 * p.done / all}%"></i></span><em>${progress(p)}</em></span><span class="l">${run.length ? `${esc(run[0].title)}${run.length > 1 ? ` <em>+ ${run.length - 1}</em>` : ""}` : `<em class="none">${p.unread ? "–" : "aucun"}</em>`}</span><span class="o ${p.owner.length ? "on" : ""}">${p.owner.length || (p.told && !p.unread ? "0" : "–")}</span><span class="o">${p.week ?? "–"}</span></button>`;
-  }).join("") + (S.projects.length ? "" : '<p class="empty">Aucun registre lisible : l’appli du panneau n’a pas le droit de les lire, ou pas encore.</p>'));
+  }).join("") + (S.projects.length ? "" : '<p class="empty">Aucun registre lisible. À vérifier : le droit « Single file » de l’appli du panneau, en lecture, et sa demande acceptée sur l’installation.</p>'));
   const shown = topicsNow().slice(0, S.topics.length > 9 ? 8 : 9);
   put("#topics", `<div class="head"><h2>Sujets chez Claude</h2><span>depuis 24 h</span></div>` + (shown.length ? shown.map(topicRow).join("") : '<p class="empty">aucun</p>') + (S.topics.length > shown.length ? `<button class="more" data-k="topics:">+ ${many(S.topics.length - shown.length, "autre")}</button>` : ""));
 }

@@ -103,6 +103,8 @@ test('creation of the App: read only, no file asked (GitHub refuses it here), a 
   assert.equal(forms.length, 1);
   assert.ok(forms.every((f) => Object.values(f.default_permissions).every((v) => v === 'read') && !('contents' in f.default_permissions) && f.redirect_url === 'https://panel.example/callback' && f.public === false));
   assert.ok(!/single_file/.test(JSON.stringify(forms)) && /Single file.*dev\/AVANCEMENT\.md.*etat-voulu\.json/.test(text), 'said, to add afterwards');
+  assert.match(text, /Accepter ensuite la demande sur l’installation/);
+  assert.equal(forms[0].setup_url, 'https://panel.example/');
   const state = /state=([0-9a-f]{48})/.exec(text)[1];
   assert.equal((await p.ask('/callback?code=abcdefgh12&state=nope', { headers })).status, 400);
   const back = await p.ask(`/callback?code=abcdefgh12&state=${state}`, { headers });
@@ -119,7 +121,7 @@ test('creation refused by GitHub: the page leads back, the reason goes to the lo
   p.ctx.log.error = (m) => logged.push(m);
   const state = /state=([0-9a-f]{48})/.exec((await p.ask('/', { headers })).text)[1], back = await p.ask(`/callback?code=abcdefgh12&state=${state}`, { headers });
   assert.equal(back.status, 502);
-  assert.match(back.text, /href="\/"/);
+  assert.match(back.text, /href="\/"/); assert.match(back.text, /journal du conteneur/);
   assert.deepEqual(logged, ['App creation: refused']);
   p.close();
 });

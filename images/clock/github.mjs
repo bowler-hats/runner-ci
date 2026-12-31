@@ -145,12 +145,14 @@ export function createClient({ fetch: doFetch = globalThis.fetch, sleep, now = D
 }
 
 const backoff = (attempt) => Math.min(30_000, 1000 * 2 ** (attempt - 1));
+const words = (...values) => values.filter((v) => typeof v === 'string' && v.trim()).map((v) => v.slice(0, 2000)); // bounded before the patterns run
 const message = (text) => {
   try {
     const { message: main, errors } = JSON.parse(text);
     // "Validation Failed" alone says nothing: the reason is in `errors`, sentences or { field, code, message }.
-    const why = (Array.isArray(errors) ? errors.slice(0, 5) : []).map((e) => (typeof e === 'string' ? e : [e?.field, e?.message ?? e?.code].filter((v) => typeof v === 'string').join(' '))).filter(Boolean);
-    return redact([String(main ?? ''), ...why].join('; ')).slice(0, 400);
+    const why = [errors ?? []].flat().slice(0, 5).map((e) => (typeof e === 'string' ? words(e) : words(e?.field, words(e?.message)[0] ?? e?.code)).join(' '));
+    // Masked, then put on one line, then cut: a secret cut in two would escape the masks.
+    return redact(words(...words(main), ...why).join('; ')).replace(/[\s\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 400);
   } catch { return ''; }
 };
 
