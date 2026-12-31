@@ -63,11 +63,12 @@ test('played: any doubt', () => {
 test('the job: always run, every step of the images on the same answer, everything played on main and by hand', () => {
   assert.match(job, /^ {4}if: \$\{\{ !cancelled\(\) && github\.event_name != 'schedule' \}\}$/m);
   assert.match(job, /fetch-depth: 2 /);
-  // The whole decision, as written: a script that breaks fails the step (no `||`), and nothing else can answer "no".
+  // The whole decision, as written: a script that breaks fails the step (no `||`), so does any answer but yes or no, and nothing else can answer "no".
   assert.ok(job.includes(`          set -euo pipefail
           v=$(sed`));
   assert.ok(job.includes(`          if [ "$EVENT" = pull_request ]; then
             build=$(tools/images-needed.sh HEAD^1 HEAD)
+            case "$build" in yes|no) ;; *) echo "images-needed.sh answered neither yes nor no: $build"; exit 1 ;; esac
             echo "build=$build" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" != push ]; then
             echo "build=yes" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
@@ -79,7 +80,7 @@ test('the job: always run, every step of the images on the same answer, everythi
   assert.ok(steps.length - others.length >= 20, 'steps of the images');
   for (const s of others) assert.match(s, /^ {6}- (name: \w+ compose loads |if: steps\.v\.outputs\.publish == 'yes'\n {8}uses: actions\/upload-artifact@)/);
   for (const p of patterns.trim().split('\n').slice(1)) {
-    const re = new RegExp(`^${p.replace(/^!\//, '').replace(/[.]/g, '\\.').replace(/\*/g, '[^/]*')}`);
+    const re = new RegExp(`^${p.replace(/^!\//, '').replace(/[\\.+?^$(){}|[\]]/g, '\\$&').replace(/\*/g, '[^/]*')}`);
     assert.ok(files.some((f) => re.test(f)), `${p}: matches no file`);
   }
 });

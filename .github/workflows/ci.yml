@@ -163,6 +163,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/release" "$RUNNER_TEMP/assets"
           if [ "$EVENT" = pull_request ]; then
             build=$(tools/images-needed.sh HEAD^1 HEAD)
+            case "$build" in yes|no) ;; *) echo "images-needed.sh answered neither yes nor no: $build"; exit 1 ;; esac
             echo "build=$build" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" != push ]; then
             echo "build=yes" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
