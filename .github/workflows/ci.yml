@@ -447,7 +447,7 @@ jobs:
     # this repository.
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
     needs: [publish]
-    uses: bowler-hats/.github/.github/workflows/version.yml@2a870a1023d2245a99e36e8499f9c44158aeb5a5 # v1.11.1
+    uses: bowler-hats/.github/.github/workflows/version.yml@c7a56b4376c2f53078f4b706490d6afee78358e9 # v1.12.0
     with:
       assets: assets
     permissions:
@@ -617,7 +617,7 @@ jobs:
     # The organization's common check: its tools and configurations come from bowler-hats/.github at the pinned commit,
     # this repository is read as data. Read-only token, no secret.
     if: ${{ github.event_name != 'schedule' }}
-    uses: bowler-hats/.github/.github/workflows/common-check.yml@2a870a1023d2245a99e36e8499f9c44158aeb5a5 # v1.11.1
+    uses: bowler-hats/.github/.github/workflows/common-check.yml@c7a56b4376c2f53078f4b706490d6afee78358e9 # v1.12.0
     permissions:
       contents: read
 
@@ -625,14 +625,14 @@ jobs:
     # The organization's version check: a pull request that changes a delivered path (tools/pret.conf) carries the release
     # commit written by tools/pret.sh (changie), above the base's version. Read-only token, no secret.
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
-    uses: bowler-hats/.github/.github/workflows/version-check.yml@2a870a1023d2245a99e36e8499f9c44158aeb5a5 # v1.11.1
+    uses: bowler-hats/.github/.github/workflows/version-check.yml@c7a56b4376c2f53078f4b706490d6afee78358e9 # v1.12.0
     permissions:
       contents: read
 
   before-after:
     # Outside what check needs: it informs, and never fails on a screen.
     if: github.event_name == 'pull_request'
-    uses: bowler-hats/.github/.github/workflows/before-after.yml@2a870a1023d2245a99e36e8499f9c44158aeb5a5 # v1.11.1
+    uses: bowler-hats/.github/.github/workflows/before-after.yml@c7a56b4376c2f53078f4b706490d6afee78358e9 # v1.12.0
     permissions:
       contents: read
     with:
