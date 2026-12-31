@@ -448,7 +448,7 @@ test('workflows: the required checks exist (organization ruleset: check)', () =>
   const ci = Object.fromEntries(jobsOf(read('.github/workflows/ci.yml')));
   for (const name of ['checks', 'images', 'common', 'version', 'check']) assert.ok(ci[name], `job ${name} in ci.yml`);
   assert.match(ci.check, /^ {4}if: \$\{\{ always\(\) && /m, 'check runs whatever happened upstream');
-  assert.match(ci.check, /^ {4}needs: \[checks, fonts-reference, images, common, version\]$/m, 'check needs every job of the pull request CI but before-after, which only informs');
+  assert.match(ci.check, /^ {4}needs: \[checks, fonts-reference, images, common, version\]$/m, 'check needs every job of the pull request CI that can hold a merge (before-after only informs)');
   assert.match(ci.check, /length == 5 and all/, 'check counts every job it needs');
   assert.match(ci.common, /^ {4}uses: bowler-hats\/\.github\/\.github\/workflows\/common-check\.yml@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m,
     'common calls the organization\'s common check at a pinned commit with its version tag');
