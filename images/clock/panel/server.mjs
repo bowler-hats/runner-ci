@@ -75,7 +75,7 @@ export function createPanelServer(ctx) {
       return send(res, 303, '', TEXT, { location: installUrl(app.slug) });
     } catch (e) {
       ctx.log.error(`App creation: ${e.message}`);
-      return send(res, 502, page('Création refusée', '<p>GitHub n’a pas rendu l’appli. Rouvrir le panneau et recommencer ; la raison est dans le journal du conteneur.</p>'));
+      return send(res, 502, page('Création refusée', '<p>GitHub n’a pas créé l’appli ; sa raison est dans le journal du conteneur.</p><p>Revenir au <a href="/">panneau</a> et prendre <b>Créer l’appli sans les fichiers</b> : tout marche, sauf la vue « Projets ». Le droit de lire ces fichiers s’ajoute ensuite dans les réglages de l’appli.</p>'));
     } finally { creating = false; }
   }
   function events(req, res) {

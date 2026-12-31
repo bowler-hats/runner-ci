@@ -114,6 +114,16 @@ test('creation of the App: read only, only the named files, a one-time code, cre
   p.close();
 });
 
+test('creation refused by GitHub: the page points to the App without the files, the reason goes to the log', async () => {
+  const p = await start({ stage: 'create' }), headers = { cookie: await p.cookie() }, logged = [];
+  p.ctx.log.error = (m) => logged.push(m);
+  const state = /state=([0-9a-f]{48})/.exec((await p.ask('/', { headers })).text)[1], back = await p.ask(`/callback?code=abcdefgh12&state=${state}`, { headers });
+  assert.equal(back.status, 502);
+  assert.match(back.text, /href="\/".*Créer l’appli sans les fichiers/);
+  assert.deepEqual(logged, ['App creation: refused']);
+  p.close();
+});
+
 test('waiting for the installation: the page, and the stage the browser asks for', async () => {
   const p = await start({ stage: 'install' }), headers = { cookie: await p.cookie() };
   assert.match((await p.ask('/', { headers })).text, /https:\/\/github\.com\/apps\/acme-panel\/installations\/new/);

@@ -57,6 +57,8 @@ test('client: rate limits are waited out by retry-after, by x-ratelimit-reset, o
   await assert.rejects(far.request('GET', '/x', { token: 't' }), (e) => e instanceof RateLimited && e.until === now() + 3_001_000);
   // A plain 403 (permission) is not a rate limit: no retry.
   let calls = 0;
+  const invalid = createClient({ fetch: async () => res(422, JSON.stringify({ message: 'Validation Failed', errors: ['plain', { field: 'name', code: 'taken' }, { message: 'Path is required ghs_SECRETSECRETSECRET1' }, null, 3] })), sleep: async () => {} });
+  await assert.rejects(invalid.request('POST', '/z', { token: 't' }), (e) => /422 Validation Failed; plain; name taken; Path is required/.test(e.message) && !e.message.includes('ghs_'));
   const denied = createClient({ fetch: async () => { calls++; return res(403, '{"message":"Resource not accessible by integration"}'); }, sleep: async () => assert.fail('no wait') });
   await assert.rejects(denied.request('POST', '/y', { token: 't' }), (e) => e instanceof HttpError && e.status === 403 && /not accessible/.test(e.message));
   assert.equal(calls, 1);

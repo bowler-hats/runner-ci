@@ -146,7 +146,12 @@ export function createClient({ fetch: doFetch = globalThis.fetch, sleep, now = D
 
 const backoff = (attempt) => Math.min(30_000, 1000 * 2 ** (attempt - 1));
 const message = (text) => {
-  try { return redact(String(JSON.parse(text).message ?? '')).slice(0, 200); } catch { return ''; }
+  try {
+    const { message: main, errors } = JSON.parse(text);
+    // "Validation Failed" alone says nothing: the reason is in `errors`, sentences or { field, code, message }.
+    const why = (Array.isArray(errors) ? errors.slice(0, 5) : []).map((e) => (typeof e === 'string' ? e : [e?.field, e?.message ?? e?.code].filter((v) => typeof v === 'string').join(' '))).filter(Boolean);
+    return redact([String(main ?? ''), ...why].join('; ')).slice(0, 400);
+  } catch { return ''; }
 };
 
 // Milliseconds to wait when a 403 or 429 is a rate limit (retry-after, else the reset time of an exhausted primary limit,
