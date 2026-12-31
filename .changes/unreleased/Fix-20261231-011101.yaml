@@ -1,3 +1,0 @@
-kind: Fix
-body: 'The clock and the backup say, as labels in their compose file, which Healthchecks signal they must send and how often. A stack installed without its monitoring key is thus reported instead of staying silent.'
-time: 2026-12-31T01:11:01.810738669Z
