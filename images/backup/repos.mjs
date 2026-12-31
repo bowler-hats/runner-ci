@@ -26,14 +26,17 @@ export async function apiRefs({ client, token, fullName, kind }) {
 
 // What GitHub holds of a repository's issues, pull requests and releases, as the copy names them: issue and pull request numbers,
 // release tags with "/" written "__" (github-backup's file names), and each release asset with its size. A list GitHub turns off
-// for the repository (issues or pull requests disabled: the listing's flag, or HTTP 410) has nothing, and github-backup skips it too.
+// for the repository (issues or pull requests disabled: the listing's flag, or HTTP 410) has nothing, and github-backup skips it too:
+// it is named in `off`, so that its items are not taken for deleted.
 export async function apiItems({ client, token, repo }) {
+  const off = [];
   const list = async (enabled, path) => {
-    if (enabled === false) return [];
+    const none = () => { off.push(path.split('?')[0]); return []; };
+    if (enabled === false) return none();
     try {
       return await client.paginate(`/repos/${repo.full_name}/${path}`, { token });
     } catch (e) {
-      if (e instanceof HttpError && e.status === 410) return [];
+      if (e instanceof HttpError && e.status === 410) return none();
       throw e;
     }
   };
@@ -48,5 +51,6 @@ export async function apiItems({ client, token, repo }) {
     pulls: new Set(pulls.map((p) => String(p.number))),
     releases: new Set(releases.map(tagFile)),
     assets: releases.flatMap((r) => (r.assets ?? []).map((a) => ({ release: tagFile(r), name: String(a.name), size: a.size }))),
+    off,
   };
 }

@@ -8,48 +8,63 @@ import { run } from './proc.mjs';
 import { gitEnv, mirrorDir } from './mirror.mjs';
 
 export const SEEN = 'seen.json';
-// Entries of the earlier nights kept for the status page (those of the night are all kept, so that their count is right).
+// Entries already announced kept for the status page (those not announced yet are all kept, so that their count is right).
 export const OLDER = 200;
+const LISTS = ['heads', 'tags', 'issues', 'pulls', 'releases'];
 
-// { repositories: { name -> { fullName, heads, tags, issues, pulls, releases } }, gone: [{ night, repo, kind, name, sha?, moved? }] }
+// { repositories: { name -> { fullName, heads, tags, issues, pulls, releases } }, gone: [{ night, repo, kind, name, sha?, moved?, said? }] }
+// `said`: counted in the signal of a finished pass. A repository whose entry is not whole starts anew.
 export function loadSeen(dir) {
   try {
     const s = JSON.parse(readFileSync(join(dir, SEEN), 'utf8'));
-    if (s?.repositories && typeof s.repositories === 'object' && Array.isArray(s.gone)) return s;
+    if (s?.repositories && typeof s.repositories === 'object' && Array.isArray(s.gone)) {
+      const whole = Object.entries(s.repositories).filter(([, r]) => LISTS.every((k) => Array.isArray(r?.[k])));
+      return { repositories: Object.fromEntries(whole), gone: s.gone };
+    }
   } catch { /* first night, or unreadable: this night is the new starting point */ }
   return { repositories: {}, gone: [] };
 }
 
-export function saveSeen(dir, seen, night) {
-  const tonight = seen.gone.filter((g) => g.night === night);
-  const older = seen.gone.filter((g) => g.night !== night).slice(-OLDER);
+export function saveSeen(dir, seen) {
+  const older = seen.gone.filter((g) => g.said).slice(-OLDER);
+  const fresh = seen.gone.filter((g) => !g.said);
   mkdirSync(dir, { recursive: true });
   const tmp = join(dir, `${SEEN}.tmp`);
-  writeFileSync(tmp, JSON.stringify({ repositories: seen.repositories, gone: [...older, ...tonight] }), { mode: 0o600 });
+  writeFileSync(tmp, JSON.stringify({ repositories: seen.repositories, gone: [...older, ...fresh] }), { mode: 0o600 });
   renameSync(tmp, join(dir, SEEN));
 }
 
 // Does a branch, a tag or a pull request of the mirror still hold this commit? A branch deleted once its pull request is merged
-// is held by refs/pull/<number>/head, even after a squash. An object the mirror no longer has is held by nothing.
+// is held by refs/pull/<number>/head, even after a squash. A commit the mirror no longer has is held by nothing (git cat-file:
+// exit 1). null: git could not say (stopped, out of memory...).
 async function held(config, dir, sha, signal) {
-  const r = await run('git', ['-C', dir, 'for-each-ref', '--count=1', '--format=%(refname)', '--contains', sha], { env: gitEnv(config), signal });
-  if (signal?.aborted) throw new Error('stopping');
-  return r.code === 0 && r.out.trim() !== '';
+  const git = async (...args) => {
+    const r = await run('git', ['-C', dir, ...args], { env: gitEnv(config), signal });
+    if (signal?.aborted) throw new Error('stopping');
+    return r;
+  };
+  const there = await git('cat-file', '-e', sha);
+  if (there.code !== 0) return there.code === 1 ? false : null;
+  const r = await git('for-each-ref', '--count=1', '--format=%(refname)', '--contains', sha);
+  return r.code === 0 ? r.out.trim() !== '' : null;
 }
 
 // `before`: what the last good check saw (an entry of `repositories`), or undefined the first time. `view`: what GitHub has now,
 // which the mirror was just checked to equal. A list the repository turned off is not a deletion: its last content is kept.
 export async function compareSeen({ config, outDir, repo, before, view, signal }) {
   const { items } = view;
-  const list = (enabled, kind) => (enabled === false && before ? before[kind] : [...items[kind]]);
-  const after = { fullName: repo.full_name, heads: [...view.heads], tags: [...view.tags], issues: list(repo.has_issues, 'issues'), pulls: list(repo.has_pull_requests, 'pulls'), releases: list(true, 'releases') };
+  const list = (kind) => (items.off?.includes(kind) && before ? before[kind] : [...items[kind]]);
+  const after = { fullName: repo.full_name, heads: [...view.heads], tags: [...view.tags], issues: list('issues'), pulls: list('pulls'), releases: list('releases') };
   const gone = [];
   if (!before) return { after, gone };
   const dir = mirrorDir(outDir, repo.name);
   // A branch that moved on, or was deleted after its merge, loses nothing: only commits held by nothing are said.
   for (const [ref, sha] of before.heads) {
     const now = view.heads.get(ref);
-    if (now !== sha && !(await held(config, dir, sha, signal))) gone.push({ kind: 'branches', name: ref.replace('refs/heads/', ''), sha, moved: now !== undefined });
+    if (now === sha) continue;
+    const kept = await held(config, dir, sha, signal);
+    if (kept === null) after.heads = [...after.heads.filter(([r]) => r !== ref), [ref, sha]]; // asked again the next night
+    else if (!kept) gone.push({ kind: 'branches', name: ref.replace('refs/heads/', ''), sha, moved: now !== undefined });
   }
   // A tag names a version: said as soon as it goes or moves, whatever still holds its commit.
   for (const [ref, sha] of before.tags) {

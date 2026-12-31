@@ -151,7 +151,7 @@ export function createBackup(deps) {
           addKept(kept, verdict.kept);
           // Compared from one good check to the next: a repository that fails tonight keeps its last one.
           if (verdict.ok) {
-            const { after, gone } = await compareSeen({ config, outDir, repo: r, before: seen.repositories[r.name], view, signal });
+            const { after, gone } = await compareSeen({ config, outDir, repo: r, before: Object.hasOwn(seen.repositories, r.name) ? seen.repositories[r.name] : undefined, view, signal });
             found.repositories[r.name] = after;
             found.gone.push(...gone.map((g) => ({ night, repo: r.full_name, ...g })));
           }
@@ -170,7 +170,7 @@ export function createBackup(deps) {
         const next = { repositories: { ...seen.repositories, ...found.repositories }, gone: [...seen.gone, ...found.gone] };
         for (const [name] of left) delete next.repositories[name];
         try {
-          saveSeen(config.dataDir, next, night);
+          saveSeen(config.dataDir, next);
           seen = next;
         } catch (e) {
           fail(null, `what the checks saw was not written (nothing that disappeared is said tonight): ${e.message}`);
@@ -221,7 +221,7 @@ export function createBackup(deps) {
       fail(null, e.message);
     }
     const ok = failures.length === 0;
-    const gone = countGone(seen.gone.filter((g) => g.night === night)); // of every attempt of the night
+    const gone = countGone(seen.gone.filter((g) => !g.said)); // of every attempt of the night, and of a pass stopped before its signal
     const attempt = retry ? (state.attempt ?? 1) + 1 : 1;
     const final = ok || attempt >= attempts;
     const summary = { at: started.toISOString(), seconds: Math.round((now() - started) / 1000), ok, attempt, repositories: repos.length, failures, offsite: offsiteLine, kept, gone, lfsMissing, unread, attachments: { newlyMissed, missed: missedTotal } };
@@ -238,6 +238,10 @@ export function createBackup(deps) {
       await pinger.ping(config.hcSlug, 'log', `attempt ${attempt} of ${attempts} failed, tried again at ${state.retryAt}\n${failures[0].text}\n${body}`);
       running = null;
       return summary;
+    }
+    if (Object.keys(gone).length) {
+      seen = { ...seen, gone: seen.gone.map((g) => ({ ...g, said: true })) };
+      try { saveSeen(config.dataDir, seen); } catch (e) { log.warn(`what disappeared is counted again by the next pass: ${scrub(e.message)}`); }
     }
     log.info(`pass ${ok ? 'ok' : 'failed'}: ${repos.length} repositories in ${summary.seconds} s`);
     await pinger.ping(config.hcSlug, ok, ok ? body : `${failures[0].text}\n${body}`);

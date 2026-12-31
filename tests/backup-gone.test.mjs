@@ -5,7 +5,7 @@ import { writeFileSync, readFileSync, statSync, cpSync, rmSync, existsSync } fro
 import { join } from 'node:path';
 import { setup, tmp, makeMirror, fakeCopy, git, itemFile } from './backup-fake.mjs';
 import { statusPage } from '../images/backup/pages.mjs';
-import { saveSeen, loadSeen, OLDER } from '../images/backup/gone.mjs';
+import { saveSeen, loadSeen, compareSeen, OLDER } from '../images/backup/gone.mjs';
 
 const EXTERNAL = { BACKUP_OFFSITE: 'external', RESTIC_REPOSITORY: '' };
 const refsOf = (dir) => Object.fromEntries(git(dir, 'for-each-ref', '--format=%(refname) %(objectname)').split('\n').map((l) => l.split(' ')));
@@ -130,11 +130,78 @@ test('a retry gives the count of its whole night: what the failed attempt found 
   assert.equal(x.backup.gone().length, 1);
 });
 
-test('the file keeps every entry of the night and the last ones of the nights before', () => {
+test('issues turned off during the pass (HTTP 410, the listing still says on) are not deleted', async () => {
+  const mirror = join(tmp(), 'm.git');
+  const world = [{ name: 'a', issueNumbers: [2, 3], refs: makeMirror(mirror) }];
+  let off = false;
+  const { night } = nights({ world, mirror, fail: (path) => (off && path === '/repos/org/a/issues' ? new Response('{}', { status: 410 }) : undefined) });
+  await night();
+  off = true;
+  const s = await night();
+  assert.deepEqual([s.ok, s.gone], [true, {}]);
+  off = false;
+  assert.deepEqual((await night([{ ...world[0], issueNumbers: [3] }])).gone, { issues: 1 }, 'the last list known is kept meanwhile');
+});
+
+test('git unable to answer says nothing is lost, and the commit is asked about again the next night', async () => {
+  const outDir = tmp();
+  const dir = join(outDir, 'repositories', 'a', 'repository');
+  makeMirror(dir);
+  const main = git(dir, 'rev-parse', 'main');
+  const config = { dataDir: tmp() };
+  const repo = { name: 'a', full_name: 'org/a' };
+  const view = { heads: new Map([['refs/heads/main', main]]), tags: new Map(), items: { issues: new Set(), pulls: new Set(), releases: new Set(), off: [] } };
+  const old = [['refs/heads/main', main], ['refs/heads/lost', commit(dir, main, 'lost')], ['refs/heads/cleaned', 'c'.repeat(40)]];
+  const before = { fullName: 'org/a', heads: old, tags: [], issues: [], pulls: [], releases: [] };
+  const head = readFileSync(join(dir, 'HEAD'));
+  rmSync(join(dir, 'HEAD')); // no longer a repository for git
+  const blind = await compareSeen({ config, outDir, repo, before, view });
+  assert.deepEqual([blind.gone, blind.after.heads], [[], old]);
+  writeFileSync(join(dir, 'HEAD'), head);
+  const seeing = await compareSeen({ config, outDir, repo, before: blind.after, view });
+  assert.deepEqual(seeing.gone.map((g) => g.name), ['lost', 'cleaned'], 'a commit git already cleaned away is lost too');
+  assert.deepEqual(seeing.after.heads, [['refs/heads/main', main]]);
+});
+
+test('a pass stopped after its checks: what disappeared is counted by the next one', async () => {
+  const mirror = join(tmp(), 'm.git');
+  const world = [{ name: 'a', issueNumbers: [2, 3], refs: makeMirror(mirror) }];
+  const stop = new AbortController();
+  let day = 1;
+  let stopping = false;
+  const x = setup({ repos: world, restic: { repo: true }, clock: () => new Date(Date.UTC(2026, 11, day, 3)), copy: fakeCopy(mirror, world) });
+  const exec = x.restic.commands.push.bind(x.restic.commands);
+  x.restic.commands.push = (c) => { if (stopping && c.args[0] === 'backup') { stop.abort(); x.restic.state.backupCode = 1; } return exec(c); };
+  await x.backup.nightly();
+  world[0] = { ...world[0], issueNumbers: [3] };
+  day = 2;
+  stopping = true;
+  assert.equal(await x.backup.nightly(stop.signal), null, 'interrupted');
+  stopping = false;
+  x.restic.state.backupCode = 0;
+  day = 3;
+  assert.deepEqual((await x.backup.nightly()).gone, { issues: 1 });
+  day = 4;
+  assert.deepEqual((await x.backup.nightly()).gone, {});
+});
+
+test('a repository named like a property of every object, or whose entry is not whole, starts anew', async () => {
+  const mirror = join(tmp(), 'm.git');
+  const refs = makeMirror(mirror);
+  const world = [{ name: 'constructor', refs }];
+  const own = (v) => ({ constructor: v }); // the options of the fake are read by name too
+  const { x, night } = nights({ world, mirror, copy: fakeCopy(mirror, world, { attachments: own([]), exit: own(0), out: own(''), gitFailures: own([]) }) });
+  const s = await night();
+  assert.deepEqual([s.ok, s.gone], [true, {}], JSON.stringify(s.failures));
+  writeFileSync(join(x.data, 'seen.json'), JSON.stringify({ repositories: { a: { fullName: 'org/a', heads: [] } }, gone: [] }));
+  assert.deepEqual(loadSeen(x.data).repositories, {});
+});
+
+test('the file keeps every entry not announced yet and the last ones of those announced', () => {
   const dir = tmp();
-  const of = (night, n) => Array.from({ length: n }, (_, i) => ({ night, repo: 'org/a', kind: 'issues', name: String(i) }));
-  saveSeen(dir, { repositories: {}, gone: [...of('2026-12-01', OLDER + 5), ...of('2026-12-02', OLDER + 7)] }, '2026-12-02');
+  const of = (n, said) => Array.from({ length: n }, (_, i) => ({ night: '2026-12-01', repo: 'org/a', kind: 'issues', name: String(i), ...(said ? { said } : {}) }));
+  saveSeen(dir, { repositories: {}, gone: [...of(OLDER + 5, true), ...of(OLDER + 7)] });
   const { gone } = JSON.parse(readFileSync(join(dir, 'seen.json'), 'utf8'));
-  assert.deepEqual([gone.filter((g) => g.night === '2026-12-01').length, gone.filter((g) => g.night === '2026-12-02').length], [OLDER, OLDER + 7]);
+  assert.deepEqual([gone.filter((g) => g.said).length, gone.filter((g) => !g.said).length], [OLDER, OLDER + 7]);
   assert.ok(!existsSync(join(dir, 'seen.json.tmp')));
 });
