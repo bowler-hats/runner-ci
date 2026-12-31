@@ -119,12 +119,12 @@ test('compose: a service that signals Healthchecks says which signal and how oft
     const text = fs.readFileSync(new URL(source, root), 'utf8');
     return text.slice(text.search(/^services:/m)).split(/^(?= {2}[a-z][\w-]*:)/m).slice(1).map((s) => ({ name: `${source}, ${s.match(/^ {2}([\w-]+)/)[1]}`, s }));
   });
-  const signals = services.filter(({ s }) => /_HC_PING_KEY:/.test(s));
-  assert.equal(signals.length, 2, 'the clock and the backup');
-  for (const { name, s } of signals) {
-    const slug = s.match(/_HC_SLUG: \$\{\w+_HC_SLUG:-([a-z0-9_-]+)\}/)[1];
-    assert.match(s, new RegExp(`^ {4}labels:[^\\n]*\\n {6}io\\.github\\.bowler-hats\\.battement: ${slug}\\n {6}io\\.github\\.bowler-hats\\.battement\\.periode: \\d+[mhd]\\n`, 'm'), `${name}: its default signal and its period`);
-  }
+  const signals = services.filter(({ s }) => /_HC_PING_KEY:/.test(s));   // a new key keeps this ending
+  assert.deepEqual(signals.map(({ name, s }) => {
+    const [, slug, period] = s.match(/^ {4}labels:[^\n]*\n {6}io\.github\.bowler-hats\.battement: (\S+)\n {6}io\.github\.bowler-hats\.battement\.periode: (\S+)\n/m) ?? [];
+    assert.equal(slug, s.match(/_HC_SLUG: \$\{\w+_HC_SLUG:-([a-z0-9_-]+)\}/)[1], `${name}: its default signal`);
+    return `${slug} ${period}`;
+  }), ['clock 5m', 'backup 1d'], 'the periods GUIDE.md asks to set in Healthchecks');
 });
 
 test('compose: hard rules (no version:, no published port, no privileged, hardening)', () => {
