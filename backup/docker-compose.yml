@@ -34,6 +34,9 @@ services:
       retries: 3
       start_period: 20s
     logging: *logging
+    labels:                           # the Healthchecks signal this service must send and its period, read in this file (written in full, no variable) by the organization's own checks; the backup does not read them
+      io.github.bowler-hats.battement: backup
+      io.github.bowler-hats.battement.periode: 1d
     environment:
       BACKUP_ORG: "${BACKUP_ORG:?BACKUP_ORG to set: the organization whose repositories are backed up (GUIDE, section Backup)}"
       BACKUP_PUBLIC_URL: ${BACKUP_PUBLIC_URL:-}    # optional override; empty: the Host header of the browser's request

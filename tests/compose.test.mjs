@@ -112,6 +112,21 @@ test('compose: a version that replaces the runners or their proxy lets the job i
   }
 });
 
+// The organization's checks find the signals to expect in these files: without its label, a stack whose key was never set
+// is never missed.
+test('compose: a service that signals Healthchecks says which signal and how often', () => {
+  const services = PINNED_FILES.filter((f) => f.source.endsWith('.yml')).flatMap(({ source }) => {
+    const text = fs.readFileSync(new URL(source, root), 'utf8');
+    return text.slice(text.search(/^services:/m)).split(/^(?= {2}[a-z][\w-]*:)/m).slice(1).map((s) => ({ name: `${source}, ${s.match(/^ {2}([\w-]+)/)[1]}`, s }));
+  });
+  const signals = services.filter(({ s }) => /_HC_PING_KEY:/.test(s));   // a new key keeps this ending
+  assert.deepEqual(signals.map(({ name, s }) => {
+    const [, slug, period] = s.match(/^ {4}labels:[^\n]*\n {6}io\.github\.bowler-hats\.battement: (\S+)\n {6}io\.github\.bowler-hats\.battement\.periode: (\S+)\n/m) ?? [];
+    assert.equal(slug, s.match(/_HC_SLUG: \$\{\w+_HC_SLUG:-([a-z0-9_-]+)\}/)[1], `${name}: its default signal`);
+    return `${slug} ${period}`;
+  }), ['clock 5m', 'backup 1d'], 'the periods GUIDE.md asks to set in Healthchecks');
+});
+
 test('compose: hard rules (no version:, no published port, no privileged, hardening)', () => {
   assert.doesNotMatch(compose, /^version:/m);
   assert.doesNotMatch(compose, /^\s+ports:/m, 'the stack publishes no port');

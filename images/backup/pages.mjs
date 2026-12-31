@@ -34,8 +34,18 @@ const who = (repo, text, names) => {
 };
 const failures = (list, names) => (list.length ? `<ul>${list.map((f) => `<li>${who(f.repo, f.text, names)}: ${esc(f.text)}</li>`).join('')}</ul>` : '<p>none</p>');
 
-// names: Map short hash -> owner/name, of the repositories the stack knows (listed, or in the copy).
-export function statusPage(status, names = new Map()) {
+// What disappeared (gone.mjs), one line each. `sha`: the commit to bring back.
+const GONE = { branches: 'branch', tags: 'tag', issues: 'issue', pulls: 'pull request', releases: 'release', repositories: 'repository' };
+const goneItem = (g) => {
+  const what = g.kind === 'repositories' ? 'the whole repository, no longer listed (deleted, renamed or taken away from the App)'
+    : `${GONE[g.kind]} <code>${g.kind === 'issues' || g.kind === 'pulls' ? '#' : ''}${esc(g.name)}</code>${g.moved ? ' (rewritten)' : ''}${g.sha ? `, was at <code>${esc(g.sha.slice(0, 12))}</code>` : ''}`;
+  return `<li>${esc(g.night)}, <a href="https://github.com/${esc(g.repo)}" rel="noreferrer">${esc(g.repo)}</a>: ${what}</li>`;
+};
+const PAGE = 50;
+const goneList = (list) => (list.length ? `<ul>${list.slice(0, PAGE).map(goneItem).join('')}</ul>${list.length > PAGE ? `<p>and ${list.length - PAGE} earlier ones, in <code>seen.json</code> of the data folder.</p>` : ''}` : '<p>nothing</p>');
+
+// names: Map short hash -> owner/name, of the repositories the stack knows (listed, or in the copy). gone: latest first.
+export function statusPage(status, names = new Map(), gone = []) {
   const p = status.lastPass;
   const t = status.lastRestore;
   const offsite = status.offsite === 'external'
@@ -45,6 +55,7 @@ export function statusPage(status, names = new Map()) {
 <p>App: <code>${esc(status.app.slug ?? status.app.id)}</code> (id ${esc(status.app.id)}).${status.installUrl ? ` <a href="${esc(status.installUrl)}">Install it on the organization</a>.` : ''} ${offsite}${status.running ? ` <b>Running now: ${esc(status.running)}.</b>` : ''}</p>
 ${status.dumpProblem ? `<p><b>Problem: ${esc(status.dumpProblem)}.</b></p>` : ''}
 ${status.next ? `<p>Next pass: ${esc(status.next.passLocal ?? status.next.pass)}; next restore test: ${esc(status.next.restoreTest)}.</p>\n` : ''}<h2>Last night's pass</h2><p>Started ${when(p?.at)}${p ? `: ${p.ok ? 'ok' : 'FAILED'}, ${esc(p.repositories)} repositories, ${esc(p.seconds)} s. ${esc(p.offsite)}. Attachments not fetched: ${esc(p.attachments.missed)} (${esc(p.attachments.newlyMissed)} new).${p.lfsMissing ? ` LFS objects GitHub no longer has: ${esc(p.lfsMissing)}.` : ''}${Object.keys(p.unread ?? {}).length ? ` Settings GitHub does not show to the App: ${esc(Object.entries(p.unread).map(([k, n]) => `${k} (${n} repositories)`).join(', '))}.` : ''}${Object.keys(p.kept ?? {}).length ? ` Kept in the copy, no longer on GitHub: ${esc(Object.entries(p.kept).map(([k, n]) => `${n} ${k}`).join(', '))}.` : ''}` : ''}</p>${p ? failures(p.failures, names) : ''}
+<h2>Disappeared from GitHub</h2><p>Seen by one pass and gone at a later one (a deletion is usually wanted; bringing one back: GUIDE.md, section Backup, Outage procedure). A branch whose last commits the copy still holds, as after a merge, is not listed.</p>${goneList(gone)}
 <h2>Last restore test</h2><p>Started ${when(t?.at)}${t ? `: ${t.ok ? 'ok' : 'FAILED'}, ${esc(t.checked)} repositories checked${t.fsckOnly ? `, ${esc(t.fsckOnly)} by git fsck alone` : ''}, from ${esc(t.source)}.` : ''}</p>${t ? failures(t.failures, names) : ''}
 <p>Repositories are named on this page; the log, <code>/status.json</code> and the <code>backup</code> and <code>backup-restore</code> signals give their short hash (<code>repo-xxxxxx</code>), shown here in brackets.</p>
 </html>

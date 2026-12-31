@@ -120,7 +120,7 @@ const status = () => {
 const view = { status: () => status() };
 const server = createHttpServer({
   config, log, now: Date.now, getClock: () => (backup ? view : null), startClock: start, client, healthy,
-  pages: { setupPage, statusPage: (s) => statusPage(s, backup ? backup.nameMap() : new Map()) },
+  pages: { setupPage, statusPage: (s) => statusPage(s, backup ? backup.nameMap() : new Map(), backup ? backup.gone() : []) },
 });
 server.on('error', (e) => { log.error(`http: ${e.message}`); process.exit(1); });
 server.listen(config.port, '0.0.0.0', () => log.info(`listening on port ${config.port}`));

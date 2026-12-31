@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { RECORD, toRecord } from '../images/backup/pass.mjs';
-import { tmp, git, makeMirror } from './backup-fake.mjs';
+import { itemFile, tmp, git, makeMirror } from './backup-fake.mjs';
 
 const script = new URL('../tools/backup-check.py', import.meta.url).pathname;
 const python = execFileSync('sh', ['-c', 'command -v python3'], { encoding: 'utf8' }).trim();
@@ -20,7 +20,7 @@ function dump() {
   mkdirSync(join(repo, 'issues'), { recursive: true });
   mkdirSync(join(repo, 'pulls'));
   mkdirSync(join(repo, 'releases', 'v1'), { recursive: true });
-  for (const f of ['issues/2.json', 'issues/3.json', 'pulls/1.json', 'pulls/4.json', 'releases/v1.json', 'releases/v2.json']) writeFileSync(join(repo, f), '{}');
+  for (const f of ['issues/2.json', 'issues/3.json', 'pulls/1.json', 'pulls/4.json', 'releases/v1.json', 'releases/v2.json']) writeFileSync(join(repo, f), itemFile(f.split('/')[0], f.split('/')[1].replace('.json', '')));
   writeFileSync(join(repo, 'releases', 'v1', 'tool.tgz'), 'abc');
   writeFileSync(join(repo, 'releases', 'v1', 'notes.txt'), 'n');
   const kept = (p) => new Map(Object.entries(refs).filter(([r]) => r.startsWith(p)));
@@ -42,6 +42,18 @@ test('a whole copy passes, from the dump folder or its github/ folder', () => {
     assert.match(r.stdout, /^ok {3}org\/tool$/m);
     assert.match(r.stdout, /Whole: all 1 repositories\./);
   }
+});
+
+test('an item whose file is empty, cut short or another item\'s is a damage, kept ones included', () => {
+  const { root, repo } = dump();
+  writeFileSync(join(repo, 'issues', '2.json'), '{}');
+  writeFileSync(join(repo, 'issues', '9.json'), ''); // gone from GitHub, kept in the copy
+  writeFileSync(join(repo, 'pulls', '4.json'), itemFile('pulls', 1));
+  writeFileSync(join(repo, 'releases', 'v2.json'), '{"tag_name": "v2"');
+  writeFileSync(join(repo, 'releases', 'app__v3.json'), itemFile('releases', 'app/v3')); // a sound one
+  const r = check([root]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /^FAIL org\/tool: empty or unreadable in the copy: 2 issues \(#2, #9\), 1 pulls \(#4\), 1 releases \(v2\)$/m);
 });
 
 test('each kind of damage is found and counted', () => {

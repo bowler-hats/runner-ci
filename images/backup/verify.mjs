@@ -1,8 +1,8 @@
 // The checks of a copy of one repository: the mirror is sound (git fsck), its branches and tags are GitHub's, every issue, pull
-// request and release GitHub has is in it, and every release file is there whole. Pure comparisons apart from the git calls.
+// request and release GitHub has is in it, each of their files holds its item, and every release file is there whole.
 import { existsSync, rmSync } from 'node:fs';
 import { run, tail } from './proc.mjs';
-import { gitEnv, mirrorDir, dumpItems, assetPath, sizeOf } from './mirror.mjs';
+import { gitEnv, mirrorDir, dumpItems, unreadableItems, assetPath, sizeOf } from './mirror.mjs';
 
 // refs: Map ref name -> sha. Branches and tags only: the mirror also holds refs/pull/*, which are not compared.
 export function compareRefs(mirror, api) {
@@ -23,7 +23,7 @@ export function compareItems(dump, api) {
   for (const k of ['issues', 'pulls', 'releases']) {
     const lack = [...api[k]].filter((x) => !dump[k].has(x)).length;
     if (lack) missing.push(`${lack} ${k}`);
-    const extra = [...dump[k]].filter((x) => !api[k].has(x)).length;
+    const extra = api.off?.includes(k) ? 0 : [...dump[k]].filter((x) => !api[k].has(x)).length; // a list turned off says nothing
     if (extra) kept[k] = extra;
   }
   return { ok: !missing.length, missing, kept };
@@ -47,6 +47,13 @@ export function checkAssets(outDir, name, assets, { repair = false } = {}) {
   if (absent) problems.push(`${absent} release file(s) missing from the copy`);
   if (wrong) problems.push(`${wrong} release file(s) of the wrong size${repair ? ' (removed: fetched again by the next run)' : ''}`);
   return problems;
+}
+
+// bad: unreadableItems. Numbers of issues and pull requests are given (the first ones), never the tag of a release.
+export function unreadableText(bad) {
+  const some = (l) => `#${l.slice(0, 5).join(', #')}${l.length > 5 ? '...' : ''}`;
+  const parts = Object.entries(bad).filter(([, l]) => l.length).map(([k, l]) => `${l.length} ${k}${k === 'releases' ? '' : ` (${some(l)})`}`);
+  return parts.length ? [`empty or unreadable in the copy: ${parts.join(', ')}`] : [];
 }
 
 export async function mirrorRefs(config, dir, signal) {
@@ -79,8 +86,10 @@ export async function checkRepository({ config, outDir, name, api, signal, repai
       if (!refs.ok) problems.push(`branches and tags differ: ${refs.missing} missing, ${refs.extra} extra, ${refs.changed} moved`);
     } catch (e) { problems.push(e.message); }
   }
-  const items = compareItems(dumpItems(outDir, name), api.items);
+  const dump = dumpItems(outDir, name);
+  const items = compareItems(dump, api.items);
   if (!items.ok) problems.push(`missing from the copy: ${items.missing.join(', ')}`);
+  problems.push(...unreadableText(await unreadableItems(outDir, name, dump)));
   problems.push(...checkAssets(outDir, name, api.items.assets, { repair }));
   return { ok: !problems.length, problems, kept: items.kept };
 }
