@@ -2,10 +2,6 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
-## v1.15.0 (2026-12-31)
-The clock and the backup now say, in their compose file, which Healthchecks signal they must send and how often (labels only, nothing changes in what they do). The organization's checks read it, so a stack installed without its monitoring key is reported instead of staying silent.
-The backup reads the file of every issue, pull request and release of the copy, and says on its status page what disappeared from GitHub since the last check: branches whose commits nothing holds any more, tags, issues, pull requests, releases, repositories. An empty file counted as a good copy, and an unwanted deletion went unseen while its commits could still be brought back.
-
 ## v1.14.1 (2026-12-31)
 A new version now lets a job in progress end, up to 8 minutes, before it replaces its runner, its proxy or its virtual machine; an idle runner still stops at once. Until now an update that replaced one of them cut the running jobs, a publication included; the version that brings this change still does, one last time.
 
