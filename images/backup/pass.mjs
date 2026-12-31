@@ -239,12 +239,16 @@ export function createBackup(deps) {
       running = null;
       return summary;
     }
-    if (Object.keys(gone).length) {
-      seen = { ...seen, gone: seen.gone.map((g) => ({ ...g, said: true })) };
-      try { saveSeen(config.dataDir, seen); } catch (e) { log.warn(`what disappeared is counted again by the next pass: ${scrub(e.message)}`); }
-    }
     log.info(`pass ${ok ? 'ok' : 'failed'}: ${repos.length} repositories in ${summary.seconds} s`);
-    await pinger.ping(config.hcSlug, ok, ok ? body : `${failures[0].text}\n${body}`);
+    const signalled = await pinger.ping(config.hcSlug, ok, ok ? body : `${failures[0].text}\n${body}`);
+    // Counted once: by the signal Healthchecks recorded, or by the log when there is none to send.
+    if (Object.keys(gone).length && (signalled || !pinger.enabled)) {
+      const next = { ...seen, gone: seen.gone.map((g) => ({ ...g, said: true })) };
+      try {
+        saveSeen(config.dataDir, next);
+        seen = next;
+      } catch (e) { log.warn(`what disappeared is counted again by the next pass: ${scrub(e.message)}`); }
+    }
     // One failure signal per new missed attachment, naming the repository, the item and the link (a private Healthchecks
     // e-mail: keep a copy of each file elsewhere); then a success the next night. The logs only count them.
     // An attachment is remembered as reported only once Healthchecks recorded the alert that names it, and an alert names as

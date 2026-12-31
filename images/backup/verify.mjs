@@ -23,7 +23,7 @@ export function compareItems(dump, api) {
   for (const k of ['issues', 'pulls', 'releases']) {
     const lack = [...api[k]].filter((x) => !dump[k].has(x)).length;
     if (lack) missing.push(`${lack} ${k}`);
-    const extra = [...dump[k]].filter((x) => !api[k].has(x)).length;
+    const extra = api.off?.includes(k) ? 0 : [...dump[k]].filter((x) => !api[k].has(x)).length; // a list turned off says nothing
     if (extra) kept[k] = extra;
   }
   return { ok: !missing.length, missing, kept };

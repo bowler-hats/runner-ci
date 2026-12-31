@@ -13,13 +13,13 @@ export const OLDER = 200;
 const LISTS = ['heads', 'tags', 'issues', 'pulls', 'releases'];
 
 // { repositories: { name -> { fullName, heads, tags, issues, pulls, releases } }, gone: [{ night, repo, kind, name, sha?, moved?, said? }] }
-// `said`: counted in the signal of a finished pass. A repository whose entry is not whole starts anew.
+// `said`: counted in the signal of a finished pass, once Healthchecks recorded it. A repository whose entry is not whole starts anew.
 export function loadSeen(dir) {
   try {
     const s = JSON.parse(readFileSync(join(dir, SEEN), 'utf8'));
     if (s?.repositories && typeof s.repositories === 'object' && Array.isArray(s.gone)) {
-      const whole = Object.entries(s.repositories).filter(([, r]) => LISTS.every((k) => Array.isArray(r?.[k])));
-      return { repositories: Object.fromEntries(whole), gone: s.gone };
+      const whole = Object.entries(s.repositories).filter(([, r]) => typeof r?.fullName === 'string' && LISTS.every((k) => Array.isArray(r[k])));
+      return { repositories: Object.fromEntries(whole), gone: s.gone.filter((g) => g?.kind) };
     }
   } catch { /* first night, or unreadable: this night is the new starting point */ }
   return { repositories: {}, gone: [] };
@@ -36,7 +36,7 @@ export function saveSeen(dir, seen) {
 
 // Does a branch, a tag or a pull request of the mirror still hold this commit? A branch deleted once its pull request is merged
 // is held by refs/pull/<number>/head, even after a squash. A commit the mirror no longer has is held by nothing (git cat-file:
-// exit 1). null: git could not say (stopped, out of memory...).
+// exit 1 without a word). null: git could not say (stopped, a pack it cannot read...).
 async function held(config, dir, sha, signal) {
   const git = async (...args) => {
     const r = await run('git', ['-C', dir, ...args], { env: gitEnv(config), signal });
@@ -44,7 +44,7 @@ async function held(config, dir, sha, signal) {
     return r;
   };
   const there = await git('cat-file', '-e', sha);
-  if (there.code !== 0) return there.code === 1 ? false : null;
+  if (there.code !== 0) return there.code === 1 && !there.out.trim() ? false : null;
   const r = await git('for-each-ref', '--count=1', '--format=%(refname)', '--contains', sha);
   return r.code === 0 ? r.out.trim() !== '' : null;
 }
@@ -63,7 +63,7 @@ export async function compareSeen({ config, outDir, repo, before, view, signal }
     const now = view.heads.get(ref);
     if (now === sha) continue;
     const kept = await held(config, dir, sha, signal);
-    if (kept === null) after.heads = [...after.heads.filter(([r]) => r !== ref), [ref, sha]]; // asked again the next night
+    if (kept === null) after.heads.push([ref, sha]); // asked again the next night, beside the commit the branch is at now
     else if (!kept) gone.push({ kind: 'branches', name: ref.replace('refs/heads/', ''), sha, moved: now !== undefined });
   }
   // A tag names a version: said as soon as it goes or moves, whatever still holds its commit.

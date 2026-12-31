@@ -1,7 +1,7 @@
 // What the pass says of the items the copy holds badly, and of what disappeared from GitHub between two checks (images/backup/gone.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, readFileSync, statSync, cpSync, rmSync, existsSync } from 'node:fs';
+import { writeFileSync, readFileSync, statSync, cpSync, rmSync, existsSync, readdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { setup, tmp, makeMirror, fakeCopy, git, itemFile } from './backup-fake.mjs';
 import { statusPage } from '../images/backup/pages.mjs';
@@ -138,7 +138,7 @@ test('issues turned off during the pass (HTTP 410, the listing still says on) ar
   await night();
   off = true;
   const s = await night();
-  assert.deepEqual([s.ok, s.gone], [true, {}]);
+  assert.deepEqual([s.ok, s.gone, s.kept], [true, {}, {}]);
   off = false;
   assert.deepEqual((await night([{ ...world[0], issueNumbers: [3] }])).gone, { issues: 1 }, 'the last list known is kept meanwhile');
 });
@@ -161,6 +161,15 @@ test('git unable to answer says nothing is lost, and the commit is asked about a
   const seeing = await compareSeen({ config, outDir, repo, before: blind.after, view });
   assert.deepEqual(seeing.gone.map((g) => g.name), ['lost', 'cleaned'], 'a commit git already cleaned away is lost too');
   assert.deepEqual(seeing.after.heads, [['refs/heads/main', main]]);
+  // A pack git cannot read: the commit looks absent, but git says why.
+  const next = commit(dir, main, 'next');
+  git(dir, 'update-ref', 'refs/heads/main', next);
+  git(dir, 'repack', '-adq');
+  const packs = join(dir, 'objects', 'pack');
+  for (const f of readdirSync(packs).filter((f) => f.endsWith('.idx'))) { chmodSync(join(packs, f), 0o600); writeFileSync(join(packs, f), 'broken'); }
+  const moved = { ...view, heads: new Map([['refs/heads/main', next]]) };
+  const unread = await compareSeen({ config, outDir, repo, before: seeing.after, view: moved });
+  assert.deepEqual([unread.gone, unread.after.heads], [[], [['refs/heads/main', next], ['refs/heads/main', main]]], 'both commits are remembered');
 });
 
 test('a pass stopped after its checks: what disappeared is counted by the next one', async () => {
@@ -183,6 +192,19 @@ test('a pass stopped after its checks: what disappeared is counted by the next o
   assert.deepEqual((await x.backup.nightly()).gone, { issues: 1 });
   day = 4;
   assert.deepEqual((await x.backup.nightly()).gone, {});
+});
+
+test('what disappeared is counted again when Healthchecks did not record the signal', async () => {
+  const mirror = join(tmp(), 'm.git');
+  const world = [{ name: 'a', issueNumbers: [2, 3], refs: makeMirror(mirror) }];
+  let down = false;
+  const { night } = nights({ world, mirror, hcFail: (path) => (down && /\/backup$/.test(path) ? new Response('', { status: 503 }) : undefined) });
+  await night();
+  down = true;
+  assert.deepEqual((await night([{ ...world[0], issueNumbers: [3] }])).gone, { issues: 1 });
+  down = false;
+  assert.deepEqual((await night()).gone, { issues: 1 });
+  assert.deepEqual((await night()).gone, {});
 });
 
 test('a repository named like a property of every object, or whose entry is not whole, starts anew', async () => {
