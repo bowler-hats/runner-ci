@@ -142,7 +142,10 @@ for _ in 1 2 3; do docker pull -q "$previous" >/dev/null && { pulled=yes; break;
 verdict "image in service pulled" yes $pulled
 if [ $pulled = yes ]; then
   docker tag "$previous" runner-ci-test:stop
+  # The image in service waits for the end of the job too, and this one lasts 5 min: 10 s are enough for these verdicts.
+  export DRAIN_SECONDS=10
   echo job > "$STOP_WORK/mode"; start "Running job"; stop
+  unset DRAIN_SECONDS
   verdict "starts and takes a job" yes "$(yes_no grep -q 'Running job: test' <<<"$(log)")"
   verdict "registration removed at the stop" 7 "$(content deleted)"
   verdict "container ended by itself, not killed by Docker" 0 "$(ended)"
