@@ -2,6 +2,9 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.14.1 (2026-12-31)
+A new version now lets a job in progress end, up to 8 minutes, before it replaces its runner, its proxy or its virtual machine; an idle runner still stops at once. Until now an update that replaced one of them cut the running jobs, a publication included; the version that brings this change still does, one last time.
+
 ## v1.14.0 (2026-12-30)
 Clock stack: a second service, the panel, shows on one live screen what runs, waits, fails and needs the owner's signature across the organization, down to each step, and where each project stands. It reads GitHub with a read-only App of its own, behind a password and HTTPS; until PANEL_PASSWORD is set it shows only what to set, and the clock does not change.
 
