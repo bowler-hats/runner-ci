@@ -8,9 +8,11 @@
 x-logging: &logging                   # Docker's "local" driver: rotated and compressed (5 files of 20 MB), host disk bounded
   driver: local
 
+x-egress-image: &egress-image ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.13.3@sha256:87fd277cb975f497f0a162a58b821230582c4861d216ee4b0adbdf9ce38c07f6}
+
 services:
   egress:                             # way out of the virtual machines: public Internet only (images/egress/squid.conf)
-    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.13.3@sha256:87fd277cb975f497f0a162a58b821230582c4861d216ee4b0adbdf9ce38c07f6}
+    image: *egress-image
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp, /run, /var/spool/squid, /var/log/squid]
@@ -22,11 +24,14 @@ services:
     memswap_limit: 256m
     logging: *logging                 # one access log line per request
     networks: [builder, egress]
+    depends_on: [builder]             # compose replaces the builder first, then the proxy that its last job needs
 
   builder:
-    image: ${IMAGE_BUILDER:-ghcr.io/bowler-hats/runner-ci-builder:1.13.3@sha256:764f487bdd4b361ec8be1ff395c89fc1ff5900e485cb0f681b2cf6c63c3bf242}
+    image: ${IMAGE_BUILDER:-ghcr.io/bowler-hats/runner-ci-builder:1.14.1@sha256:124788452e7b7b8dc807a41aea732a3f122499cddd2b7f1248f1d124d90c2fd2}
     restart: unless-stopped           # restarts after each job (one machine, one job), unless deliberately stopped
-    stop_grace_period: 30s            # time to stop the machine and unregister its runner
+    stop_grace_period: 9m             # a job in progress has 8 minutes to end (DRAIN_SECONDS of the entrypoint); an idle machine stops at once
+    labels:
+      runner-ci.egress: *egress-image # a new proxy image replaces the builder too: it ends its job before the proxy goes
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777       # the runner's one-job configuration, in memory
@@ -45,7 +50,6 @@ services:
     mem_limit: ${BUILDER_MEMORY_MAX:-9g}      # the machine gets it all but 1 GB (8 GB by default, as GitHub's own runners for private repositories)
     memswap_limit: ${BUILDER_MEMORY_MAX:-9g}  # same value: no swap, so the machine's memory never reaches the host's disk
     cpus: ${BUILDER_CPUS:-4}
-    depends_on: [egress]
     logging: *logging
     environment:
       GH_REPO: ${BUILDER_REPO:-}      # served private repository (owner/repo), or

@@ -8,6 +8,8 @@
 x-logging: &logging                   # Docker's "local" driver: rotated and compressed (5 files of 20 MB), host disk bounded
   driver: local
 
+x-egress-image: &egress-image ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.13.3@sha256:87fd277cb975f497f0a162a58b821230582c4861d216ee4b0adbdf9ce38c07f6}
+
 x-proxy: &proxy                       # egress environment of the runners, inherited by the runner and every job
   http_proxy: http://egress:3128
   https_proxy: http://egress:3128
@@ -24,9 +26,11 @@ x-settings: &settings                 # settings shared by every runner (GUIDE, 
   ALLOWED_ACTORS: ${ALLOWED_ACTORS:-}         # empty: any actor of the served repositories; otherwise comma-separated logins
 
 x-runner: &runner
-  image: ${IMAGE_RUNNER:-ghcr.io/bowler-hats/runner-ci:1.13.3@sha256:6a3c2cb58a5bd8fb8afad74d97858749fe5f5149157488a54182fa8b4f039f3f}
+  image: ${IMAGE_RUNNER:-ghcr.io/bowler-hats/runner-ci:1.14.1@sha256:1fc371518cd51a63d4b0d2698f0160c3946ce1c6a3f54ca7e6a9783ac194014b}
   restart: unless-stopped             # restarts after each job (ephemeral runner), unless deliberately stopped
-  stop_grace_period: 30s              # time to stop the runner and unregister it (Docker's default, 10 s, cut it short)
+  stop_grace_period: 9m               # a job in progress has 8 minutes to end (DRAIN_SECONDS of the entrypoint); an idle runner stops at once
+  labels:
+    runner-ci.egress: *egress-image   # a new proxy image replaces the runners too: they end their job before the proxy goes
   read_only: true
   tmpfs:                              # exec: the runner, Node, Chrome and cargo's build.rs run from here
     # The tmpfs mounts (and shm_size) count towards the memory limit (4 + 1 + 1 GB leave at least 1 GB to processes under 7 GB).
@@ -46,12 +50,11 @@ x-runner: &runner
   memswap_limit: ${MEMORY_MAX:-7g}    # same value as the memory limit: no swap, so nothing of a job (code, secrets, caches) reaches the host's disk
   cpus: ${CPU_MAX:-3}
   shm_size: 1g                        # Chrome (64 MB by default: crashes)
-  depends_on: [egress]
   logging: *logging
 
 services:
   egress:                             # egress proxy of the runners: public Internet only (images/egress/squid.conf)
-    image: ${IMAGE_EGRESS:-ghcr.io/bowler-hats/runner-ci-egress:1.13.3@sha256:87fd277cb975f497f0a162a58b821230582c4861d216ee4b0adbdf9ce38c07f6}
+    image: *egress-image
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp, /run, /var/spool/squid, /var/log/squid]
@@ -63,6 +66,12 @@ services:
     memswap_limit: 256m
     logging: *logging                 # one access log line per request
     networks: [runners-1, runners-2, egress]
+    depends_on:                       # compose replaces the runners first, then the proxy that their last job needs
+      repo-1:
+        condition: service_started
+      repo-2:
+        condition: service_started
+        required: false               # its profile may be off
 
   repo-1:
     <<: *runner
