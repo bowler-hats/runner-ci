@@ -9,7 +9,8 @@
 # - fonts-reference: text widths in Chrome on ubuntu-latest, which the runner image must match (images, weekly-images);
 # - images (no right): build of the five images (runner, egress proxy, clock, backup, builder), isolation, token, runner contents, clock
 #   and backup start tests, a virtual machine of the builder doing Docker work (these runners have KVM), Trivy (fails on a critical
-#   vulnerability with a fix); on main, when the version CHANGELOG.md opens on (written by changie) has no tag yet, also
+#   vulnerability with a fix); none of it for a pull request that changes nothing they use (tools/images-needed.sh); on main,
+#   when the version CHANGELOG.md opens on (written by changie) has no tag yet, also
 #   exports the images with SBOM and provenance (artifact `release`) and renders the release files (the four composes and
 #   .env.example files pinned by version and digest, an unchanged image at the deployed one (tools/keep-images.mjs):
 #   artifact `assets`);
@@ -97,6 +98,8 @@ jobs:
   images:
     # No right: on pull requests (required check), by hand, and on main, where it builds, tests and exports what publish
     # pushes when the version CHANGELOG.md opens on has no tag yet (otherwise it stops after the version check).
+    # On a pull request, the images are played unless it changes only files that this job does not have (first step); the
+    # job itself always runs, and everything is played again before a version is published.
     # Runs even when fonts-reference failed (a skipped required check would count as passed); the image test then fails
     # on the missing reference.
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
@@ -114,10 +117,40 @@ jobs:
       digest-backup: ${{ steps.backup.outputs.digest }}
       digest-builder: ${{ steps.builder.outputs.digest }}
     steps:
+      # Without the files that no image and no test of an image needs. A pull request that changes only these does not play
+      # the images (tools/images-needed.sh). Their absence keeps the list true: a step that needs one of them fails here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Version to publish? (main only)
+          fetch-depth: 2 # the base of the pull request, to know what it changes
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/.changes/
+            !/.claude/
+            !/docs/
+            !/site/
+            !/GUIDE.md
+            !/README.md
+            !/CLAUDE.md
+            !/SECURITY.md
+            !/LICENSE
+            !/renovate.json
+            !/.changie.yaml
+            !/.npmrc
+            !/package.json
+            !/package-lock.json
+            !/tests/*.test.mjs
+            !/tests/panel-fake.mjs
+            !/tests/clock-fake.mjs
+            !/tests/backup-fake.mjs
+            !/tests/before-after*.mjs
+            !/tools/site.mjs
+            !/tools/guide.mjs
+            !/tools/changie.sh
+            !/tools/pret.sh
+            !/tools/pret.conf
+      - name: Version to publish (main), or images to play (pull request)?
         id: v
         env:
           GH_TOKEN: ${{ github.token }}
@@ -128,7 +161,10 @@ jobs:
           [ -n "$v" ] || { echo "CHANGELOG.md opens on no version"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/release" "$RUNNER_TEMP/assets"
-          if [ "$EVENT" != push ]; then
+          if [ "$EVENT" = pull_request ]; then
+            build=$(tools/images-needed.sh HEAD^1 HEAD)
+            echo "build=$build" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" != push ]; then
             echo "build=yes" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
           elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$v" >/dev/null 2>&1; then
             echo "v$v already published: nothing to build"; echo "build=no" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
