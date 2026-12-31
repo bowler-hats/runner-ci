@@ -9,7 +9,7 @@
 # - fonts-reference: text widths in Chrome on ubuntu-latest, which the runner image must match (images, weekly-images);
 # - images (no right): build of the five images (runner, egress proxy, clock, backup, builder), isolation, token, runner contents, clock
 #   and backup start tests, a virtual machine of the builder doing Docker work (these runners have KVM), Trivy (fails on a critical
-#   vulnerability with a fix); none of it for a pull request that changes nothing they use (tools/images-needed.sh); on main,
+#   vulnerability with a fix); none of it for a pull request that changes nothing they use (first step); on main,
 #   when the version CHANGELOG.md opens on (written by changie) has no tag yet, also
 #   exports the images with SBOM and provenance (artifact `release`) and renders the release files (the four composes and
 #   .env.example files pinned by version and digest, an unchanged image at the deployed one (tools/keep-images.mjs):
@@ -118,7 +118,7 @@ jobs:
       digest-builder: ${{ steps.builder.outputs.digest }}
     steps:
       # Without the files that no image and no test of an image needs. A pull request that changes only these does not play
-      # the images (tools/images-needed.sh). Their absence keeps the list true: a step that needs one of them fails here.
+      # the images (next step). Their absence keeps the list true: a step that needs one of them fails here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -162,8 +162,14 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/release" "$RUNNER_TEMP/assets"
           if [ "$EVENT" = pull_request ]; then
-            build=$(tools/images-needed.sh HEAD^1 HEAD)
-            case "$build" in yes|no) ;; *) echo "images-needed.sh answered neither yes nor no: $build"; exit 1 ;; esac
+            # "no" only when every changed file is absent from this job's folder (S: left out by the checkout above), or is
+            # CHANGELOG.md, here for its version number. Any doubt says "yes": base unreadable, nothing found, unknown file.
+            touched=$(git diff --no-renames --ignore-submodules=none --name-only HEAD^1 HEAD) || touched=""
+            if [ -n "$touched" ]; then build=no; else build=yes; echo "no changed file read"; fi
+            while IFS= read -r f; do
+              [ "$f" = CHANGELOG.md ] || [ "$(git ls-files -t -- ":(literal)$f" | cut -c1)" = S ] || { build=yes; echo "can change the images or their tests: $f"; }
+            done <<<"$touched"
+            echo "images played: $build"
             echo "build=$build" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" != push ]; then
             echo "build=yes" >> "$GITHUB_OUTPUT"; echo "publish=no" >> "$GITHUB_OUTPUT"
