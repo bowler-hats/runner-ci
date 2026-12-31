@@ -107,6 +107,36 @@ test('the right column: what does not fit is counted, versions go first and sign
   assert.equal(p.one('#sign').hidden, false, 'and it is there when one comes');
 });
 
+test('spending: each figure beside its limit, near it said by its color; missing, old or of another month in words', () => {
+  const p = page(), month = new Date().toISOString().slice(0, 7), text = () => p.one('#spend').innerHTML;
+  const github = { at: at(), month, used: 12.4, limit: 60, product: 'actions', extra: 0 }, judge = { at: at(), month, used: 8.1, limit: 30, since: `${month}-01`, partial: false, full: false };
+  const lines = (spending) => { p.render(state({ spending })); return text().split('<span class="sp ').slice(1); };
+  p.render(state());
+  assert.equal(p.one('#spend').hidden, true, 'no reading kept anywhere: no card');
+  let [g, j, t] = lines({ github, judge, paused: '2026-12-15' });
+  assert.equal(p.one('#spend').hidden, false);
+  assert.match(g, /^"><b>GitHub, mois<.*<b>12\.40 \$<\/b> sur 60 \$.*width:20\.6/);
+  assert.match(j, /^"><b>Juge de la garde, mois<.*<b>≈ 8\.10 \$/);
+  assert.match(t, /en pause depuis le 15\/12/);
+  assert.match(text(), /aucune limite proche/);
+  [g, j, t] = lines({ github: { ...github, used: 48, product: 'git_lfs' }, judge: { ...judge, used: 29, full: true, partial: true }, paused: null });
+  assert.match(g, /^soon"><b>GitHub \(gros fichiers\), mois/);
+  assert.match(j, /^over".*au moins ≈ 29\.00/);
+  assert.match(t, /non lu/);
+  assert.ok(!text().includes('aucune limite proche'));
+  [g, j] = lines({ github: { ...github, at: days(-2) }, judge: null, paused: null });
+  assert.ok(/pas lu depuis 2 j/.test(g) && !/\$|width/.test(g), 'an old figure is not shown');
+  assert.ok(/non lu/.test(j) && !/\$|width/.test(j));
+  assert.match(text(), /à relire/);
+  assert.match(lines({ github: { ...github, month: '2020-01' }, judge, paused: null })[0], /pas encore lu ce mois/);
+  assert.match(lines({ github: { ...github, used: 60 }, judge, paused: null })[0], /^over"/);
+  assert.match(lines({ github: { ...github, used: 0, limit: 0 }, judge, paused: null })[0], /^".*width:0%/);
+  p.render(state({ spending: { github, judge: { ...judge, partial: true, since: `${month}-29` }, paused: null } }));
+  p.run('open("spend:")');
+  assert.match(p.one('#body').innerHTML, /dont certains n’ont pas pu être lus, comptés depuis le/);
+  assert.match(p.one('#body').innerHTML, /settings\/billing/);
+});
+
 test('an unread repository is not among those at rest', () => {
   const p = page();
   p.render(state({ repos: Array.from({ length: 40 }, (_, i) => ({ name: `r${i}`, prs: [], unread: i === 39 ? 'GitHub ne répond pas' : null })) }));

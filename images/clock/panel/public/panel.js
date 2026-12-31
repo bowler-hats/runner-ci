@@ -122,6 +122,7 @@ function render(state) {
   $("#failed").hidden = !F.length;
   put("#failed", `<div class="head"><h2>PR en échec</h2><span>à reprendre par Claude, rien d’arrêté</span></div>` + F.map(([n, p]) => `<div class="f" data-repo="${esc(n)}"><b>${esc(n)}${p.every((x) => x.bot) ? ` <i>${esc([...new Set(p.map((x) => x.bot))].join(", "))}</i>` : ""}</b><span>${p.map((x) => `<button data-k="pr:${esc(n)}:${x.n}" data-repo="${esc(n)}">${x.n}</button>`).join("")}</span></div>`).join("") + MORE("fails:"));
   put("#out", `<div class="head"><h2>Dernières versions sorties</h2></div>` + S.repos.filter((r) => r.version).sort((a, b) => ms(b.version.at) - ms(a.version.at)).slice(0, 8).map((r) => `<div class="o" data-repo="${esc(r.name)}"><b>${esc(r.name)}</b><span>${esc(r.version.tag)}</span><span>${ago(r.version.at)}</span></div>`).join(""));
+  spend();
   const bots = S.repos.flatMap((r) => r.prs.filter((p) => p.bot === "Renovate")), due = S.due.find((d) => d.at), urgent = urgents(), mine = S.projects.filter((p) => p.owner.length), points = mine.reduce((n, p) => n + p.owner.length, 0), going = S.topics.filter((t) => t.prs.some((p) => p.open)).length;
   const foot = (k, name, text, c = "") => `<button class="svc ${c}" data-k="${k}"><b>${name}</b><span>${text}</span></button>`;
   put("#services", S.services.map((s, i) => foot(`svc:${i}`, esc(s.name), esc(s.text), s.ko ? "ko" : "")).join("")
@@ -138,10 +139,32 @@ function render(state) {
 // The panel answers but has read nothing since its start: what is on screen stays, with the reason.
 function without(why) { if (S) S.trouble = why; tick(); }
 
+// What the month costs, each line beside its limit. A figure that is missing or old is said in words, without a bar; the
+// judge's is an estimate (≈), from what its answers used.
+const LINK = "non relié", NEAR = .8, OLD = 7 * 36e5, PRODUCT = { packages: "paquets", git_lfs: "gros fichiers", codespaces: "Codespaces" }, usd = (v) => `${v.toFixed(2)} $`;
+function costs() {
+  const { github, judge, paused } = S.spending, month = new Date(now()).toISOString().slice(0, 7);
+  const line = (name, x, about, full) => {
+    if (!x) return { name, said: "non lu" };
+    if (now() - ms(x.at) > OLD) return { name, said: `pas lu depuis ${ago(x.at).replace("il y a ", "")}` };
+    if (x.month !== month) return { name, said: "pas encore lu ce mois" };
+    const day = new Date(now()).getUTCDate(), days = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate();
+    return { name, ...x, about: about ? (x.partial ? "au moins ≈ " : "≈ ") : "", pace: day > 6 && !(x.since > `${month}-01`) ? x.used / day * days : null, c: full ? "over" : x.used > 0 && x.used >= NEAR * x.limit ? "soon" : "" };
+  };
+  return [line(`GitHub${PRODUCT[github?.product] ? ` (${PRODUCT[github.product]})` : ""}, mois`, github, false, github?.used > 0 && github.used >= github.limit), line("Juge de la garde, mois", judge, true, judge?.full), { name: "Crédit API des fils", said: paused ? `en pause depuis le ${paused.slice(8)}/${paused.slice(5, 7)}` : "non lu" }, { name: "Forfait Claude, semaine", said: LINK }];
+}
+function spend() {
+  $("#spend").hidden = !S.spending;
+  if (!S.spending) return;
+  const l = costs();
+  put("#spend", `<span class="head"><b>Dépenses et limites</b><span class="calm">${l.some((x) => x.c) ? "" : l.some((x) => x.said && x.said !== LINK && !x.said.startsWith("en pause")) ? "à relire" : "aucune limite proche"}</span></span>` + l.map((x) => `<span class="sp ${x.c ?? ""}"><b>${x.name}</b><span class="v">${x.said ?? `<b>${x.about}${usd(x.used)}</b> sur ${x.limit} $`}</span>${x.said ? "" : `<span class="g"><i style="width:${x.limit ? Math.min(100, 100 * x.used / x.limit) : x.used ? 100 : 0}%"></i></span>`}</span>`).join(""));
+}
+
 // The right column never cuts anything that waits for someone without saying so: what does not fit is counted in a line that opens the whole list.
 // The last versions, which wait for nobody, give way first, then failed pull requests, problems, and signatures last.
 const MORE = (k) => `<button class="more" data-k="${k}" hidden></button>`;
 function fit() {
+  $("#spend").classList.toggle("tight", false);
   const col = $("#sign").parentElement, over = () => col.scrollHeight > col.clientHeight + 1;
   const zones = ["#out", "#failed", "#broken", "#sign"].map((z) => [$(z), $$(`${z} :is(.o,.f,.bad,.sig)`), $(`${z} .more`)]);
   for (const [, items, more] of zones) { items.forEach((e) => { e.hidden = false; }); if (more) more.hidden = true; }
@@ -151,7 +174,9 @@ function fit() {
     while (n > floor && over()) { items[--n].hidden = true; if (more) { more.hidden = false; more.textContent = `+ ${many(items.length - n, zone.id === "failed" ? "autre dépôt" : "autre", zone.id === "failed" ? "autres dépôts" : "autres")}`; } }
     if (!n && zone.id === "out") zone.hidden = true;     // the only one shown again above
   };
-  cut(zones[0], 0); cut(zones[1], 1); cut(zones[2], 2); cut(zones[3], 3); cut(zones[1], 0); cut(zones[2], 1); cut(zones[3], 1);
+  cut(zones[0], 0);
+  if (over()) $("#spend").classList.toggle("tight", true); // keeps its title and the lines near their limit
+  cut(zones[1], 1); cut(zones[2], 2); cut(zones[3], 3); cut(zones[1], 0); cut(zones[2], 1); cut(zones[3], 1);
 }
 
 // Second view: where each project stands, read from its register, and what Claude is on, read from the pull requests.
@@ -227,6 +252,12 @@ function detail(key, full) {
   if (kind === "gaps") {
     const by = [...new Set(S.gaps.list.map((g) => g.repo))].map((n) => [n, gapsOf(n)]).sort((a, b) => b[1].length - a[1].length);
     return wrap("Contrôle", `<p>${many(S.gaps.total ?? S.gaps.list.length, "écart")} entre les réglages et ce qui est voulu, ${urgents()}.</p><p class="mut">Dernier passage ${ago(S.gaps.at)}.</p>` + (full ? `<ul>${by.map(([n, l]) => `<li class="st go2 ${l.some((g) => g.urgent) ? "f" : "q"}" data-k="gaps:${esc(n)}" tabindex="0"><span>${esc(n)}</span><span>${many(l.length, "écart")}</span></li>`).join("")}</ul><div class="acts">${gh(S.gaps.url, "Ticket sur GitHub")}</div>` : ""));
+  }
+  if (kind === "spend") {
+    if (!S.spending) return null;
+    const [g, j] = costs(), pace = (x) => (x.pace ? `À ce rythme, ${x.about}${usd(x.pace)} à la fin du mois. ` : "");
+    const say = (x, more) => `<p><b>${x.name}</b> : ${x.said ?? `${x.about}${usd(x.used)} sur ${x.limit} $`}.</p><p class="mut">${x.said ? "" : pace(x)}${more}</p>`;
+    return wrap("Dépenses et limites", say(g, g.extra ? `Hors budget : ${usd(g.extra)}. ` : "") + say(j, `Estimation d’après les jetons de ses avis${j.partial ? ", dont certains n’ont pas pu être lus" : ""}${!j.said && j.since > `${j.month}-01` ? `, comptés depuis le ${day(j.since)}` : ""}.`) + (full ? `<div class="acts">${gh(`https://github.com/organizations/${S.org}/settings/billing`, "Facture GitHub")}${gh("https://platform.claude.com/cost", "Console Claude")}${gh("https://claude.ai/settings/usage", "Forfait Claude")}</div>` : ""));
   }
   if (kind === "bots") {
     const l = S.repos.flatMap((r) => r.prs.filter((p) => p.bot === "Renovate").map((p) => [r.name, p]));

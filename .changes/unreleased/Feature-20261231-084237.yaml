@@ -1,0 +1,3 @@
+kind: Feature
+body: 'Panel: a card gives the month''s GitHub spending and the judge''s estimated cost beside their limits, orange from 80 %, red once a limit is reached, which is then a problem as well. It is read from the organization''s report the panel already reads, so its App gets no new permission; a figure that is missing or more than seven hours old is said in words, never shown.'
+time: 2026-12-31T08:42:37.319559024Z

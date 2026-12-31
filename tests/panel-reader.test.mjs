@@ -6,7 +6,7 @@ import { readConfig, PERMISSIONS, FILES } from '../images/clock/panel/config.mjs
 import { createMachines, machineOf, GRACE } from '../images/clock/panel/machines.mjs';
 import { createReader, pace, awaitsSignature, hasFailed, askOf, riskOf, frenchOf, madeIn, roundSleep, FAST, IDLE, SLOWEST } from '../images/clock/panel/reader.mjs';
 import { readRegister, statusOf, shortTitle } from '../images/clock/panel/registers.mjs';
-import { readReport, readDue } from '../images/clock/panel/report.mjs';
+import { readReport, readDue, readSpending } from '../images/clock/panel/report.mjs';
 import { world, fakeFetch, KEYS, REGISTER, ARCHIVE, REPORT, WANTED, THREAD } from './panel-fake.mjs';
 
 const quiet = { info() {}, warn() {}, error() {} };
@@ -69,6 +69,37 @@ test('report: gaps, and expiry dates with their page only when it is https', () 
   assert.equal(due[3].at, null);
   assert.equal(readDue(issue, null).length, 2, 'without the file: names and dates');
   assert.deepEqual(readDue({ body: '<!-- etat: {broken} -->' }, 'x'), []);
+});
+
+const T0 = Date.parse('2026-01-05T09:00:00Z');
+const spent = (o) => ({ body: `<!-- etat: ${JSON.stringify({ depenses: o })} -->` });
+const GH = { t: T0, m: '2026-01', u: 12.4, l: 60, p: 'actions' }, JUDGE = { t: T0, m: '2026-01', u: 8.1, l: 30, d: '2026-01-01', j: {} };
+
+test('spending: each part with its date; what is missing or misshapen is null, never zero', () => {
+  assert.deepEqual(readSpending(spent({ github: GH, juge: { ...JUDGE, i: 2 }, fils: { d: '2025-12-15' } })), {
+    github: { at: '2026-01-05T09:00:00.000Z', month: '2026-01', used: 12.4, limit: 60, product: 'actions', extra: 0 },
+    judge: { at: '2026-01-05T09:00:00.000Z', month: '2026-01', used: 8.1, limit: 30, since: '2026-01-01', partial: true, full: false }, paused: '2025-12-15' });
+  const s = readSpending(spent({ github: { ...GH, u: '<b>' }, juge: { ...JUDGE, x: T0, d: 'x' } }));
+  assert.equal(s.github, null);
+  assert.deepEqual([s.judge.full, s.judge.since, s.paused], [true, null, null]);
+  for (const x of [{ body: REPORT }, { body: '<!-- etat: {broken} -->' }, spent({}), spent('x'), undefined]) assert.equal(readSpending(x), null);
+});
+
+test('spending: a limit reached is a problem this month only; GitHub stops, the judge only stays silent', async () => {
+  const seen = async (o) => {
+    const w = world(), report = w.issues.tower[0];
+    report.body = report.body.replace(/<!-- etat[^]*/, '') + spent(o).body;
+    const r = make(w);
+    await r.round();
+    return r.state();
+  };
+  const near = await seen({ github: GH, juge: JUDGE });
+  assert.equal(near.spending.github.used, 12.4);
+  assert.ok(!near.broken.some((b) => b.key?.startsWith('spent:')));
+  const over = (await seen({ github: { ...GH, u: 60 }, juge: { ...JUDGE, x: T0 } })).broken.filter((b) => b.key?.startsWith('spent:'));
+  assert.deepEqual(over.map((b) => [b.key, !!b.stop]), [['spent:github', true], ['spent:judge', false]]);
+  const last = await seen({ github: { ...GH, m: '2025-12', u: 60 }, juge: { ...JUDGE, m: '2025-12', x: T0 } });
+  assert.ok(!last.broken.some((b) => b.key?.startsWith('spent:')));
 });
 
 test('words of a pull request: signature awaited, reason, thread, failure', () => {
