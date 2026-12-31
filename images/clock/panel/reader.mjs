@@ -21,6 +21,7 @@ const FAILED = new Set(['failure', 'timed_out', 'startup_failure']);
 const ALIVE = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
 const SLOW = 10_000;                     // a request longer than this is given up: one repository must not hold the board
 const WEEK = 7 * 24 * 60 * MINUTE;
+const STALE = 7 * 60 * MINUTE; // two passes of the check missed (panel.js holds the same limit for the spending)
 
 // Next round: at most ten requests a second on average (GitHub's secondary limit is 900 a minute), and never faster than
 // what the rest of the hour's quota allows. spent: requests of the last round that GitHub counted.
@@ -335,12 +336,12 @@ export function createReader({ config, client, tokens, machines, log, versions =
     if (blind.length) broken.push({ key: 'unread', what: blind.length === 1 ? `${blind[0].name} : dépôt non lu` : `${blind.length} dépôts non lus`, detail: blind.length === 1 ? blind[0].unread : blind.map((r) => r.name).join(', '), stop: blind.length === out.length, todo: 'Sur GitHub, vérifier que l’appli du panneau a accès à tous les dépôts.', ...(blind.length === 1 && { repo: blind[0].name }) });
     if (install?.partial) broken.push({ what: 'Dépôts manquants', detail: 'l’appli du panneau ne voit qu’une partie de l’organisation', todo: 'Sur GitHub, donner à l’appli l’accès à tous les dépôts.' });
     if (refused) broken.push({ what: `Machines du ${config.server} illisibles`, detail: 'GitHub ne donne pas la liste des runners à l’appli du panneau', todo: 'Sur GitHub, vérifier les droits de l’appli.' });
-    if (report && now() - Date.parse(report.at) > 7 * 60 * MINUTE) broken.push({ what: 'Contrôle à l’arrêt', detail: 'aucun passage depuis plus de 7 h', todo: 'Regarder le dernier passage du contrôle sur GitHub.', url: report.url });
+    if (report && now() - Date.parse(report.at) > STALE) broken.push({ what: 'Contrôle à l’arrêt', detail: 'aucun passage depuis plus de 7 h', todo: 'Regarder le dernier passage du contrôle sur GitHub.', url: report.url });
     if (lostReport) broken.push({ what: 'Contrôle introuvable', detail: `le ticket « ${config.reportTitle} » est fermé, ou a changé de forme`, todo: 'Regarder le dernier passage du contrôle sur GitHub.' });
-    // A limit reached this month: GitHub refuses what is paid; the judge gives no opinion, and changes pass with a warning.
-    const month = new Date(now()).toISOString().slice(0, 7), { github, judge } = spending ?? {};
-    if (github?.month === month && github.used > 0 && github.used >= github.limit) broken.push({ key: 'spent:github', what: 'GitHub : limite de dépense atteinte', detail: 'GitHub refuse les travaux payants', stop: github.product === 'actions', todo: 'Relever le budget sur GitHub, ou attendre le mois prochain.', url: `https://github.com/organizations/${config.org}/settings/billing/budgets` });
-    if (judge?.month === month && judge.full) broken.push({ key: 'spent:judge', what: 'Juge de la garde : limite atteinte', detail: 'les PR passent sans son avis, avec un avertissement', todo: 'Relever la limite dans la Console Claude, ou attendre le mois prochain.', url: 'https://platform.claude.com/cost' });
+    // A limit reached this month, by a reading that is not old: GitHub refuses what is paid; the judge gives no opinion, and changes pass with a warning.
+    const month = new Date(now()).toISOString().slice(0, 7), { github, judge } = spending ?? {}, fresh = (x) => x?.month === month && now() - Date.parse(x.at) <= STALE;
+    if (fresh(github) && github.used > 0 && github.used >= github.limit) broken.push({ key: 'spent:github', what: 'GitHub : limite de dépense atteinte', detail: /^actions/i.test(github.product) ? 'GitHub refuse les travaux payants' : `budget « ${github.product ?? 'inconnu'} » : GitHub refuse la suite`, stop: /^actions/i.test(github.product), todo: 'Relever le budget sur GitHub, ou attendre le mois prochain.', url: `https://github.com/organizations/${config.org}/settings/billing/budgets` });
+    if (fresh(judge) && judge.full) broken.push({ key: 'spent:judge', what: 'Juge de la garde : limite atteinte', detail: 'les PR passent sans son avis, avec un avertissement', todo: 'Relever la limite dans la Console Claude, ou attendre le mois prochain.', url: 'https://platform.claude.com/cost' });
     // An urgent gap is a line of the report, which the board shows by itself, and a line of an issue: said once.
     for (const { repo, text, kind, url } of alerts) if (!report?.list.some((g) => g.urgent && g.repo === repo && g.text === text)) broken.push({ what: urgentOf(repo, text), detail: kind === text ? 'alerte urgente du contrôle' : kind, alert: true, todo: 'Ouvrir le ticket : il dit quoi vérifier.', url, ...(repo && repo !== 'organisation' && { repo }) });
     signatures.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));

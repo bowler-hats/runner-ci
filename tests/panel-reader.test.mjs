@@ -77,11 +77,16 @@ const GH = { t: T0, m: '2026-01', u: 12.4, l: 60, p: 'actions' }, JUDGE = { t: T
 
 test('spending: each part with its date; what is missing or misshapen is null, never zero', () => {
   assert.deepEqual(readSpending(spent({ github: GH, juge: { ...JUDGE, i: 2 }, fils: { d: '2025-12-15' } })), {
-    github: { at: '2026-01-05T09:00:00.000Z', month: '2026-01', used: 12.4, limit: 60, product: 'actions', extra: 0 },
+    github: { at: '2026-01-05T09:00:00.000Z', month: '2026-01', used: 12.4, limit: 60, product: 'Actions', extra: 0 },
     judge: { at: '2026-01-05T09:00:00.000Z', month: '2026-01', used: 8.1, limit: 30, since: '2026-01-01', partial: true, full: false }, paused: '2025-12-15' });
   const s = readSpending(spent({ github: { ...GH, u: '<b>' }, juge: { ...JUDGE, x: T0, d: 'x' } }));
   assert.equal(s.github, null);
   assert.deepEqual([s.judge.full, s.judge.since, s.paused], [true, null, null]);
+  const github = (o) => readSpending(spent({ github: { ...GH, ...o }, fils: { d: '2025-12-15' } })).github;
+  for (const o of [{ t: 1e20 }, { t: -1 }, { t: null }, { u: -1 }, { l: -1 }, { l: undefined }, { l: null }, { m: '2026' }]) assert.equal(github(o), null, JSON.stringify(o));
+  assert.deepEqual(['git_lfs', 'actions_storage', 'constructor', '<b>'].map((p) => github({ p }).product), ['gros fichiers', 'actions storage', 'constructor', null]);
+  assert.deepEqual([github({ h: 3 }).extra, github({ h: -3 }).extra], [3, 0]);
+  assert.equal(readDue({ body: '<!-- etat: {"perissables":{"P":{"e":1e20}}} -->' })[0].at, null, 'a date out of range does not stop the round');
   for (const x of [{ body: REPORT }, { body: '<!-- etat: {broken} -->' }, spent({}), spent('x'), undefined]) assert.equal(readSpending(x), null);
 });
 
@@ -98,6 +103,10 @@ test('spending: a limit reached is a problem this month only; GitHub stops, the 
   assert.ok(!near.broken.some((b) => b.key?.startsWith('spent:')));
   const over = (await seen({ github: { ...GH, u: 60 }, juge: { ...JUDGE, x: T0 } })).broken.filter((b) => b.key?.startsWith('spent:'));
   assert.deepEqual(over.map((b) => [b.key, !!b.stop]), [['spent:github', true], ['spent:judge', false]]);
+  const packages = (await seen({ github: { ...GH, p: 'packages', u: 0.4, l: 0 }, juge: JUDGE })).broken.find((b) => b.key === 'spent:github');
+  assert.deepEqual([!!packages.stop, packages.detail], [false, 'budget « paquets » : GitHub refuse la suite']);
+  const old = await seen({ github: { ...GH, u: 60, t: T0 - 8 * 36e5 }, juge: { ...JUDGE, x: T0, t: T0 - 8 * 36e5 } });
+  assert.ok(!old.broken.some((b) => b.key?.startsWith('spent:')), 'an old reading says nothing of today');
   const last = await seen({ github: { ...GH, m: '2025-12', u: 60 }, juge: { ...JUDGE, m: '2025-12', x: T0 } });
   assert.ok(!last.broken.some((b) => b.key?.startsWith('spent:')));
 });
@@ -351,9 +360,12 @@ test('a judge that failed without asking for a signature is a failed check; a dr
 
 test('a report closed or changed is said, and found again within minutes; the urgent issue shows when the report has no urgent line', async () => {
   const w = world(), r = make(w), kept = w.issues.tower;
+  kept[0].body = kept[0].body.replace(/<!-- etat[^]*/, '') + spent({ fils: { d: '2025-12-15' } }).body;
   await r.round(); w.now += 61_000;
+  assert.ok(r.state().spending);
   w.issues.tower = [];
   await r.round();
+  assert.equal(r.state().spending, null);
   assert.ok(whats(r).includes('Contrôle introuvable'));
   w.issues.tower = [{ ...kept[0], body: REPORT.replace('| urgent |', '| écart |') }, kept[1]];
   w.now += 5 * 60_000; await r.round();

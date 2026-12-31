@@ -17,6 +17,7 @@ export function readAlert(issue) {
   return (rows.length ? rows : [{ repo: null, text: kind }]).map(({ repo, text }) => ({ repo, text, kind, url: issue.html_url }));
 }
 
+const PRODUCTS = new Map([['actions', 'Actions'], ['packages', 'paquets'], ['git_lfs', 'gros fichiers'], ['codespaces', 'Codespaces'], ['copilot', 'Copilot']]);
 // What the month has cost, kept in the same comment: numbers and dates only, each reading with its own date. A part that is
 // missing or has another shape is null: never shown as zero. null as a whole when the report keeps nothing of it.
 export function readSpending(issue) {
@@ -24,15 +25,15 @@ export function readSpending(issue) {
   try { kept = JSON.parse(/<!-- etat: (\{.*\}) -->/s.exec(issue?.body ?? '')?.[1] ?? '{}').depenses; } catch { return null; }
   if (!kept || typeof kept !== 'object') return null;
   const sum = (v) => Number.isFinite(v) && v >= 0;
-  const part = (x) => (sum(x?.t) && /^\d{4}-\d\d$/.test(x.m) && sum(x.u) && sum(x.l) ? { at: iso(x.t), month: x.m, used: x.u, limit: x.l } : null);
+  const part = (x) => (sum(x?.t) && iso(x.t) && /^\d{4}-\d\d$/.test(x.m) && sum(x.u) && sum(x.l) ? { at: iso(x.t), month: x.m, used: x.u, limit: x.l } : null);
   const day = (d) => (/^\d{4}-\d\d-\d\d$/.test(d ?? '') ? d : null);
   const github = part(kept.github), judge = part(kept.juge), paused = day(kept.fils?.d);
-  if (github) Object.assign(github, { product: /^\w{1,40}$/.test(kept.github.p) ? kept.github.p : null, extra: sum(kept.github.h) ? kept.github.h : 0 });
+  if (github) Object.assign(github, { product: PRODUCTS.get(kept.github.p) ?? (/^\w{1,40}$/.test(kept.github.p) ? kept.github.p.replaceAll('_', ' ') : null), extra: sum(kept.github.h) ? kept.github.h : 0 });
   if (judge) Object.assign(judge, { since: day(kept.juge.d), partial: kept.juge.i > 0, full: sum(kept.juge.x) });
   return github || judge || paused ? { github, judge, paused } : null;
 }
 
-const iso = (t) => (Number.isFinite(t) ? new Date(t).toISOString() : null);
+const iso = (t) => (Math.abs(t) <= 864e13 ? new Date(t).toISOString() : null); // beyond, a date throws
 // file: the text of the wanted state, or null when the App may not read it (names and dates only, then).
 export function readDue(issue, file) {
   let kept = {}, wanted = {};

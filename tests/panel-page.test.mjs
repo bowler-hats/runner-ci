@@ -95,9 +95,14 @@ test('the right column: what does not fit is counted, versions go first and sign
   p.render(state());
   assert.deepEqual(Object.keys(items).map(shown), [0, 1, 3, 8]);
   assert.deepEqual([p.one('#broken .more').textContent, p.one('#failed .more').textContent, p.one('#sign .more').hidden], ['+ 2 autres', '+ 4 autres dépôts', true]);
+  const tight = []; p.one('#spend').classList = { toggle: (c, on) => tight.push(`${c} ${on}`) };
+  p.render(state());
+  assert.deepEqual(tight, ['tight false', 'tight true'], 'the spending is reduced');
+  tight.length = 0;
   p.column.clientHeight = 1000;
   p.render(state());
   assert.deepEqual(Object.keys(items).map(shown), [8, 5, 5, 8], 'everything comes back when there is room');
+  assert.deepEqual(tight, ['tight false']);
   for (const z of Object.keys(items)) p.lists[`${z} :is(.o,.f,.bad,.sig)`] = [];
   p.known.set('#sign .more', null);                       // an empty zone has no line that counts
   p.render(state());
@@ -109,7 +114,7 @@ test('the right column: what does not fit is counted, versions go first and sign
 
 test('spending: each figure beside its limit, near it said by its color; missing, old or of another month in words', () => {
   const p = page(), month = new Date().toISOString().slice(0, 7), text = () => p.one('#spend').innerHTML;
-  const github = { at: at(), month, used: 12.4, limit: 60, product: 'actions', extra: 0 }, judge = { at: at(), month, used: 8.1, limit: 30, since: `${month}-01`, partial: false, full: false };
+  const github = { at: at(), month, used: 12.4, limit: 60, product: 'Actions', extra: 0 }, judge = { at: at(), month, used: 8.1, limit: 30, since: `${month}-01`, partial: false, full: false };
   const lines = (spending) => { p.render(state({ spending })); return text().split('<span class="sp ').slice(1); };
   p.render(state());
   assert.equal(p.one('#spend').hidden, true, 'no reading kept anywhere: no card');
@@ -119,15 +124,23 @@ test('spending: each figure beside its limit, near it said by its color; missing
   assert.match(j, /^"><b>Juge de la garde, mois<.*<b>≈ 8\.10 \$/);
   assert.match(t, /en pause depuis le 15\/12/);
   assert.match(text(), /aucune limite proche/);
-  [g, j, t] = lines({ github: { ...github, used: 48, product: 'git_lfs' }, judge: { ...judge, used: 29, full: true, partial: true }, paused: null });
+  [g, j, t] = lines({ github: { ...github, used: 48, product: 'gros fichiers' }, judge: { ...judge, used: 29, full: true, partial: true }, paused: null });
   assert.match(g, /^soon"><b>GitHub \(gros fichiers\), mois/);
   assert.match(j, /^over".*au moins ≈ 29\.00/);
   assert.match(t, /non lu/);
   assert.ok(!text().includes('aucune limite proche'));
+  assert.match(text(), /chiffres incomplets/, 'said beside a line near its limit too: the reduced card hides the others');
+  lines({ github: { ...github, used: 48 }, judge, paused: '2026-12-15' });
+  assert.ok(!/chiffres incomplets|aucune limite/.test(text()));
+  assert.match(lines({ github: { ...github, extra: 7 }, judge: { ...judge, since: `${month}-29` }, paused: null })[0], /^"><b>GitHub \(Actions\), mois/);
+  assert.match(text(), /au moins ≈ 8\.10.*/, 'counted from the 29th: at least');
+  assert.match(lines({ github: { ...github, product: '<b>' }, judge, paused: null })[0], /GitHub \(&lt;b&gt;\)/);
   [g, j] = lines({ github: { ...github, at: days(-2) }, judge: null, paused: null });
   assert.ok(/pas lu depuis 2 j/.test(g) && !/\$|width/.test(g), 'an old figure is not shown');
   assert.ok(/non lu/.test(j) && !/\$|width/.test(j));
-  assert.match(text(), /à relire/);
+  assert.match(text(), /chiffres incomplets/);
+  assert.match(lines({ github: { ...github, at: days(-6.9 / 24) }, judge, paused: null })[0], /12\.40/);
+  assert.match(lines({ github: { ...github, at: days(-7.1 / 24) }, judge, paused: null })[0], /pas lu depuis 7 h/);
   assert.match(lines({ github: { ...github, month: '2020-01' }, judge, paused: null })[0], /pas encore lu ce mois/);
   assert.match(lines({ github: { ...github, used: 60 }, judge, paused: null })[0], /^over"/);
   assert.match(lines({ github: { ...github, used: 0, limit: 0 }, judge, paused: null })[0], /^".*width:0%/);
@@ -135,6 +148,30 @@ test('spending: each figure beside its limit, near it said by its color; missing
   p.run('open("spend:")');
   assert.match(p.one('#body').innerHTML, /dont certains n’ont pas pu être lus, comptés depuis le/);
   assert.match(p.one('#body').innerHTML, /settings\/billing/);
+  assert.match(p.one('#body').innerHTML, /Relevé /);
+});
+
+test('spending: the pace of the month once a week has passed; a limit reached says so instead; no estimate on a figure not read', () => {
+  const p = page(), noon = Date.parse('2026-04-10T12:00:00Z'), iso = new Date(noon).toISOString();
+  const on = (t) => p.run(`Date.now = () => ${t}`);
+  on(noon);
+  const github = { at: iso, month: '2026-04', used: 12, limit: 60, product: 'Actions', extra: 0 }, judge = { at: iso, month: '2026-04', used: 5, limit: 30, since: '2026-04-01', partial: false, full: true };
+  const says = (spending, seen = iso) => { p.render({ ...state({ spending }), at: seen }); return p.run('detail("spend:", true)'); };
+  const both = says({ github, judge, paused: null });
+  assert.match(both, /À ce rythme, 36\.00 \$/);
+  assert.match(both, /Limite atteinte\./);
+  assert.equal(both.split('À ce rythme').length, 2);
+  assert.ok(!says({ github, judge: null, paused: null }).includes('Estimation'));
+  const early = '2026-04-06T12:00:00.000Z';
+  on(Date.parse(early));
+  const soon = says({ github: { ...github, at: early }, judge: { ...judge, at: early }, paused: null }, early);
+  assert.ok(/12\.00/.test(soon) && !soon.includes('À ce rythme'), 'too early to say');
+});
+
+test('a problem met elsewhere than on GitHub does not say its button leads there', () => {
+  const p = page(), button = (url) => { p.render(state({ broken: [{ key: 'k', what: 'x', detail: 'y', url }] })); return p.run('detail("bad:k", true)'); };
+  assert.match(button('https://github.com/acme'), /Voir sur GitHub/);
+  assert.match(button('https://platform.claude.com/cost'), /Ouvrir la page/);
 });
 
 test('an unread repository is not among those at rest', () => {

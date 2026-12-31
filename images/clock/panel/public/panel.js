@@ -141,7 +141,7 @@ function without(why) { if (S) S.trouble = why; tick(); }
 
 // What the month costs, each line beside its limit. A figure that is missing or old is said in words, without a bar; the
 // judge's is an estimate (≈), from what its answers used.
-const LINK = "non relié", NEAR = .8, OLD = 7 * 36e5, PRODUCT = { packages: "paquets", git_lfs: "gros fichiers", codespaces: "Codespaces" }, usd = (v) => `${v.toFixed(2)} $`;
+const LINK = "non relié", NEAR = .8, OLD = 7 * 36e5, usd = (v) => `${v.toFixed(2)} $`;
 function costs() {
   const { github, judge, paused } = S.spending, month = new Date(now()).toISOString().slice(0, 7);
   const line = (name, x, about, full) => {
@@ -149,15 +149,16 @@ function costs() {
     if (now() - ms(x.at) > OLD) return { name, said: `pas lu depuis ${ago(x.at).replace("il y a ", "")}` };
     if (x.month !== month) return { name, said: "pas encore lu ce mois" };
     const day = new Date(now()).getUTCDate(), days = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate();
-    return { name, ...x, about: about ? (x.partial ? "au moins ≈ " : "≈ ") : "", pace: day > 6 && !(x.since > `${month}-01`) ? x.used / day * days : null, c: full ? "over" : x.used > 0 && x.used >= NEAR * x.limit ? "soon" : "" };
+    const short = x.partial || x.since > `${month}-01`;
+    return { name, ...x, about: about ? (short ? "au moins ≈ " : "≈ ") : "", pace: day > 6 && !(x.since > `${month}-01`) ? x.used / day * days : null, c: full ? "over" : x.used > 0 && x.used >= NEAR * x.limit ? "soon" : "" };
   };
-  return [line(`GitHub${PRODUCT[github?.product] ? ` (${PRODUCT[github.product]})` : ""}, mois`, github, false, github?.used > 0 && github.used >= github.limit), line("Juge de la garde, mois", judge, true, judge?.full), { name: "Crédit API des fils", said: paused ? `en pause depuis le ${paused.slice(8)}/${paused.slice(5, 7)}` : "non lu" }, { name: "Forfait Claude, semaine", said: LINK }];
+  return [line(`GitHub${github?.product && (github.product !== "Actions" || github.extra) ? ` (${esc(github.product)})` : ""}, mois`, github, false, github?.used > 0 && github.used >= github.limit), line("Juge de la garde, mois", judge, true, judge?.full), { name: "Crédit API des fils", said: paused ? `en pause depuis le ${paused.slice(8)}/${paused.slice(5, 7)}` : "non lu" }, { name: "Forfait Claude, semaine", said: LINK }];
 }
 function spend() {
   $("#spend").hidden = !S.spending;
   if (!S.spending) return;
-  const l = costs();
-  put("#spend", `<span class="head"><b>Dépenses et limites</b><span class="calm">${l.some((x) => x.c) ? "" : l.some((x) => x.said && x.said !== LINK && !x.said.startsWith("en pause")) ? "à relire" : "aucune limite proche"}</span></span>` + l.map((x) => `<span class="sp ${x.c ?? ""}"><b>${x.name}</b><span class="v">${x.said ?? `<b>${x.about}${usd(x.used)}</b> sur ${x.limit} $`}</span>${x.said ? "" : `<span class="g"><i style="width:${x.limit ? Math.min(100, 100 * x.used / x.limit) : x.used ? 100 : 0}%"></i></span>`}</span>`).join(""));
+  const l = costs(), short = l.some((x) => x.partial || x.said && x.said !== LINK && !x.said.startsWith("en pause"));
+  put("#spend", `<span class="head"><b>Dépenses et limites</b><span class="calm">${short ? "chiffres incomplets" : l.some((x) => x.c) ? "" : "aucune limite proche"}</span></span>` + l.map((x) => `<span class="sp ${x.c ?? ""}"><b>${x.name}</b><span class="v">${x.said ?? `<b>${x.about}${usd(x.used)}</b> sur ${x.limit} $`}</span>${x.said ? "" : `<span class="g"><i style="width:${x.limit ? Math.min(100, 100 * x.used / x.limit) : x.used ? 100 : 0}%"></i></span>`}</span>`).join(""));
 }
 
 // The right column never cuts anything that waits for someone without saying so: what does not fit is counted in a line that opens the whole list.
@@ -255,9 +256,9 @@ function detail(key, full) {
   }
   if (kind === "spend") {
     if (!S.spending) return null;
-    const [g, j] = costs(), pace = (x) => (x.pace ? `À ce rythme, ${x.about}${usd(x.pace)} à la fin du mois. ` : "");
-    const say = (x, more) => `<p><b>${x.name}</b> : ${x.said ?? `${x.about}${usd(x.used)} sur ${x.limit} $`}.</p><p class="mut">${x.said ? "" : pace(x)}${more}</p>`;
-    return wrap("Dépenses et limites", say(g, g.extra ? `Hors budget : ${usd(g.extra)}. ` : "") + say(j, `Estimation d’après les jetons de ses avis${j.partial ? ", dont certains n’ont pas pu être lus" : ""}${!j.said && j.since > `${j.month}-01` ? `, comptés depuis le ${day(j.since)}` : ""}.`) + (full ? `<div class="acts">${gh(`https://github.com/organizations/${S.org}/settings/billing`, "Facture GitHub")}${gh("https://platform.claude.com/cost", "Console Claude")}${gh("https://claude.ai/settings/usage", "Forfait Claude")}</div>` : ""));
+    const [g, j] = costs(), pace = (x) => (x.c === "over" ? "Limite atteinte. " : x.pace ? `À ce rythme, ${x.about}${usd(x.pace)} à la fin du mois. ` : "");
+    const say = (x, more) => `<p><b>${x.name}</b> : ${x.said ?? `${x.about}${usd(x.used)} sur ${x.limit} $`}.</p><p class="mut">${x.said ? "" : `${pace(x)}${more}Relevé ${ago(x.at)}.`}</p>`;
+    return wrap("Dépenses et limites", say(g, g.extra ? `Hors budget : ${usd(g.extra)}. ` : "") + say(j, `Estimation d’après les jetons de ses avis${j.partial ? ", dont certains n’ont pas pu être lus" : ""}${j.since > `${j.month}-01` ? `, comptés depuis le ${day(j.since)}` : ""}. `) + (full ? `<div class="acts">${gh(`https://github.com/organizations/${S.org}/settings/billing`, "Facture GitHub")}${gh("https://platform.claude.com/cost", "Console Claude")}${gh("https://claude.ai/settings/usage", "Forfait Claude")}</div>` : ""));
   }
   if (kind === "bots") {
     const l = S.repos.flatMap((r) => r.prs.filter((p) => p.bot === "Renovate").map((p) => [r.name, p]));
@@ -283,7 +284,7 @@ function detail(key, full) {
   if (kind === "signs") return full && wrap("Signatures attendues", `<ul>${S.signatures.map((s) => `<li class="st go2 w" data-k="sign:${esc(s.repo)}:${s.n}" tabindex="0"><span>${esc(s.repo)} · PR ${s.n} · ${esc(s.says || s.title)}</span><a class="go" target="_blank" rel="noreferrer noopener" href="${esc(s.link)}">${ACT[s.act] || "Signer"}</a></li>`).join("")}</ul>`);
   if (kind === "bads") return full && wrap("Problèmes", `<ul>${S.broken.map((b) => `<li class="st go2 ${b.stop ? "f" : "q"}" data-k="bad:${esc(b.key)}" tabindex="0"><span>${esc(b.what)} <i>${esc(b.detail)}</i></span><span></span></li>`).join("")}</ul>`);
   if (kind === "fails") return full && wrap("PR en échec", `<ul>${S.repos.flatMap((r) => r.prs.filter((p) => p.failed).map((p) => `<li class="st go2 q" data-k="pr:${esc(r.name)}:${p.n}" tabindex="0"><span>${esc(r.name)} · PR ${p.n} · ${esc(p.title)}</span><span></span></li>`)).join("")}</ul>`);
-  if (kind === "bad") { const b = S.broken.find((x) => x.key === id); return b && wrap(esc(b.what), `<p>${esc(b.detail)}</p>${b.why ? `<p>${esc(b.why)}</p>` : ""}${b.todo ? `<p><b>À faire :</b> ${esc(b.todo)}</p>` : ""}` + (full && b.url ? `<div class="acts">${gh(b.url, "Voir sur GitHub")}</div>` : "")); }
+  if (kind === "bad") { const b = S.broken.find((x) => x.key === id); return b && wrap(esc(b.what), `<p>${esc(b.detail)}</p>${b.why ? `<p>${esc(b.why)}</p>` : ""}${b.todo ? `<p><b>À faire :</b> ${esc(b.todo)}</p>` : ""}` + (full && b.url ? `<div class="acts">${gh(b.url, /^https:\/\/github\.com\//.test(b.url) ? "Voir sur GitHub" : "Ouvrir la page")}</div>` : "")); }
   if (kind === "svc") { const s = S.services[+id]; return s && wrap(esc(s.name), `<p>${esc(s.role)}</p><p class="mut">${esc(s.text)}</p>` + (full && s.url ? `<div class="acts">${gh(s.url, "Voir sur GitHub")}</div>` : "")); }
   return null;
 }
