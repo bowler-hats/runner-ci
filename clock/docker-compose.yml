@@ -2,13 +2,15 @@
 # launches, with its own GitHub App, the scheduled workflows that GitHub's scheduler did not start. Nothing to install on
 # the host or to build: the image is published by this repository (the compose attached to each GitHub release pins it by
 # version and digest). Settings: clock/.env.example. Step by step: GUIDE.md, section "Clock".
+# The panel (GUIDE.md, section "Panel"), from the same image, is a read-only live board of the organization, with a GitHub App
+# of its own; without PANEL_PASSWORD it shows nothing and the clock works the same.
 
 x-logging: &logging                   # Docker's "local" driver: rotated and compressed (5 files of 20 MB), host disk bounded
   driver: local
 
 services:
   clock:
-    image: ${IMAGE_CLOCK:-ghcr.io/bowler-hats/runner-ci-clock:1.13.3@sha256:e757a567e70c59a57cc8b640b4700c9db1c7fab83ec770dee4fa27e5761292bc}
+    image: &image ${IMAGE_CLOCK:-ghcr.io/bowler-hats/runner-ci-clock:1.14.0@sha256:5d55e57c0f547dfb3e7d1f5ee53cf28ac3fa557b1bd88fe3dfb72861408fd246}
     restart: unless-stopped
     user: "1000:1000"                 # the image's "node" user; owns the data volume
     read_only: true
@@ -44,8 +46,47 @@ services:
       - data:/data                    # the App's key (mode 600) and the slots launched
     networks: [clock]
 
+  panel:
+    image: *image
+    entrypoint: [node, /app/panel/main.mjs]
+    depends_on: [clock]               # the clock starts first: a panel that cannot start (port taken) never keeps it stopped
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 256m                   # the last answers of GitHub, kept so that an unchanged one costs nothing
+    memswap_limit: 256m               # same value as the memory limit: no swap
+    cpus: 0.5
+    healthcheck:
+      test: [CMD, node, /app/panel/healthcheck.mjs]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging: *logging
+    environment:
+      PANEL_ORG: "${CLOCK_ORG:?CLOCK_ORG to set: the organization whose scheduled workflows the clock launches (GUIDE, section Clock)}"
+      PANEL_PASSWORD: ${PANEL_PASSWORD:-}          # secret, 12 characters or more; empty: the panel shows only what to set
+      PANEL_PORT: ${PANEL_PORT:-8789}
+      PANEL_SERVER: ${PANEL_SERVER:-serveur}       # how the board names this machine
+      PANEL_SIGN_PAGE: ${PANEL_SIGN_PAGE:-}        # address of the approval page; empty: the button opens the pull request
+      PANEL_REPORT_TITLE: ${PANEL_REPORT_TITLE:-Écarts}   # title of the issue that holds the organization's settings report
+      PANEL_APP_NAME: ${PANEL_APP_NAME:-}          # empty: <CLOCK_ORG>-panel
+      PANEL_CLOCK_URL: http://clock:${CLOCK_PORT:-8787}   # the clock's counts, over the stack's network
+    ports:
+      - "${PANEL_LISTEN:-0.0.0.0}:${PANEL_PORT:-8789}:${PANEL_PORT:-8789}"   # for the reverse proxy that serves it over HTTPS (refused otherwise); home network, never the Internet
+    volumes:
+      - panel:/data                   # the key of the panel's own App (mode 600), read-only rights, and what it has counted
+    networks: [clock]
+
 volumes:
   data:
+  panel:
 
 networks:
   clock:
