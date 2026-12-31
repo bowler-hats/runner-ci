@@ -13,7 +13,7 @@ x-logging: &logging                   # Docker's "local" driver: rotated and com
 
 services:
   backup:
-    image: ${IMAGE_BACKUP:-ghcr.io/bowler-hats/runner-ci-backup:1.13.3@sha256:682100aa3f2423af38c69e48b0d0d74c81fc8db8881ba7e1328b570c381f68ad}
+    image: ${IMAGE_BACKUP:-ghcr.io/bowler-hats/runner-ci-backup:1.15.0@sha256:fec387339988d6f849e049288656116f4711b3f3b9bf0bcef19dd6a048e7b3f3}
     restart: unless-stopped
     user: "${BACKUP_UID:-1000}:${BACKUP_GID:-1000}"   # the image's "node" user; any other id works (the image needs no passwd entry), to write a host folder (never 0)
     read_only: true
@@ -34,6 +34,9 @@ services:
       retries: 3
       start_period: 20s
     logging: *logging
+    labels:                           # the Healthchecks signal this service must send and its period, read in this file (written in full, no variable) by the organization's own checks; the backup does not read them
+      io.github.bowler-hats.battement: backup
+      io.github.bowler-hats.battement.periode: 1d
     environment:
       BACKUP_ORG: "${BACKUP_ORG:?BACKUP_ORG to set: the organization whose repositories are backed up (GUIDE, section Backup)}"
       BACKUP_PUBLIC_URL: ${BACKUP_PUBLIC_URL:-}    # optional override; empty: the Host header of the browser's request

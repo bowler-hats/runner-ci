@@ -30,6 +30,9 @@ services:
       retries: 3
       start_period: 20s
     logging: *logging
+    labels:                           # the Healthchecks signal this service must send and its period, read in this file (written in full, no variable) by the organization's own checks; the clock does not read them
+      io.github.bowler-hats.battement: clock
+      io.github.bowler-hats.battement.periode: 5m
     environment:
       CLOCK_ORG: "${CLOCK_ORG:?CLOCK_ORG to set: the organization whose scheduled workflows the clock launches (GUIDE, section Clock)}"
       CLOCK_ACCOUNTS: ${CLOCK_ACCOUNTS:-}          # comma-separated accounts served; empty: CLOCK_ORG alone
