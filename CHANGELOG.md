@@ -2,10 +2,6 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
-## v1.16.0 (2027-01-01)
-Panel: a card gives the month's GitHub spending, the estimated cost of the judge and of the sessions' API credit and, when a computer signed in to Claude writes it, the share of the Claude plan's week, orange near a limit and red once it is reached. All of it is read from issues the panel already reads, so its App gets no new permission; an old figure is said in words, or as a floor ("at least") for the plan, and the plan reads "non relié" until something writes it.
-Panel: the creation page asks for the App without its right on a few files, which GitHub refuses there; the page and the guide say where to add it afterwards, for the view of the projects. When GitHub refuses a request, the logs of the panel, the clock and the backup now give its reason and not only "Validation Failed", and never the one-time code of an App's creation.
-
 ## v1.15.0 (2026-12-31)
 The clock and the backup say, as labels in their compose file, which Healthchecks signal they must send and how often. A stack installed without its monitoring key is thus reported instead of staying silent.
 The backup reads the file of every issue, pull request and release of the copy, and its status page names what disappeared from GitHub since the last check (branches, tags, items, repositories). An empty file counted as a good copy, and an unwanted deletion went unseen.
