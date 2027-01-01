@@ -1,3 +1,0 @@
-kind: Fix
-body: 'Panel: the creation page no longer asks GitHub for a right it refuses there, and says where to add it afterwards. A refused request now gives its reason in the logs, never a one-time code.'
-time: 2026-12-31T14:38:00.000000000Z
