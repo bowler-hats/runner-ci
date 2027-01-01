@@ -31,7 +31,7 @@ test('page: the generated-block markers disappear', () => {
 
 test('diagrams: a text color never fills a box (GitHub shows the SVG with its own style)', async () => {
   const fs = await import('node:fs');
-  for (const f of ['docs/architecture.svg', 'docs/job-routing.svg']) {
+  for (const f of ['docs/architecture.svg', 'docs/job-routing.svg', 'docs/backup-night.svg']) {
     const svg = fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
     const style = svg.match(/<style>([\s\S]*?)<\/style>/)[1];
     const filled = new Set([...style.matchAll(/(?<![\w.])\.([a-z]+)\{[^}]*fill:/g)].map((m) => m[1]));
