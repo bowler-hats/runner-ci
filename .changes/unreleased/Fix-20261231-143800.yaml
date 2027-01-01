@@ -1,3 +1,3 @@
 kind: Fix
-body: 'Panel: the creation page asks for the App without its right on a few files, which GitHub refuses there; the page and the guide say where to add it afterwards, for the view of the projects. When GitHub refuses a request, the logs of the panel, the clock and the backup now give its reason and not only "Validation Failed", and never the one-time code of an App''s creation.'
+body: 'Panel: the creation page no longer asks GitHub for a right it refuses there, and says where to add it afterwards. A refused request now gives its reason in the logs, never a one-time code.'
 time: 2026-12-31T14:38:00.000000000Z
