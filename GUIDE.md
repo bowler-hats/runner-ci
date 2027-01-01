@@ -1062,7 +1062,12 @@ The App reads, and only reads: Actions, Checks, Issues, Metadata, Pull requests,
 - `dev/AVANCEMENT.md` and `dev/AVANCEMENT-clos.md`, the registers of the projects;
 - `etat-voulu.json`, where the renewal dates of the report come from.
 
-If GitHub refuses that right in the creation form, the second button creates the App without it: the view of the projects stays empty, everything else works.
+GitHub does not accept that last right in the creation form, so **it is added once the App is installed**:
+
+1. In the App's settings, open "Permissions & events", then "Repository permissions", and set "Single file" to read-only, with the three paths.
+2. Accept the request on the installation: organization Settings, "GitHub Apps", "Configure".
+
+Until then the view of the projects stays empty and the renewal dates are incomplete, without a page or a gesture; everything else works.
 
 ### What the board needs, and how fresh it is
 
@@ -1072,9 +1077,15 @@ Some parts need a form, and do without when it is missing:
 |---|---|
 | Registers | the maintainers' format: a table whose first column is `ID`, the status last |
 | Settings report | an open issue titled `PANEL_REPORT_TITLE` |
+| Month's spending | a `depenses` entry in the hidden state comment of that same issue (shape: `readSpending` in `images/clock/panel/report.mjs`) |
+| Week of the Claude plan | an open issue titled `Forfait Claude` in the same repository, rewritten by a computer signed in to Claude (shape: `readPlan` in the same file) |
 | Why a pull request waits | a line `À valider par <owner> : <reason>` or `Risk: <reason>` |
 | What a pull request does | the first sentence of its section `## Détail (français)` |
 | Version of a repository | the file `.changes/vX.Y.Z.md` its last merged pull request added |
+
+**The spending card** covers GitHub, the review judge, and the API credit the sessions of Claude may spend. The entry holds figures, dates and the name of GitHub's product only. A figure missing or more than seven hours old is said in words.
+
+**Its last line is the week of the Claude plan**: the share used and the reset, no key. Past three hours the share is shown in grey as a floor, past the reset not at all. Without that issue the line reads `non relié`.
 
 **How often it reads GitHub**: every 5 seconds or so while a screen is open, slower when the App's quota runs down; every 5 minutes with no screen open. An answer that did not change costs nothing of the quota (conditional requests).
 

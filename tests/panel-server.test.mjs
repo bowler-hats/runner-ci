@@ -96,13 +96,15 @@ test('without a usable password: only what to set', async () => {
   p.close();
 });
 
-test('creation of the App: read only, only the named files, a one-time code, credentials saved with mode 600', async () => {
+test('creation of the App: read only, no file asked (GitHub refuses it here), a one-time code, credentials saved with mode 600', async () => {
   const p = await start({ stage: 'create', conversion: { id: 7, slug: 'acme-panel', pem: KEYS.privateKey, client_secret: 'CLIENTSECRET' } }), headers = { cookie: await p.cookie() };
   const { text } = await p.ask('/', { headers });
   const forms = [...text.matchAll(/name="manifest" value="([^"]+)"/g)].map((m) => JSON.parse(m[1].replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&amp;', '&')));
-  assert.equal(forms.length, 2);
+  assert.equal(forms.length, 1);
   assert.ok(forms.every((f) => Object.values(f.default_permissions).every((v) => v === 'read') && !('contents' in f.default_permissions) && f.redirect_url === 'https://panel.example/callback' && f.public === false));
-  assert.deepEqual([forms[0].default_permissions.single_file, forms[0].single_file_name, forms[1].default_permissions.single_file], ['read', 'dev/AVANCEMENT.md', undefined]);
+  assert.ok(!/single_file/.test(JSON.stringify(forms)) && /Single file.*dev\/AVANCEMENT\.md.*etat-voulu\.json/.test(text), 'said, to add afterwards');
+  assert.match(text, /Accepter ensuite la demande sur l’installation/);
+  assert.equal(forms[0].setup_url, 'https://panel.example/');
   const state = /state=([0-9a-f]{48})/.exec(text)[1];
   assert.equal((await p.ask('/callback?code=abcdefgh12&state=nope', { headers })).status, 400);
   const back = await p.ask(`/callback?code=abcdefgh12&state=${state}`, { headers });
@@ -111,6 +113,16 @@ test('creation of the App: read only, only the named files, a one-time code, cre
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /CLIENTSECRET/);
   assert.equal((await p.ask(`/callback?code=abcdefgh12&state=${state}`, { headers })).headers.location, '/', 'no second App');
+  p.close();
+});
+
+test('creation refused by GitHub: the page leads back, the reason goes to the log', async () => {
+  const p = await start({ stage: 'create' }), headers = { cookie: await p.cookie() }, logged = [];
+  p.ctx.log.error = (m) => logged.push(m);
+  const state = /state=([0-9a-f]{48})/.exec((await p.ask('/', { headers })).text)[1], back = await p.ask(`/callback?code=abcdefgh12&state=${state}`, { headers });
+  assert.equal(back.status, 502);
+  assert.match(back.text, /href="\/"/); assert.match(back.text, /journal du conteneur/);
+  assert.deepEqual(logged, ['App creation: refused']);
   p.close();
 });
 

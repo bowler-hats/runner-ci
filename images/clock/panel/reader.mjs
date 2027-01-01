@@ -6,7 +6,7 @@
 // - every minute: the runs of the default branch, the merged pull requests (version released), the report issue, the clock;
 // - every 5 minutes: the list of repositories, the registers of the projects (the only files the App may read).
 import { machineOf } from './machines.mjs';
-import { readReport, readDue, readAlert } from './report.mjs';
+import { readReport, readDue, readAlert, readSpending, readPlan } from './report.mjs';
 
 // Said as the board says the urgent gaps of the report (panel.js): the repository, then the case in its own words.
 const urgentOf = (repo, text) => (repo && repo !== 'organisation' ? `${repo} : ${text}` : text.charAt(0).toUpperCase() + text.slice(1));
@@ -21,6 +21,7 @@ const FAILED = new Set(['failure', 'timed_out', 'startup_failure']);
 const ALIVE = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
 const SLOW = 10_000;                     // a request longer than this is given up: one repository must not hold the board
 const WEEK = 7 * 24 * 60 * MINUTE;
+const STALE = 7 * 60 * MINUTE; // two passes of the check missed (panel.js holds the same limit for the spending)
 
 // Next round: at most ten requests a second on average (GitHub's secondary limit is 900 a minute), and never faster than
 // what the rest of the hour's quota allows. spent: requests of the last round that GitHub counted.
@@ -72,7 +73,7 @@ const botName = (u) => (!isBot(u) ? null : /renovate/i.test(u.login) ? 'Renovate
 
 export function createReader({ config, client, tokens, machines, log, versions = {}, now = Date.now, fetch: doFetch = globalThis.fetch }) {
   const repos = new Map();               // id -> what is known of a repository
-  let lostReport = false, install = null, listAt = 0, runnersAt = 0, unheard = 0, runners = [], report = null, due = [], alerts = [], reportRepo = null, reportsAt = 0, clock = null, clockAt = 0;
+  let lostReport = false, install = null, listAt = 0, runnersAt = 0, unheard = 0, runners = [], report = null, due = [], spending = null, plan = null, alerts = [], reportRepo = null, reportsAt = 0, clock = null, clockAt = 0;
   let calls = 0, quota = { remaining: null, reset: 0 }, until = 0, refused = false;
 
   async function get(path, opts = {}) {
@@ -221,7 +222,7 @@ export function createReader({ config, client, tokens, machines, log, versions =
   async function findReport() {
     const issues = (r) => get(`/repos/${r.full}/issues?state=open&per_page=50`);
     const pick = (l) => l.find((i) => !i.pull_request && i.title === config.reportTitle);
-    if (reportRepo && !repos.has(reportRepo.id)) { reportRepo = null; report = null; due = []; alerts = []; lostReport = true; }
+    if (reportRepo && !repos.has(reportRepo.id)) { reportRepo = null; report = null; due = []; spending = null; plan = null; alerts = []; lostReport = true; }
     if (!reportRepo && now() - reportsAt < (lostReport ? 5 : 60) * MINUTE) return;
     let missed = false;
     for (const r of reportRepo ? [reportRepo, ...repos.values()] : repos.values()) {
@@ -229,14 +230,14 @@ export function createReader({ config, client, tokens, machines, log, versions =
       try { l = await issues(r); } catch (e) { if (isGlobal(e)) throw e; if (![403, 404, 410].includes(e.status)) { if (r === reportRepo) return; missed = true; } continue; } // away for a moment: what was read stays
       const found = pick(l);
       if (found) {
-        reportRepo = r; report = readReport(found); lostReport = !report;
+        reportRepo = r; report = readReport(found); lostReport = !report; spending = readSpending(found); plan = readPlan(l, now());
         due = readDue(found, config.dueFile ? await fileOf(r, config.dueFile) : null);
         alerts = l.filter((i) => !i.pull_request && /^Urgent\b/.test(i.title)).flatMap(readAlert);
         return;
       }
     }
     lostReport ||= !!reportRepo;           // it was there: closed or renamed, which is said, and looked for again soon
-    reportRepo = null; report = null; due = []; alerts = [];
+    reportRepo = null; report = null; due = []; spending = null; plan = null; alerts = [];
     reportsAt = missed ? now() - 59 * MINUTE : now(); // a repository that did not answer may hold it: again in a minute
   }
 
@@ -335,13 +336,20 @@ export function createReader({ config, client, tokens, machines, log, versions =
     if (blind.length) broken.push({ key: 'unread', what: blind.length === 1 ? `${blind[0].name} : dépôt non lu` : `${blind.length} dépôts non lus`, detail: blind.length === 1 ? blind[0].unread : blind.map((r) => r.name).join(', '), stop: blind.length === out.length, todo: 'Sur GitHub, vérifier que l’appli du panneau a accès à tous les dépôts.', ...(blind.length === 1 && { repo: blind[0].name }) });
     if (install?.partial) broken.push({ what: 'Dépôts manquants', detail: 'l’appli du panneau ne voit qu’une partie de l’organisation', todo: 'Sur GitHub, donner à l’appli l’accès à tous les dépôts.' });
     if (refused) broken.push({ what: `Machines du ${config.server} illisibles`, detail: 'GitHub ne donne pas la liste des runners à l’appli du panneau', todo: 'Sur GitHub, vérifier les droits de l’appli.' });
-    if (report && now() - Date.parse(report.at) > 7 * 60 * MINUTE) broken.push({ what: 'Contrôle à l’arrêt', detail: 'aucun passage depuis plus de 7 h', todo: 'Regarder le dernier passage du contrôle sur GitHub.', url: report.url });
+    if (report && now() - Date.parse(report.at) > STALE) broken.push({ what: 'Contrôle à l’arrêt', detail: 'aucun passage depuis plus de 7 h', todo: 'Regarder le dernier passage du contrôle sur GitHub.', url: report.url });
     if (lostReport) broken.push({ what: 'Contrôle introuvable', detail: `le ticket « ${config.reportTitle} » est fermé, ou a changé de forme`, todo: 'Regarder le dernier passage du contrôle sur GitHub.' });
+    // A limit reached this month, by a reading that is not old: GitHub refuses what is paid; the judge gives no opinion, and changes pass with a warning.
+    const month = new Date(now()).toISOString().slice(0, 7), { github, judge, threads } = spending ?? {}, fresh = (x) => x?.month === month && now() - Date.parse(x.at) <= STALE;
+    if (fresh(github) && github.used > 0 && github.used >= github.limit) broken.push({ key: 'spent:github', what: 'GitHub : limite de dépense atteinte', detail: /^actions/i.test(github.product) ? 'GitHub refuse les travaux payants' : `budget « ${github.product ?? 'inconnu'} » : GitHub refuse la suite`, stop: /^actions/i.test(github.product), todo: 'Relever le budget sur GitHub, ou attendre le mois prochain.', url: `https://github.com/organizations/${config.org}/settings/billing/budgets` });
+    if (fresh(judge) && judge.full) broken.push({ key: 'spent:judge', what: 'Juge de la garde : limite atteinte', detail: 'les PR passent sans son avis, avec un avertissement', todo: 'Relever la limite dans la Console Claude, ou attendre le mois prochain.', url: 'https://platform.claude.com/cost' });
+    if (fresh(threads) && threads.full) broken.push({ key: 'spent:threads', what: 'Crédit API des fils : limite atteinte', detail: 'les gros travaux confiés à l’API sont refusés', todo: 'Relever la limite dans la Console Claude, ou attendre le mois prochain.', url: 'https://platform.claude.com/cost' });
+    // The share of a week only grows until its reset: a reading at the limit holds until then, however old; without a reset, three hours (panel.js: ASLEEP).
+    if (plan?.used >= 100 && now() < (plan.resets ? Date.parse(plan.resets) : Date.parse(plan.at) + 180 * MINUTE)) broken.push({ key: 'spent:plan', what: 'Forfait Claude : limite de la semaine atteinte', detail: 'les sessions de Claude attendent la remise à zéro', todo: 'Attendre la remise à zéro, ou ajouter des crédits sur claude.ai.', url: 'https://claude.ai/settings/usage' });
     // An urgent gap is a line of the report, which the board shows by itself, and a line of an issue: said once.
     for (const { repo, text, kind, url } of alerts) if (!report?.list.some((g) => g.urgent && g.repo === repo && g.text === text)) broken.push({ what: urgentOf(repo, text), detail: kind === text ? 'alerte urgente du contrôle' : kind, alert: true, todo: 'Ouvrir le ticket : il dit quoi vérifier.', url, ...(repo && repo !== 'organisation' && { repo }) });
     signatures.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     jobs.sort((a, b) => Date.parse(a.started ?? a.created) - Date.parse(b.started ?? b.created) || a.id - b.id);
-    return { org: config.org, server: config.server, repos: out, machines: { ...machines.state(), ...(refused && { unread: true }) }, jobs, signatures, broken, services: services(), gaps: report, due, topics: topics(all), projects: projects(all) };
+    return { org: config.org, server: config.server, repos: out, machines: { ...machines.state(), ...(refused && { unread: true }) }, jobs, signatures, broken, services: services(), gaps: report, due, spending, plan, topics: topics(all), projects: projects(all) };
   }
   // What the sessions are on: the threads named by the pull requests open or merged in the last 24 hours, newest first.
   function topics(all) {

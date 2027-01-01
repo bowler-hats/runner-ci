@@ -2,6 +2,10 @@
 
 Newest version first. Each version: `## vX.Y.Z (YYYY-MM-DD)`, then two sentences.
 
+## v1.16.0 (2027-01-01)
+Panel: a card gives the month's GitHub spending, the estimated cost of the judge and of the sessions' API credit, and the week of the Claude plan, beside their limits; orange near one, red once reached. All of it comes from issues the panel already reads, so its App gets no new permission.
+Panel: the creation page no longer asks GitHub for a right it refuses there, and says where to add it afterwards. A refused request now gives its reason in the logs, never a one-time code.
+
 ## v1.15.0 (2026-12-31)
 The clock and the backup say, as labels in their compose file, which Healthchecks signal they must send and how often. A stack installed without its monitoring key is thus reported instead of staying silent.
 The backup reads the file of every issue, pull request and release of the copy, and its status page names what disappeared from GitHub since the last check (branches, tags, items, repositories). An empty file counted as a good copy, and an unwanted deletion went unseen.

@@ -57,6 +57,18 @@ test('client: rate limits are waited out by retry-after, by x-ratelimit-reset, o
   await assert.rejects(far.request('GET', '/x', { token: 't' }), (e) => e instanceof RateLimited && e.until === now() + 3_001_000);
   // A plain 403 (permission) is not a rate limit: no retry.
   let calls = 0;
+  const invalid = createClient({ fetch: async () => res(422, JSON.stringify({ message: 'Validation Failed', errors: ['plain', { field: 'name', code: 'taken' }, { message: 'Path is required ghs_SECRETSECRETSECRET1' }, null, 3] })), sleep: async () => {} });
+  await assert.rejects(invalid.request('POST', '/z', { token: 't' }), (e) => /422 Validation Failed; plain; name taken; Path is required/.test(e.message) && !e.message.includes('ghs_'));
+  const said = async (body) => createClient({ fetch: async () => res(422, JSON.stringify(body)), sleep: async () => {} }).request('POST', '/z', { token: 't' }).then(() => assert.fail(), (e) => e.message.replace('POST /z: HTTP 422', '').trim());
+  assert.equal(await said({ message: 'No', errors: 'a sentence' }), 'No; a sentence', 'errors as a text');
+  assert.equal(await said({ message: 'No', errors: { field: 'f', message: '', code: 'invalid' } }), 'No; f invalid', 'errors as an object, the code when the message is empty');
+  assert.equal(await said({ errors: [{ message: { a: 1 }, code: 'only' }] }), 'only', 'no empty part');
+  assert.equal(await said({ message: 'a\n2026-12-31T00:00:00Z info forged\u001b[31m' }), 'a 2026-12-31T00:00:00Z info forged [31m', 'one line, no control character');
+  assert.equal(await said({ message: 'm', errors: ['1', '2', '3', '4', '5', '6'] }), 'm; 1; 2; 3; 4; 5');
+  assert.equal((await said({ message: 'x '.repeat(900) })).length, 399, 'cut at 400');
+  assert.ok(!(await said({ message: `${'x'.repeat(389)} ghp_${'S'.repeat(36)}` })).includes('ghp_'), 'masked before the cut');
+  const before = performance.now(); await said({ message: '-eyJ'.repeat(20_000) }); assert.ok(performance.now() - before < 1000, 'a hostile text does not hold the clock');
+  assert.equal(redact('POST /app-manifests/ONETIMECODE1/conversions: HTTP 503'), 'POST /app-manifests/[code]/conversions: HTTP 503');
   const denied = createClient({ fetch: async () => { calls++; return res(403, '{"message":"Resource not accessible by integration"}'); }, sleep: async () => assert.fail('no wait') });
   await assert.rejects(denied.request('POST', '/y', { token: 't' }), (e) => e instanceof HttpError && e.status === 403 && /not accessible/.test(e.message));
   assert.equal(calls, 1);

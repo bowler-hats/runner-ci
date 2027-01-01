@@ -122,6 +122,7 @@ function render(state) {
   $("#failed").hidden = !F.length;
   put("#failed", `<div class="head"><h2>PR en échec</h2><span>à reprendre par Claude, rien d’arrêté</span></div>` + F.map(([n, p]) => `<div class="f" data-repo="${esc(n)}"><b>${esc(n)}${p.every((x) => x.bot) ? ` <i>${esc([...new Set(p.map((x) => x.bot))].join(", "))}</i>` : ""}</b><span>${p.map((x) => `<button data-k="pr:${esc(n)}:${x.n}" data-repo="${esc(n)}">${x.n}</button>`).join("")}</span></div>`).join("") + MORE("fails:"));
   put("#out", `<div class="head"><h2>Dernières versions sorties</h2></div>` + S.repos.filter((r) => r.version).sort((a, b) => ms(b.version.at) - ms(a.version.at)).slice(0, 8).map((r) => `<div class="o" data-repo="${esc(r.name)}"><b>${esc(r.name)}</b><span>${esc(r.version.tag)}</span><span>${ago(r.version.at)}</span></div>`).join(""));
+  spend();
   const bots = S.repos.flatMap((r) => r.prs.filter((p) => p.bot === "Renovate")), due = S.due.find((d) => d.at), urgent = urgents(), mine = S.projects.filter((p) => p.owner.length), points = mine.reduce((n, p) => n + p.owner.length, 0), going = S.topics.filter((t) => t.prs.some((p) => p.open)).length;
   const foot = (k, name, text, c = "") => `<button class="svc ${c}" data-k="${k}"><b>${name}</b><span>${text}</span></button>`;
   put("#services", S.services.map((s, i) => foot(`svc:${i}`, esc(s.name), esc(s.text), s.ko ? "ko" : "")).join("")
@@ -138,10 +139,44 @@ function render(state) {
 // The panel answers but has read nothing since its start: what is on screen stays, with the reason.
 function without(why) { if (S) S.trouble = why; tick(); }
 
+// What the month costs, each line beside its limit. A figure that is missing or old is said in words, without a bar; the
+// judge's and the sessions' are estimates (≈), from what their calls used.
+const LINK = "non relié", NEAR = .8, OLD = 7 * 36e5, usd = (v) => `${v.toFixed(2)} $`;
+function costs() {
+  const { github, judge, threads, paused } = S.spending ?? {}, month = new Date(now()).toISOString().slice(0, 7);
+  const line = (name, x, about, full) => {
+    if (!x) return { name, said: "non lu" };
+    if (now() - ms(x.at) > OLD) return { name, said: `pas lu depuis ${ago(x.at).replace("il y a ", "")}` };
+    if (x.month !== month) return { name, said: "pas encore lu ce mois" };
+    const day = new Date(now()).getUTCDate(), days = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate();
+    const short = x.partial || x.since > `${month}-01`;
+    return { name, ...x, short, about: about ? (short ? "au moins ≈ " : "≈ ") : "", pace: day > 6 && !(x.since > `${month}-01`) ? x.used / day * days : null, c: full ? "over" : x.used > 0 && x.used >= NEAR * x.limit ? "soon" : "" };
+  };
+  return [line(`GitHub${github?.product && (github.product !== "Actions" || github.extra) ? ` (${esc(github.product)})` : ""}, mois`, github, false, github?.used > 0 && github.used >= github.limit), line("Juge de la garde, mois", judge, true, judge?.full), paused ? { name: "Crédit API des fils", said: `en pause depuis le ${paused.slice(8)}/${paused.slice(5, 7)}` } : line("Crédit API des fils, mois", threads, true, threads?.full), plan()];
+}
+// The plan's week, read by a computer that may be off: past three hours its share is a floor ("au moins"), in grey and
+// without a bar; past the reset it says nothing any more. A model close to its own limit is named.
+const ASLEEP = 3 * 36e5;
+function plan() {
+  const x = S.plan, name = "Forfait Claude, semaine", old = x && now() - ms(x.at) > ASLEEP;
+  if (!x) return { name, plan: true, said: LINK };
+  if (x.resets ? now() >= ms(x.resets) : old) return { name, plan: true, said: x.resets ? "pas lu depuis la remise à zéro" : `pas lu depuis ${ago(x.at).replace("il y a ", "")}` };
+  const models = x.models.filter((m) => m.used > x.used && m.used >= 90 && !(m.resets && now() >= ms(m.resets))), top = Math.max(x.used, ...models.map((m) => m.used)), pct = (v) => `${Math.floor(v)} %`;
+  const text = [pct(x.used), ...models.map((m) => `${esc(m.name)} ${pct(m.used)}`)].join(", ");
+  return { name, ...x, plan: true, old, text, share: top, c: top >= 100 ? "over" : top >= 90 ? "soon" : "" };
+}
+function spend() {
+  $("#spend").hidden = !S.spending && !S.plan;
+  if (!S.spending && !S.plan) return;
+  const l = costs(), short = l.some((x) => !x.plan && (x.short || x.said && !x.said.startsWith("en pause")));
+  put("#spend", `<span class="head"><b>Dépenses et limites</b><span class="calm">${short ? "chiffres incomplets" : l.some((x) => x.c) ? "" : "aucune limite proche"}</span></span>` + l.map((x) => `<span class="sp ${x.c ?? ""}"><b>${x.name}</b><span class="v">${x.said ?? (x.old ? (x.c ? `<b>au moins ${x.text}</b>` : `au moins ${x.text}`) + `, ${ago(x.at)}` : x.plan ? `<b>${x.text}</b>` : `<b>${x.about}${usd(x.used)}</b> sur ${x.limit} $`)}</span>${x.said || x.old ? "" : `<span class="g"><i style="width:${x.share ?? (x.limit ? Math.min(100, 100 * x.used / x.limit) : x.used ? 100 : 0)}%"></i></span>`}</span>`).join(""));
+}
+
 // The right column never cuts anything that waits for someone without saying so: what does not fit is counted in a line that opens the whole list.
 // The last versions, which wait for nobody, give way first, then failed pull requests, problems, and signatures last.
 const MORE = (k) => `<button class="more" data-k="${k}" hidden></button>`;
 function fit() {
+  $("#spend").classList.toggle("tight", false);
   const col = $("#sign").parentElement, over = () => col.scrollHeight > col.clientHeight + 1;
   const zones = ["#out", "#failed", "#broken", "#sign"].map((z) => [$(z), $$(`${z} :is(.o,.f,.bad,.sig)`), $(`${z} .more`)]);
   for (const [, items, more] of zones) { items.forEach((e) => { e.hidden = false; }); if (more) more.hidden = true; }
@@ -151,7 +186,9 @@ function fit() {
     while (n > floor && over()) { items[--n].hidden = true; if (more) { more.hidden = false; more.textContent = `+ ${many(items.length - n, zone.id === "failed" ? "autre dépôt" : "autre", zone.id === "failed" ? "autres dépôts" : "autres")}`; } }
     if (!n && zone.id === "out") zone.hidden = true;     // the only one shown again above
   };
-  cut(zones[0], 0); cut(zones[1], 1); cut(zones[2], 2); cut(zones[3], 3); cut(zones[1], 0); cut(zones[2], 1); cut(zones[3], 1);
+  cut(zones[0], 0);
+  if (over()) $("#spend").classList.toggle("tight", true); // keeps its title and the lines near their limit
+  cut(zones[1], 1); cut(zones[2], 2); cut(zones[3], 3); cut(zones[1], 0); cut(zones[2], 1); cut(zones[3], 1);
 }
 
 // Second view: where each project stands, read from its register, and what Claude is on, read from the pull requests.
@@ -170,7 +207,7 @@ function projects() {
   put("#plans", `<div class="plan th"><span>Projet</span><span>Avancement du registre</span><span>Lots en cours</span><span>À décider</span><span>Terminé en 7 jours</span></div>` + S.projects.map((p) => {
     const run = lotsOf(p, "run"), all = p.done + p.todo || 1;
     return `<button class="plan" data-k="plan:${esc(p.repo)}"><span class="n">${esc(p.name)}</span><span class="bar"><span><i style="width:${p.unread ? 0 : 100 * p.done / all}%"></i></span><em>${progress(p)}</em></span><span class="l">${run.length ? `${esc(run[0].title)}${run.length > 1 ? ` <em>+ ${run.length - 1}</em>` : ""}` : `<em class="none">${p.unread ? "–" : "aucun"}</em>`}</span><span class="o ${p.owner.length ? "on" : ""}">${p.owner.length || (p.told && !p.unread ? "0" : "–")}</span><span class="o">${p.week ?? "–"}</span></button>`;
-  }).join("") + (S.projects.length ? "" : '<p class="empty">Aucun registre lisible : l’appli du panneau n’a pas le droit de les lire, ou pas encore.</p>'));
+  }).join("") + (S.projects.length ? "" : '<p class="empty">Aucun registre lisible. À vérifier : le droit « Single file » de l’appli du panneau, en lecture, et sa demande acceptée sur l’installation.</p>'));
   const shown = topicsNow().slice(0, S.topics.length > 9 ? 8 : 9);
   put("#topics", `<div class="head"><h2>Sujets chez Claude</h2><span>depuis 24 h</span></div>` + (shown.length ? shown.map(topicRow).join("") : '<p class="empty">aucun</p>') + (S.topics.length > shown.length ? `<button class="more" data-k="topics:">+ ${many(S.topics.length - shown.length, "autre")}</button>` : ""));
 }
@@ -228,6 +265,12 @@ function detail(key, full) {
     const by = [...new Set(S.gaps.list.map((g) => g.repo))].map((n) => [n, gapsOf(n)]).sort((a, b) => b[1].length - a[1].length);
     return wrap("Contrôle", `<p>${many(S.gaps.total ?? S.gaps.list.length, "écart")} entre les réglages et ce qui est voulu, ${urgents()}.</p><p class="mut">Dernier passage ${ago(S.gaps.at)}.</p>` + (full ? `<ul>${by.map(([n, l]) => `<li class="st go2 ${l.some((g) => g.urgent) ? "f" : "q"}" data-k="gaps:${esc(n)}" tabindex="0"><span>${esc(n)}</span><span>${many(l.length, "écart")}</span></li>`).join("")}</ul><div class="acts">${gh(S.gaps.url, "Ticket sur GitHub")}</div>` : ""));
   }
+  if (kind === "spend") {
+    if (!S.spending && !S.plan) return null;
+    const [g, j, t, f] = costs(), pace = (x) => (x.c === "over" ? "Limite atteinte. " : x.pace ? `À ce rythme, ${x.about}${usd(x.pace)} à la fin du mois. ` : "");
+    const say = (x, more) => `<p><b>${x.name}</b> : ${x.said ?? `${x.about}${usd(x.used)} sur ${x.limit} $`}.</p><p class="mut">${x.said ? "" : `${pace(x)}${more}Relevé ${ago(x.at)}.`}</p>`;
+    return wrap("Dépenses et limites", say(g, g.extra ? `Hors budget : ${usd(g.extra)}. ` : "") + say(j, `Estimation d’après les jetons de ses avis${j.partial ? ", dont certains n’ont pas pu être lus" : ""}${j.since > `${j.month}-01` ? `, comptés depuis le ${day(j.since)}` : ""}. `) + say(t, `Estimation donnée par chaque appel${t.partial ? ", dont certains sans coût connu" : ""}. `) + (S.plan ? `<p><b>${f.name}</b> : ${f.said ?? (f.old ? "au moins " : "") + f.text}.</p><p class="mut">${f.said ? "" : `${f.resets ? `Remise à zéro ${new Date(f.resets).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}. ` : ""}${f.session && !f.old && now() < ms(f.session.resets) ? `Limite de 5 h : ${Math.floor(f.session.used)} %. ` : ""}`}Relevé ${ago(S.plan.at)}.</p>` : "") + (full ? `<div class="acts">${gh(`https://github.com/organizations/${S.org}/settings/billing`, "Facture GitHub")}${gh("https://platform.claude.com/cost", "Console Claude")}${gh("https://claude.ai/settings/usage", "Forfait Claude")}</div>` : ""));
+  }
   if (kind === "bots") {
     const l = S.repos.flatMap((r) => r.prs.filter((p) => p.bot === "Renovate").map((p) => [r.name, p]));
     return wrap("Mises à jour proposées par Renovate", l.length ? `<ul>${l.map(([n, p]) => { const [c, t] = prState(n, p); return `<li class="st go2 ${c}" data-k="pr:${esc(n)}:${p.n}" tabindex="0"><span>${esc(n)} · PR ${p.n} · ${esc(p.title)}</span><span>${t}</span></li>`; }).join("")}</ul>` : "<p>Aucune pour l’instant.</p>");
@@ -252,7 +295,7 @@ function detail(key, full) {
   if (kind === "signs") return full && wrap("Signatures attendues", `<ul>${S.signatures.map((s) => `<li class="st go2 w" data-k="sign:${esc(s.repo)}:${s.n}" tabindex="0"><span>${esc(s.repo)} · PR ${s.n} · ${esc(s.says || s.title)}</span><a class="go" target="_blank" rel="noreferrer noopener" href="${esc(s.link)}">${ACT[s.act] || "Signer"}</a></li>`).join("")}</ul>`);
   if (kind === "bads") return full && wrap("Problèmes", `<ul>${S.broken.map((b) => `<li class="st go2 ${b.stop ? "f" : "q"}" data-k="bad:${esc(b.key)}" tabindex="0"><span>${esc(b.what)} <i>${esc(b.detail)}</i></span><span></span></li>`).join("")}</ul>`);
   if (kind === "fails") return full && wrap("PR en échec", `<ul>${S.repos.flatMap((r) => r.prs.filter((p) => p.failed).map((p) => `<li class="st go2 q" data-k="pr:${esc(r.name)}:${p.n}" tabindex="0"><span>${esc(r.name)} · PR ${p.n} · ${esc(p.title)}</span><span></span></li>`)).join("")}</ul>`);
-  if (kind === "bad") { const b = S.broken.find((x) => x.key === id); return b && wrap(esc(b.what), `<p>${esc(b.detail)}</p>${b.why ? `<p>${esc(b.why)}</p>` : ""}${b.todo ? `<p><b>À faire :</b> ${esc(b.todo)}</p>` : ""}` + (full && b.url ? `<div class="acts">${gh(b.url, "Voir sur GitHub")}</div>` : "")); }
+  if (kind === "bad") { const b = S.broken.find((x) => x.key === id); return b && wrap(esc(b.what), `<p>${esc(b.detail)}</p>${b.why ? `<p>${esc(b.why)}</p>` : ""}${b.todo ? `<p><b>À faire :</b> ${esc(b.todo)}</p>` : ""}` + (full && b.url ? `<div class="acts">${gh(b.url, /^https:\/\/github\.com\//.test(b.url) ? "Voir sur GitHub" : "Ouvrir la page")}</div>` : "")); }
   if (kind === "svc") { const s = S.services[+id]; return s && wrap(esc(s.name), `<p>${esc(s.role)}</p><p class="mut">${esc(s.text)}</p>` + (full && s.url ? `<div class="acts">${gh(s.url, "Voir sur GitHub")}</div>` : "")); }
   return null;
 }
