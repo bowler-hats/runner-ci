@@ -43,7 +43,7 @@ verdict "/callback with an unknown state is refused" 400 "$(curl -s -o /dev/null
 verdict "no status before the App exists" 404 "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18787/status.json)"
 
 echo "== Contents"
-verdict "Node 24" 24 "$(docker exec "$name" node -p 'process.versions.node.split(".")[0]' 2>/dev/null)"
+verdict "Node 26" 26 "$(docker exec "$name" node -p 'process.versions.node.split(".")[0]' 2>/dev/null)"
 verdict "runs as uid 1000" 1000 "$(docker exec "$name" id -u 2>/dev/null)"
 verdict "data volume writable by that user" yes "$(inside 'touch /data/probe && rm /data/probe')"
 verdict "root filesystem read-only" yes "$(inside '! touch /app/probe')"
